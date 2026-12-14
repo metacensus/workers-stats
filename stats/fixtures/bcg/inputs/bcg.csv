@@ -1,0 +1,14 @@
+row_id,paper_id,treatment_events,treatment_total,control_events,control_total
+bcg-01,aronson-1948,4,123,11,139
+bcg-02,ferguson-simes-1949,6,306,29,303
+bcg-03,rosenthal-1960,3,231,11,220
+bcg-04,hart-sutherland-1977,62,13598,248,12867
+bcg-05,frimodt-moller-1973,33,5069,47,5808
+bcg-06,stein-aronson-1953,180,1541,372,1451
+bcg-07,vandiviere-1973,8,2545,10,629
+bcg-08,tpt-madras-1980,505,88391,499,88391
+bcg-09,coetzee-berjak-1968,29,7499,45,7277
+bcg-10,rosenthal-1961,17,1716,65,1665
+bcg-11,comstock-1974,186,50634,141,27338
+bcg-12,comstock-webster-1969,5,2498,3,2341
+bcg-13,comstock-1976,27,16913,29,17854

@@ -21,11 +21,14 @@ USER root
 RUN apk add --no-cache uv build-base freetype-dev libpng-dev
 ENV UV_PYTHON_INSTALL_DIR=/opt/python UV_PYTHON_DOWNLOADS=manual UV_LINK_MODE=copy
 RUN uv python install 3.12.13
-COPY sandbox/python/requirements.txt sandbox/python/build-constraints.txt /tmp/
-RUN uv venv --python 3.12.13 /opt/venv \
+COPY sandbox/python/build-constraints.txt /tmp/
+COPY stats /src/stats
+RUN uv export --project /src/stats --frozen --no-dev --group sandbox --no-emit-project -o /tmp/requirements.txt \
+ && uv venv --python 3.12.13 /opt/venv \
  && UV_BUILD_CONSTRAINT=/tmp/build-constraints.txt uv pip install --python /opt/venv/bin/python \
       --compile-bytecode \
-      --require-hashes --only-binary :all: --no-binary statsmodels,matplotlib -r /tmp/requirements.txt
+      --require-hashes --only-binary :all: --no-binary statsmodels,matplotlib -r /tmp/requirements.txt \
+ && uv pip install --python /opt/venv/bin/python --compile-bytecode --no-deps /src/stats
 
 FROM ${BASE} AS python
 USER root

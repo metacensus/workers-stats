@@ -1,0 +1,210 @@
+"""The plan: a JSON list of `metacensus.v1.AnalysisStep` in protojson form, decoded strictly.
+
+Each step is `{"step": key, "call": name, "params": [{"name": n, "value": v}, …], "why": text}`.
+`CALLS` is the library's calls and the parameters each takes, in order; a value is a
+string the parameter parses.
+"""
+
+import json
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+STEP = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+ROW = re.compile(r"[^/\s]+")
+INPUT_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.csv")
+PLOT_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\.svg")
+
+
+class PlanError(ValueError):
+    """The plan is refused."""
+
+
+@dataclass(frozen=True)
+class Param:
+    """A parameter: its name, its parser, and its default: None when it is required, "" when it may be unset.
+
+    `refers` names the call a parameter's value must be an earlier step of.
+    """
+
+    name: str
+    parse: Callable[[str], object]
+    default: str | None = None
+    refers: str = ""
+
+
+def choice(*values: str) -> Callable[[str], str]:
+    def parse(value: str) -> str:
+        if value not in values:
+            raise ValueError(f"want one of {', '.join(values)}")
+        return value
+
+    return parse
+
+
+def pattern(regex: re.Pattern[str]) -> Callable[[str], str]:
+    def parse(value: str) -> str:
+        if not regex.fullmatch(value):
+            raise ValueError(f"want a value of the form {regex.pattern}")
+        return value
+
+    return parse
+
+
+def step_of(call: str) -> Param:
+    return Param(call, pattern(STEP), refers=call)
+
+
+# AnalysisNotPoolable.Reason's values, as a parameter spells them.
+REASONS = {
+    "fewer_than_two_studies": "FewerThanTwoStudies",
+    "mixed_adjustment": "MixedAdjustment",
+    "overlap_unresolved": "OverlapUnresolved",
+    "unmapped_variants": "UnmappedVariants",
+    "declined": "Declined",
+}
+
+CALLS: dict[str, tuple[Param, ...]] = {
+    "effect_sizes": (
+        Param("input", pattern(INPUT_FILE)),
+        Param("measure", choice("odds_ratio", "risk_ratio")),
+    ),
+    # With no `row`, every row.
+    "not_poolable": (
+        step_of("effect_sizes"),
+        Param("reason", choice(*REASONS)),
+        Param("row", pattern(ROW), default=""),
+    ),
+    # `tau_squared` is random_effects' estimator.
+    "pool": (
+        step_of("effect_sizes"),
+        Param("method", choice("fixed_effect", "random_effects"), default="random_effects"),
+        Param("tau_squared", choice("reml", "dersimonian_laird"), default="reml"),
+    ),
+    "heterogeneity": (step_of("pool"),),
+    "forest_plot": (
+        step_of("pool"),
+        Param("file", pattern(PLOT_FILE)),
+    ),
+}
+
+
+@dataclass(frozen=True)
+class Step:
+    step: str
+    call: str
+    params: dict[str, str]
+    why: str
+
+
+def load(path: Path) -> list[Step]:
+    try:
+        value = json.loads(path.read_bytes(), object_pairs_hook=_unique)
+    except json.JSONDecodeError as e:
+        raise PlanError(f"plan is not JSON: {e}") from e
+    return parse(value)
+
+
+def parse(value: object) -> list[Step]:
+    if not isinstance(value, list) or not value:
+        raise PlanError("plan: want a non-empty list of steps")
+    steps: list[Step] = []
+    calls: dict[str, str] = {}
+    pooled: set[str] = set()
+    plots: set[str] = set()
+    for i, raw in enumerate(value):
+        step = _step(raw, f"plan[{i}]", calls)
+        where = f"step {step.step!r}"
+        p = step.params
+        match step.call:
+            case "not_poolable":
+                if p["effect_sizes"] in pooled:
+                    raise PlanError(f"{where}: comes after a pool over {p['effect_sizes']!r}")
+            case "pool":
+                pooled.add(p["effect_sizes"])
+            case "forest_plot":
+                if p["file"] in plots:
+                    raise PlanError(f"{where}: file {p['file']!r} is written by an earlier step")
+                plots.add(p["file"])
+        calls[step.step] = step.call
+        steps.append(step)
+    return steps
+
+
+def _step(raw: object, where: str, calls: dict[str, str]) -> Step:
+    fields = _object(raw, where, {"step", "call", "params", "why"})
+    key = _string(fields.get("step"), f"{where}.step")
+    if not STEP.fullmatch(key):
+        raise PlanError(f"{where}.step: {key!r} is not a key of the form {STEP.pattern}")
+    if key in calls:
+        raise PlanError(f"{where}.step: {key!r} repeats an earlier step's key")
+    where = f"step {key!r}"
+    call = _string(fields.get("call"), f"{where}.call")
+    if call not in CALLS:
+        raise PlanError(f"{where}: unknown call {call!r}")
+    why = fields.get("why", "")
+    if not isinstance(why, str):
+        raise PlanError(f"{where}.why: want a string")
+    given = fields.get("params", [])
+    if not isinstance(given, list):
+        raise PlanError(f"{where}.params: want a list")
+    values: dict[str, str] = {}
+    for j, param in enumerate(given):
+        f = _object(param, f"{where}.params[{j}]", {"name", "value"})
+        name = _string(f.get("name"), f"{where}.params[{j}].name")
+        value = f.get("value", "")
+        if not isinstance(value, str):
+            raise PlanError(f"{where}: param {name!r}: want a string, got {json.dumps(value)}")
+        if name in values:
+            raise PlanError(f"{where}: param {name!r} repeats")
+        values[name] = value
+    order = [p.name for p in CALLS[call]]
+    for name in values:
+        if name not in order:
+            raise PlanError(f"{where}: unknown param {name!r} for {call}")
+    if sorted(values, key=order.index) != list(values):
+        raise PlanError(f"{where}: params out of order; {call} takes {', '.join(order)}")
+    if call == "pool" and values.get("method") == "fixed_effect" and "tau_squared" in values:
+        raise PlanError(f"{where}: param 'tau_squared' is for random_effects alone")
+    params: dict[str, str] = {}
+    for p in CALLS[call]:
+        value = values.get(p.name, p.default)
+        if value is None:
+            raise PlanError(f"{where}: missing param {p.name!r} for {call}")
+        if value == p.default == "":
+            params[p.name] = value
+            continue
+        try:
+            p.parse(value)
+        except ValueError as e:
+            raise PlanError(f"{where}: param {p.name!r}: {value!r}: {e}") from None
+        if p.refers and calls.get(value) != p.refers:
+            raise PlanError(f"{where}: param {p.name!r}: {value!r} is no earlier {p.refers} step")
+        params[p.name] = value
+    return Step(key, call, params, why)
+
+
+def _object(value: object, where: str, known: set[str]) -> dict:
+    if not isinstance(value, dict):
+        raise PlanError(f"{where}: want an object, got {json.dumps(value)}")
+    for key in value:
+        if key not in known:
+            raise PlanError(f"{where}: unknown field {key!r}")
+    return value
+
+
+def _string(value: object, where: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise PlanError(f"{where}: want a non-empty string, got {json.dumps(value)}")
+    return value
+
+
+def _unique(pairs: list[tuple[str, object]]) -> dict:
+    """An object's keys, refused when one repeats, as protojson refuses them."""
+    value: dict = {}
+    for key, v in pairs:
+        if key in value:
+            raise PlanError(f"plan: key {key!r} repeats in an object")
+        value[key] = v
+    return value

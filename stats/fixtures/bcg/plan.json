@@ -1,0 +1,76 @@
+[
+  {
+    "step": "s1",
+    "call": "effect_sizes",
+    "params": [{ "name": "input", "value": "bcg.csv" }, { "name": "measure", "value": "risk_ratio" }],
+    "why": "Each trial's risk ratio of tuberculosis, vaccinated against not."
+  },
+  {
+    "step": "s2",
+    "call": "pool",
+    "params": [{ "name": "effect_sizes", "value": "s1" }, { "name": "method", "value": "fixed_effect" }],
+    "why": "The fixed-effect estimate, beside the random-effects ones."
+  },
+  {
+    "step": "s3",
+    "call": "pool",
+    "params": [
+      { "name": "effect_sizes", "value": "s1" },
+      { "name": "method", "value": "random_effects" },
+      { "name": "tau_squared", "value": "dersimonian_laird" }
+    ],
+    "why": "Random effects with the DerSimonian-Laird estimator."
+  },
+  {
+    "step": "s4",
+    "call": "pool",
+    "params": [{ "name": "effect_sizes", "value": "s1" }],
+    "why": "Random effects with REML, the default."
+  },
+  {
+    "step": "s5",
+    "call": "heterogeneity",
+    "params": [{ "name": "pool", "value": "s4" }],
+    "why": "How much the trials disagree."
+  },
+  {
+    "step": "s6",
+    "call": "forest_plot",
+    "params": [{ "name": "pool", "value": "s4" }, { "name": "file", "value": "bcg-rr.svg" }],
+    "why": "The trials and the pool, side by side."
+  },
+  {
+    "step": "s7",
+    "call": "effect_sizes",
+    "params": [{ "name": "input", "value": "bcg.csv" }, { "name": "measure", "value": "odds_ratio" }],
+    "why": "The same trials as odds ratios."
+  },
+  {
+    "step": "s8",
+    "call": "not_poolable",
+    "params": [
+      { "name": "effect_sizes", "value": "s7" },
+      { "name": "reason", "value": "declined" },
+      { "name": "row", "value": "bcg-08" }
+    ],
+    "why": "Fixture: shows a row marked not poolable."
+  },
+  {
+    "step": "s9",
+    "call": "pool",
+    "params": [{ "name": "effect_sizes", "value": "s7" }],
+    "why": "The odds ratios pooled without the row marked."
+  },
+  {
+    "step": "s10",
+    "call": "heterogeneity",
+    "params": [{ "name": "pool", "value": "s9" }],
+    "why": "How much those disagree."
+  },
+  {
+    "step": "s11",
+    "call": "forest_plot",
+    "params": [{ "name": "pool", "value": "s9" }, { "name": "file", "value": "bcg-or.svg" }],
+    "why": "The odds ratios, the marked row drawn apart."
+  }
+]
