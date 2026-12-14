@@ -29,14 +29,16 @@ func Operant() operant.Operant[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateReq
 	return operant.Operant[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateRequest]{
 		Name: Name,
 		Agent: agent.Def{
-			Model:   "claude-opus-5-5",
-			Sandbox: "stats-python",
-			Tools:   []agent.Toolset{agent.Command, agent.Filesystem},
+			Provider: "anthropic",
+			Model:    "claude-opus-5-5",
+			Sandbox:  "stats-python",
+			Tools:    []agent.Toolset{agent.Command, agent.Filesystem},
 			Prompt: agent.Prompt{
 				Fixed:   prompt,
 				Charter: "Write the findings of analysis {{.AnalysisId}} of topic {{.TopicId}}.",
 			},
 		},
+		Prepare: prepare,
 		Gates: []operant.Gate[*mcv1.AnalysisGetRequest]{
 			operant.Command[*mcv1.AnalysisGetRequest]("rerun", rerun),
 			operant.Command[*mcv1.AnalysisGetRequest]("rows", rows),

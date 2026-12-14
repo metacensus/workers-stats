@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 
+	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
 
@@ -26,9 +27,6 @@ const (
 
 	// rowsInput is RowsFile as a plan's effect_sizes step names it.
 	rowsInput = "rows.csv"
-
-	// MaxFileBytes is the most a file crosses into or out of a sandbox.
-	MaxFileBytes = 1 << 20
 )
 
 // Row is one study's row as stats-run reads it: its arms' events and totals.
@@ -94,8 +92,8 @@ func Checksums(files map[string][]byte) []byte {
 }
 
 func sized(path string, data []byte) ([]byte, error) {
-	if len(data) > MaxFileBytes {
-		return nil, fmt.Errorf("%s is %d bytes, over the %d a sandbox file holds", path, len(data), MaxFileBytes)
+	if len(data) > handle.MaxFileBytes {
+		return nil, fmt.Errorf("%s is %d bytes, over the %d a sandbox file holds", path, len(data), handle.MaxFileBytes)
 	}
 	return data, nil
 }

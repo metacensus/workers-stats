@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
 
@@ -28,7 +29,7 @@ func TestPlan(t *testing.T) {
 		{
 			name: "error - over the file cap",
 			spec: func(s *mcv1.AnalysisSpec) {
-				s.Plan[1].Why = strings.Repeat("x", MaxFileBytes)
+				s.Plan[1].Why = strings.Repeat("x", handle.MaxFileBytes)
 			},
 			error: "over the 1048576",
 		},
