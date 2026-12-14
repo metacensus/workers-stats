@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-image=${1:?usage: test-image.sh <image> python|r}
+image=${1:?usage: test-image.sh <image> python|r|operant}
 kind=${2:?}
 
 run() {
@@ -54,6 +54,13 @@ stopifnot(abs(coef(fit) - (-0.7145)) < 1e-3)
 ok <- tryCatch({ readLines(url("http://example.com"), 1); TRUE }, error = function(e) FALSE, warning = function(w) FALSE)
 stopifnot(!ok)
 RS' ;;
+operant)
+  # Unconfigured, the worker refuses to start and names what it lacks.
+  if out=$(docker run --rm --network none --read-only "$image" 2>&1); then
+    echo "$image started without its configuration" >&2
+    exit 1
+  fi
+  echo "$out" | grep -q TEMPORAL_TASK_QUEUE ;;
 *)
   echo "unknown kind $kind" >&2
   exit 2 ;;

@@ -1,6 +1,6 @@
 # workers-stats
 
-The statistics side of MetaCensus's agent workers: the images in which an agent runs its analysis offline, and the code that runs there.
+The statistics side of MetaCensus's agent workers: the images in which an agent runs its analysis offline, the code that runs there, and the worker that runs the agent.
 
 ## Images
 
@@ -19,9 +19,15 @@ Every package is installed at build time from pinned artifacts, so a sandbox wit
 
 [`stats/`](stats) is the library a plan calls and `stats-run`, which runs one: each call and its parameters are in [`plan.py`](stats/src/stats/plan.py), what a run reads and records in [`run.py`](stats/src/stats/run.py). The same plan and inputs give the same `results.json`, byte for byte.
 
+## The operant worker
+
+[`cmd/workers/operant`](cmd/workers/operant) is the operant worker of [metacensus/library-agents](https://github.com/metacensus/library-agents), its image `worker-agents-stats-operant`. It registers `AnalyzeTopicPython` ([`internal/analysis`](internal/analysis)): an Operant whose agent, in a `stats-python` sandbox, writes the findings of a confirmed analysis spec's plan as `stats-run` recorded them, and whose gates run the plan again to the same bytes and check the staged rows and plan. Its Charter is an `AnalysisGetRequest`, and its output the `AnalysisUpdateRequest` it posts, both from [metacensus/library-api](https://github.com/metacensus/library-api)'s `analysis.proto`. Its activities, on the worker's own queue, read the analysis, its spec revision and the rows, and post the Analysis.
+
+Beside the library's own environment, it reads `METACENSUS_API_URL` and `METACENSUS_API_TOKEN_FILE`, a bearer token read again on each call. The API serves no route for a run's rows yet, so reading them refuses.
+
 ## Commands
 
-`make` lists the targets. `make check` is the gate, and needs Docker and uv; `make build test-image KIND=python|r` builds an image and runs its toolchain with `--network none`, and for Python the fixture plan through `stats-run`.
+`make` lists the targets. `make check` is the gate, and needs Docker, uv and Go; `make build test-image KIND=python|r|operant` builds an image and checks it with `--network none`: a sandbox's toolchain, and for Python the fixture plan through `stats-run`, or the worker's refusal to start unconfigured.
 
 ## License
 

@@ -8,24 +8,34 @@ help:
 ## check — every gate: lint and test
 check: lint test
 
-## lint — fail if a script has a syntax error or a Dockerfile fails BuildKit's checks (needs Docker)
+## lint — fail if Go is unformatted or fails vet, a script has a syntax error, or a Dockerfile fails BuildKit's checks (needs Docker)
 lint:
+	test -z "$$(gofmt -l cmd internal)"
+	go vet ./...
 	sh -n scripts/test-image.sh
 	docker build --check -f sandbox/Dockerfile --target python .
 	docker build --check -f sandbox/Dockerfile --target r .
+	docker build --check -f cmd/workers/operant/Dockerfile .
 
-## test — run the stats library's tests (needs uv)
+## test — run the stats library's tests and the operant's (needs uv and Go)
 test:
 	uv run --directory stats --frozen pytest
+	go test ./...
 
-# python or r: the Dockerfile target, and the image's name.
+# python or r: a sandbox's Dockerfile target and image; operant: the worker's image.
 KIND ?= python
+ifeq ($(KIND),operant)
+IMAGE ?= worker-agents-stats-operant
+BUILD := -f cmd/workers/operant/Dockerfile
+else
 IMAGE ?= sandbox-stats-$(KIND)
+BUILD := -f sandbox/Dockerfile --target $(KIND)
+endif
 
-## build — build sandbox-stats-$(KIND) on native arm64 (KIND=python|r; needs Docker)
+## build — build IMAGE on native arm64 (KIND=python|r|operant; needs Docker)
 build:
-	docker build --platform linux/arm64 -f sandbox/Dockerfile --target $(KIND) -t $(IMAGE) .
+	docker build --platform linux/arm64 $(BUILD) -t $(IMAGE) .
 
-## test-image — run IMAGE's toolchain with the network off (KIND=python|r; needs Docker)
+## test-image — check IMAGE with the network off: a sandbox's toolchain, or the worker's startup (KIND=python|r|operant; needs Docker)
 test-image:
 	scripts/test-image.sh $(IMAGE) $(KIND)

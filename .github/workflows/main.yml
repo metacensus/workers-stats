@@ -31,6 +31,10 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
       - run: make check
 
   publish:
@@ -46,11 +50,21 @@ jobs:
       matrix:
         include:
           - kind: python
+            repository: sandbox-stats-python
+            file: sandbox/Dockerfile
+            target: python
             role_var: SANDBOX_PYTHON_IMAGE_ROLE_ARN
           - kind: r
+            repository: sandbox-stats-r
+            file: sandbox/Dockerfile
+            target: r
             role_var: SANDBOX_R_IMAGE_ROLE_ARN
+          - kind: operant
+            repository: worker-agents-stats-operant
+            file: cmd/workers/operant/Dockerfile
+            role_var: MAIN_IMAGE_ROLE_ARN
     env:
-      ECR_REPOSITORY: metacensus/sandbox-stats-${{ matrix.kind }}
+      ECR_REPOSITORY: metacensus/${{ matrix.repository }}
     steps:
       - name: Require the push role
         env:
@@ -109,8 +123,8 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: sandbox/Dockerfile
-          target: ${{ matrix.kind }}
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
           platforms: linux/arm64
           provenance: false
           outputs: type=image,name=${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }},push-by-digest=true,name-canonical=true,push=true
