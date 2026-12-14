@@ -1,9 +1,8 @@
 #!/bin/sh
-# Usage: test-image.sh <image> python|r
 set -eu
 
 image=${1:?usage: test-image.sh <image> python|r}
-kind=${2:?usage: test-image.sh <image> python|r}
+kind=${2:?}
 
 run() {
   docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL \

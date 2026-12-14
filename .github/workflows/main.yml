@@ -5,6 +5,8 @@ on:
     branches: [main]
 
 # A newer run waits instead of cancelling, so it never stops a publish midway.
+# GitHub keeps only the newest pending run per group, so a commit whose pending
+# run is replaced gets no sha- image.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
