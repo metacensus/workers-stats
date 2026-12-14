@@ -21,6 +21,8 @@ const (
 	ReadSpecName     = "stats.v1.ReadSpec"
 	ReadRowsName     = "stats.v1.ReadRows"
 	PostAnalysisName = "stats.v1.PostAnalysis"
+	ListMessagesName = "stats.v1.ListMessages"
+	ReplyName        = "stats.v1.Reply"
 )
 
 // Rows reads the rows a spec revision's studies stand for, one per study in
@@ -39,6 +41,8 @@ func (a *Activities) Register(w worker.ActivityRegistry) {
 	w.RegisterActivityWithOptions(a.ReadSpec, activity.RegisterOptions{Name: ReadSpecName})
 	w.RegisterActivityWithOptions(a.ReadRows, activity.RegisterOptions{Name: ReadRowsName})
 	w.RegisterActivityWithOptions(a.PostAnalysis, activity.RegisterOptions{Name: PostAnalysisName})
+	w.RegisterActivityWithOptions(a.ListMessages, activity.RegisterOptions{Name: ListMessagesName})
+	w.RegisterActivityWithOptions(a.Reply, activity.RegisterOptions{Name: ReplyName})
 }
 
 func (a *Activities) ReadAnalysis(ctx context.Context, in *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
@@ -76,6 +80,18 @@ func (a *Activities) ReadRows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]b
 func (a *Activities) PostAnalysis(ctx context.Context, in *mcv1.AnalysisUpdateRequest) (*mcv1.Analysis, error) {
 	out := &mcv1.Analysis{}
 	return out, refused(a.API.Call(ctx, "UpdateAnalysis", in, out))
+}
+
+// ListMessages reads a spec's conversation after in.after, oldest first.
+func (a *Activities) ListMessages(ctx context.Context, in *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
+	out := &mcv1.AnalysisMessageList{}
+	return out, refused(a.API.Call(ctx, "ListAnalysisMessages", in, out))
+}
+
+// Reply posts the agent's message to a spec's conversation.
+func (a *Activities) Reply(ctx context.Context, in *mcv1.AnalysisMessageReplyRequest) (*mcv1.AnalysisMessage, error) {
+	out := &mcv1.AnalysisMessage{}
+	return out, refused(a.API.Call(ctx, "ReplyAnalysisMessage", in, out))
 }
 
 // refused makes a refusal non-retryable, typed by its code; a timeout, a

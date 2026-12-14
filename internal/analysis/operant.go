@@ -1,6 +1,8 @@
-// Package analysis is AnalyzeTopicPython: an Operant that writes the
-// findings of a confirmed analysis spec's plan, run by stats-run in a
-// stats-python sandbox, and posts them as the member's Analysis.
+// Package analysis is the stats agent's workflows: AnalyzeTopicPython, an
+// Operant that writes the findings of a confirmed analysis spec's plan, run
+// by stats-run in a stats-python sandbox, and posts them as the member's
+// Analysis; and ConverseSpecPython and ConverseSpecR, a spec's agent session,
+// which answers its members' messages through an Answerer Operant.
 package analysis
 
 import (
