@@ -8,7 +8,12 @@ FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5
 RUN apk add --no-cache bash \
       coreutils grep sed gawk findutils diffutils procps-ng lsof file xxd \
       perl python3 curl jq make tar gzip unzip \
- && adduser -D -u 1000 sandbox
+ && addgroup -g 65532 sandbox \
+ && adduser -D -u 65532 -G sandbox sandbox \
+ && mkdir /workspace && chown 65532:65532 /workspace
+# The root filesystem is read-only at run time: /tmp is what is writable.
+ENV HOME=/tmp XDG_CACHE_HOME=/tmp/.cache
+WORKDIR /workspace
 USER sandbox
 
 # CPython and the stats stack are built into /opt, then copied whole, so the

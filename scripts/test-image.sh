@@ -1,16 +1,20 @@
 #!/bin/sh
 # Usage: test-image.sh <image> python|r
-# Runs the image's toolchain with networking off: the sandbox user, no git or
+# Runs the image's toolchain as the cluster runs it: no network, a read-only
+# root with /tmp writable, no capabilities. Checks the sandbox user (65532), no git or
 # gh, every stats package importing and computing, and the network refused.
 set -eu
 
 image=${1:?usage: test-image.sh <image> python|r}
 kind=${2:?usage: test-image.sh <image> python|r}
 
-run() { docker run --rm --network none --entrypoint sh "$image" -c "$1"; }
+run() {
+  docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL \
+    --security-opt no-new-privileges --entrypoint sh "$image" -c "$1"
+}
 
 test "$(docker image inspect -f '{{.Config.User}}' "$image")" = sandbox
-test "$(run 'id -u')" = 1000
+test "$(run 'id -u')" = 65532
 run '! command -v git && ! command -v gh'
 
 # A network call that succeeds is the failure.
