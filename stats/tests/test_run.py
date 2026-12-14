@@ -1,0 +1,128 @@
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from stats import cli, results
+from stats.run import RunError, run
+
+FIXTURE = Path(__file__).parent.parent / "fixtures" / "bcg"
+PLAN = FIXTURE / "plan.json"
+INPUTS = FIXTURE / "inputs"
+
+
+def values(out: Path) -> dict[str, str]:
+    document = json.loads((out / "results.json").read_bytes())
+    return {v["ref"]: v["value"] for v in document["values"]}
+
+
+def test_fixture_runs_to_results_and_plots(tmp_path):
+    run(PLAN, INPUTS, tmp_path / "out")
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["bcg-or.svg", "bcg-rr.svg", "results.json"]
+    got = values(tmp_path / "out")
+    # rma(method="REML") on dat.bcg's log risk ratios, https://wviechtb.github.io/metafor/reference/rma.uni.html:
+    # estimate -0.7145 [-1.0669, -0.3622], tau^2 0.3132, I^2 92.22%, Q(12) 152.2330.
+    assert float(got["s4/log_estimate"]) == pytest.approx(-0.7145, abs=5e-5)
+    assert float(got["s5/tau_squared"]) == pytest.approx(0.3132, abs=5e-5)
+    assert float(got["s5/i_squared"]) == pytest.approx(92.22, abs=5e-3)
+    assert float(got["s5/q"]) == pytest.approx(152.2330, abs=5e-5)
+    assert got["s5/df"] == "12"
+    # The same fit's average risk ratio with its 95% CI, predict(res, transf=exp): 0.4894 [0.3441, 0.6962].
+    # https://wviechtb.github.io/metadat/reference/dat.bcg.html
+    assert [float(got[f"s4/{n}"]) for n in ("estimate", "ci95_lower", "ci95_upper")] == [
+        pytest.approx(v, abs=5e-5) for v in (0.4894, 0.3441, 0.6962)
+    ]
+    # escalc(measure="RR") on dat.bcg, the same page: trial 1's yi -0.8893.
+    assert float(got["s1/log_estimate/bcg-01"]) == pytest.approx(-0.8893, abs=5e-5)
+    assert got["s1/rows"] == "13"
+    assert {"s4/weight/bcg-01", "s1/estimate/bcg-01", "s1/ci95_lower/bcg-01", "s1/ci95_upper/bcg-01", "s5/p_value"} <= set(got)
+    assert all("e" not in v and v.lstrip("-").replace(".", "").isdigit() for v in got.values())
+    document = json.loads((tmp_path / "out" / "results.json").read_bytes())
+    assert document["library"] == "stats-0.1.0"
+    assert [v["ref"] for v in document["values"]] == sorted(got)
+
+
+def test_results_are_byte_identical_across_runs(tmp_path):
+    run(PLAN, INPUTS, tmp_path / "a")
+    run(PLAN, INPUTS, tmp_path / "b")
+    for name in ("results.json", "bcg-rr.svg", "bcg-or.svg"):
+        assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes(), name
+    assert str(tmp_path).encode() not in (tmp_path / "a" / "results.json").read_bytes()
+    # The fixture's results.json is the run's output, which make test-image holds the image to;
+    # a change to what the library records rewrites it from a run.
+    assert (tmp_path / "a" / "results.json").read_bytes() == (FIXTURE / "results.json").read_bytes()
+
+
+def test_a_row_marked_not_poolable_is_reported_not_pooled(tmp_path):
+    run(PLAN, INPUTS, tmp_path / "out")
+    document = json.loads((tmp_path / "out" / "results.json").read_bytes())
+    assert document["notPooled"] == [{"paperId": "tpt-madras-1980", "reason": "Declined", "rowId": "bcg-08", "step": "s8"}]
+    got = values(tmp_path / "out")
+    assert (got["s9/studies"], got["s9/not_pooled"]) == ("12", "1")
+    assert "s9/weight/bcg-08" not in got
+    assert "s7/estimate/bcg-08" in got
+    assert b"not pooled" in (tmp_path / "out" / "bcg-or.svg").read_bytes()
+
+
+def test_marking_every_row_leaves_nothing_to_pool(tmp_path):
+    p = json.loads(PLAN.read_text())
+    p[7]["params"] = [{"name": "effect_sizes", "value": "s7"}, {"name": "reason", "value": "mixed_adjustment"}]
+    (tmp_path / "plan.json").write_text(json.dumps(p))
+    with pytest.raises(RunError, match="step 's9': pooling needs at least 2 studies, got 0"):
+        run(tmp_path / "plan.json", INPUTS, tmp_path / "out")
+
+
+def test_an_output_over_the_limit_fails_naming_it(tmp_path):
+    with pytest.raises(RunError, match=r"results\.json is \d+ bytes, over the 16384-byte limit"):
+        run(PLAN, INPUTS, tmp_path / "out", max_file_bytes=16384)
+
+
+def test_a_nonempty_output_directory_is_refused(tmp_path):
+    (tmp_path / "stale").write_text("")
+    with pytest.raises(RunError, match="not empty"):
+        run(PLAN, INPUTS, tmp_path)
+
+
+def test_a_marked_row_missing_from_its_effect_sizes_fails(tmp_path):
+    p = json.loads(PLAN.read_text())
+    p[7]["params"][2]["value"] = "nobody"
+    (tmp_path / "plan.json").write_text(json.dumps(p))
+    with pytest.raises(RunError, match="step 's8': row 'nobody' is not in 's7'"):
+        run(tmp_path / "plan.json", INPUTS, tmp_path / "out")
+
+
+@pytest.mark.parametrize(
+    ("row", "message"),
+    [
+        ("extra,extra-1999,4.5,10,1,10", "line 15 column 'treatment_events': '4.5' is not a count"),
+        ("bcg-01,again-1999,1,10,1,10", "line 15: row id 'bcg-01' repeats"),
+        ("a/b,slash-1999,1,10,1,10", "row id 'a/b' is not of the form"),
+        ("extra,,1,10,1,10", "line 15: no paper_id"),
+        ("extra,extra-1999,11,10,1,10", "events must lie between 0 and a positive total"),
+    ],
+)
+def test_a_bad_input_row_fails_naming_it(tmp_path, row, message):
+    inputs = tmp_path / "inputs"
+    shutil.copytree(INPUTS, inputs)
+    with (inputs / "bcg.csv").open("a") as f:
+        f.write(row + "\n")
+    with pytest.raises(RunError, match=message):
+        run(PLAN, inputs, tmp_path / "out")
+
+
+def test_decimal_is_plain_and_fixed():
+    assert results.decimal(1.99676459085e-26) == "0.0000000000000000000000000199676459085"
+    assert results.decimal(-0.0) == "0"
+    assert results.decimal(12.0) == "12"
+    assert results.decimal(12) == "12"
+    assert results.decimal(-0.714117222073123) == "-0.714117222073"
+
+
+def test_cli_exit_codes(tmp_path, capsys):
+    assert cli.main([str(PLAN), str(INPUTS), str(tmp_path / "ok")]) == 0
+    assert cli.main([str(PLAN), str(INPUTS), str(tmp_path / "ok")]) == 1
+    assert "not empty" in capsys.readouterr().err
+    assert cli.main([str(PLAN), str(tmp_path / "missing"), str(tmp_path / "out")]) == 1
+    assert "bcg.csv" in capsys.readouterr().err
+    assert cli.main([]) == 2

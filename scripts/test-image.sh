@@ -4,9 +4,12 @@ set -eu
 image=${1:?usage: test-image.sh <image> python|r}
 kind=${2:?}
 
+# Any further arguments go to docker run.
 run() {
+  script=$1
+  shift
   docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL \
-    --security-opt no-new-privileges --entrypoint sh "$image" -c "$1"
+    --security-opt no-new-privileges "$@" --entrypoint sh "$image" -c "$script"
 }
 
 test "$(docker image inspect -f '{{.Config.User}}' "$image")" = 65532:65532
@@ -39,7 +42,11 @@ except OSError:
     pass
 else:
     raise SystemExit("python reached the network")
-PY' ;;
+PY'
+  # The fixture plan computes the bytes the library's tests hold.
+  fixture=$(cd "$(dirname "$0")/../stats/fixtures/bcg" && pwd)
+  run 'stats-run /fixture/plan.json /fixture/inputs /tmp/out && cat /tmp/out/results.json' \
+    -v "$fixture:/fixture:ro" | cmp - "$fixture/results.json" ;;
 r)
   run 'Rscript - <<RS
 library(metafor)
