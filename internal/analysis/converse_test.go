@@ -192,11 +192,14 @@ func TestConverse_ContinuedRunAnswersWhatArrivedAsItContinued(t *testing.T) {
 	tests := []struct {
 		name string
 		// before replays a run from before noteDroppedChange.
-		before     bool
+		before bool
+		// listErr fails the catch-up read.
+		listErr    error
 		wantHanded []string
 	}{
 		{name: "success - a message after seen is handed on at once", wantHanded: []string{"answer-6:user:a:while you continued"}},
 		{name: "success - a run from before the change waits for a signal", before: true},
+		{name: "error - a catch-up read that fails is logged, and nothing is posted", listErr: temporal.NewNonRetryableApplicationError("503 unavailable: down", "unavailable", nil)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -206,7 +209,15 @@ func TestConverse_ContinuedRunAnswersWhatArrivedAsItContinued(t *testing.T) {
 				{Seq: 5, Role: mcv1.AnalysisMessage_Member, UserId: "user:a", Text: "handed"},
 				{Seq: 6, Role: mcv1.AnalysisMessage_Member, UserId: "user:a", Text: "while you continued"},
 			}
+			var notes []string
+			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisMessageReplyRequest) (*mcv1.AnalysisMessage, error) {
+				notes = append(notes, in.GetText())
+				return &mcv1.AnalysisMessage{}, nil
+			})
 			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
+				if tt.listErr != nil {
+					return nil, tt.listErr
+				}
 				out := &mcv1.AnalysisMessageList{}
 				for _, m := range messages {
 					if m.GetSeq() > in.GetAfter() {
@@ -242,6 +253,7 @@ func TestConverse_ContinuedRunAnswersWhatArrivedAsItContinued(t *testing.T) {
 
 			require.True(t, env.IsWorkflowCompleted())
 			require.Equal(t, tt.wantHanded, handed)
+			require.Empty(t, notes)
 		})
 	}
 }

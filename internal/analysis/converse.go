@@ -73,9 +73,14 @@ func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisMessageListRe
 	})
 	s := &session{Conversation: c, spec: spec, seen: spec.GetAfter()}
 	s.noting = workflow.GetVersion(ctx, noteDroppedChange, workflow.DefaultVersion, 1) == 1
-	// A continued run answers any message signalled while the last drained.
+	// A continued run answers any message signalled while the last drained;
+	// a read that fails here is only logged, since no one may be waiting.
 	if s.noting && spec.GetAfter() > 0 {
-		s.answer(ctx, s.seen)
+		if fresh, err := s.fresh(ctx, s.seen); err != nil {
+			workflow.GetLogger(ctx).Error("conversation not read on continuing", "error", err)
+		} else {
+			s.hand(ctx, fresh)
+		}
 	}
 	signals := workflow.GetSignalChannel(ctx, MessageSignalName)
 	received := 0
@@ -113,11 +118,21 @@ func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisMessageListRe
 // last it was handed, starting one if none runs. Older messages reach it
 // through the transcript Prepare stages.
 func (s *session) answer(ctx workflow.Context, after uint32) {
+	fresh, err := s.fresh(ctx, after)
+	if err != nil {
+		s.note(ctx, "conversation not read", err)
+		return
+	}
+	s.hand(ctx, fresh)
+}
+
+// fresh reads the member messages after both after and the last handed on,
+// oldest first.
+func (s *session) fresh(ctx workflow.Context, after uint32) ([]*mcv1.AnalysisMessage, error) {
 	var list *mcv1.AnalysisMessageList
 	req := &mcv1.AnalysisMessageListRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), After: max(after, s.seen)}
 	if err := workflow.ExecuteActivity(ctx, ListMessagesName, req).Get(ctx, &list); err != nil {
-		s.note(ctx, "conversation not read", err)
-		return
+		return nil, err
 	}
 	var fresh []*mcv1.AnalysisMessage
 	for _, m := range list.GetItems() {
@@ -126,6 +141,11 @@ func (s *session) answer(ctx workflow.Context, after uint32) {
 		}
 	}
 	slices.SortFunc(fresh, func(a, b *mcv1.AnalysisMessage) int { return cmp.Compare(a.GetSeq(), b.GetSeq()) })
+	return fresh, nil
+}
+
+// hand hands the answerer fresh, starting one if none runs.
+func (s *session) hand(ctx workflow.Context, fresh []*mcv1.AnalysisMessage) {
 	if len(fresh) == 0 {
 		return
 	}

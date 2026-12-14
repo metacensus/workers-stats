@@ -138,10 +138,12 @@ func newest(messages *mcv1.AnalysisMessageList) ([]byte, error) {
 }
 
 // afterAnswer posts the agent's reply, each artifact it names appended as
-// text, read here before the sandbox is released. An artifact it cannot read
-// or a reply cannot carry, and a reply the API calls invalid, are feedback to
-// the agent. The reply posts at most once: any other failure ends the
-// Operant, and the session notes it.
+// text, read here before the sandbox is released. An artifact the sandbox
+// does not hold or a reply cannot carry, and a reply or proposal the API
+// refuses as invalid, are feedback to the agent. The reply posts at most
+// once: Reply retries only a failure that proves nothing was written, and any
+// other failure, a retryable artifact read among them, ends the Operant, and
+// the session notes it.
 func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest, result *operant.Result[*mcv1.AnalysisMessageReplyRequest], sandbox *sandboxv1.Handle) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
 	reply := proto.Clone(result.Output).(*mcv1.AnalysisMessageReplyRequest)
