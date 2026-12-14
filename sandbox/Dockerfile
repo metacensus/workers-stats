@@ -1,18 +1,5 @@
-# Both sandbox images, one target each. BASE defaults to the stand-in stage below
-# until the library's sandbox-base publishes.
-ARG BASE=base
-
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS base
-RUN apk add --no-cache bash \
-      coreutils grep sed gawk findutils diffutils procps-ng lsof file xxd \
-      perl python3 curl jq make tar gzip unzip \
- && addgroup -g 65532 sandbox \
- && adduser -D -u 65532 -G sandbox sandbox \
- && mkdir /workspace && chown 65532:65532 /workspace
-# The root filesystem is read-only at run time: /tmp is what is writable.
-ENV HOME=/tmp XDG_CACHE_HOME=/tmp/.cache
-WORKDIR /workspace
-USER 65532:65532
+# Both sandbox images, one target each, on library-agents' sandbox-base.
+ARG BASE=docker.io/metacensus/sandbox-base:v0.1.0@sha256:45fa2c05bf64f7971b1f9d970ac5621ccf0a51289d644b23ee86ff7855d9b116
 
 # CPython and the stats stack are built into /opt, then copied whole, so the
 # image holds no compiler, uv or package cache.

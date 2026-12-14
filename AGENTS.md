@@ -6,7 +6,7 @@ Work lands through a branch and a pull request, with CI green before it merges. 
 
 ## Layout
 
-- `sandbox/Dockerfile` builds both images, a target each (`python`, `r`), and holds the stand-in `base` stage.
+- `sandbox/Dockerfile` builds both images, a target each (`python`, `r`), on library-agents' `sandbox-base`.
 - `stats/` is the stats library and `stats-run`; its `uv.lock` is the Python image's one source of packages.
 - `sandbox/python/build-constraints.txt` pins the tools that build statsmodels' and matplotlib's sdists.
 - `cmd/workers/operant` is the operant worker.
