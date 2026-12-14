@@ -52,6 +52,9 @@ func posting(ctx workflow.Context) workflow.Context {
 	return workflow.WithActivityOptions(ctx, opts)
 }
 
+// transcriptChange gates reading the transcript through ReadTranscript.
+const transcriptChange = "read-transcript"
+
 // bounded retries an activity a few times over about a minute.
 var bounded = &temporal.RetryPolicy{InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 30 * time.Second, MaximumAttempts: 5}
 
@@ -87,16 +90,21 @@ func prepareAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListReques
 	if err := workflow.ExecuteActivity(ctx, ReadSpecName, read).Get(ctx, &spec); err != nil {
 		return err
 	}
-	var messages *mcv1.AnalysisMessageList
 	list := &mcv1.AnalysisMessageListRequest{TopicId: charter.GetTopicId(), AnalysisSpecId: charter.GetAnalysisSpecId()}
-	if err := workflow.ExecuteActivity(ctx, ListMessagesName, list).Get(ctx, &messages); err != nil {
+	var messagesData []byte
+	if workflow.GetVersion(ctx, transcriptChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		var messages *mcv1.AnalysisMessageList
+		if err := workflow.ExecuteActivity(ctx, ListMessagesName, list).Get(ctx, &messages); err != nil {
+			return err
+		}
+		var err error
+		if messagesData, err = newest(messages); err != nil {
+			return err
+		}
+	} else if err := workflow.ExecuteActivity(ctx, TranscriptName, list).Get(ctx, &messagesData); err != nil {
 		return err
 	}
 	specData, err := pretty(spec)
-	if err != nil {
-		return err
-	}
-	messagesData, err := newest(messages)
 	if err != nil {
 		return err
 	}

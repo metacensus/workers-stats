@@ -24,6 +24,7 @@ const (
 	PostAnalysisName = "stats.v1.PostAnalysis"
 	ListMessagesName = "stats.v1.ListMessages"
 	ReplyName        = "stats.v1.Reply"
+	TranscriptName   = "stats.v1.ReadTranscript"
 )
 
 // Rows reads the rows a spec revision's studies stand for, one per study in
@@ -44,6 +45,7 @@ func (a *Activities) Register(w worker.ActivityRegistry) {
 	w.RegisterActivityWithOptions(a.PostAnalysis, activity.RegisterOptions{Name: PostAnalysisName})
 	w.RegisterActivityWithOptions(a.ListMessages, activity.RegisterOptions{Name: ListMessagesName})
 	w.RegisterActivityWithOptions(a.Reply, activity.RegisterOptions{Name: ReplyName})
+	w.RegisterActivityWithOptions(a.ReadTranscript, activity.RegisterOptions{Name: TranscriptName})
 }
 
 func (a *Activities) ReadAnalysis(ctx context.Context, in *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
@@ -92,7 +94,9 @@ func (a *Activities) ListMessages(ctx context.Context, in *mcv1.AnalysisMessageL
 // Reply posts the agent's message to a spec's conversation, at most once: a
 // reply posted twice is seen twice. Only a failure that proves nothing was
 // written retries; a refusal is non-retryable, typed by its code, and any
-// other failure non-retryable as Ambiguous.
+// other failure non-retryable as Ambiguous. An activity timeout, a worker
+// killed mid-call, is the one failure it cannot see: Temporal retries it,
+// though the call may have written.
 func (a *Activities) Reply(ctx context.Context, in *mcv1.AnalysisMessageReplyRequest) (*mcv1.AnalysisMessage, error) {
 	out := &mcv1.AnalysisMessage{}
 	err := a.API.Call(ctx, "ReplyAnalysisMessage", in, out)
@@ -117,16 +121,27 @@ func refused(err error) error {
 	return err
 }
 
-// unwritten reports whether err proves the API wrote nothing: a 401, a rate
-// limit, a 503 unavailable, or a connection never made.
+// unwritten reports whether err proves the API wrote nothing: a request never
+// sent, a connection never made, a 401 or a rate limit. A 503 unavailable
+// does not: it covers a commit whose outcome is unknown.
 func unwritten(err error) bool {
 	var e *api.Error
 	if errors.As(err, &e) {
-		return e.Status == http.StatusUnauthorized || e.Status == http.StatusTooManyRequests ||
-			(e.Status == http.StatusServiceUnavailable && e.Code == "unavailable")
+		return e.Status == http.StatusUnauthorized || e.Status == http.StatusTooManyRequests
 	}
 	var op *net.OpError
-	return errors.As(err, &op) && op.Op == "dial"
+	return errors.Is(err, api.ErrUnsent) || errors.As(err, &op) && op.Op == "dial"
+}
+
+// ReadTranscript answers MessagesFile's bytes: the newest of the
+// conversation's messages that fit in a file. The whole list stays in the
+// activity, which may be past what a workflow's payload carries.
+func (a *Activities) ReadTranscript(ctx context.Context, in *mcv1.AnalysisMessageListRequest) ([]byte, error) {
+	list, err := a.ListMessages(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	return newest(list)
 }
 
 type unserved struct{}

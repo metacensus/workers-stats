@@ -40,32 +40,60 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("%d %s: %s", e.Status, e.Code, e.Text)
 }
 
+// ErrUnsent wraps a Call's failure before its request was sent.
+var ErrUnsent = errors.New("not sent")
+
 // Call sends in to the route named rpc and decodes its answer into out.
 func (c *Client) Call(ctx context.Context, rpc string, in, out proto.Message) error {
-	route, err := find(rpc)
+	req, err := c.request(ctx, rpc, in)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnsent, err)
+	}
+	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return err
+	}
+	defer resp.Body.Close()
+	answer, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		failure := &mcv1.Failure{}
+		if protojson.Unmarshal(answer, failure) != nil {
+			failure.Error = string(answer)
+		}
+		return &Error{Status: resp.StatusCode, Code: failure.GetCode(), Text: failure.GetError()}
+	}
+	return protojson.UnmarshalOptions{DiscardUnknown: true}.Unmarshal(answer, out)
+}
+
+// request builds the request Call sends.
+func (c *Client) request(ctx context.Context, rpc string, in proto.Message) (*http.Request, error) {
+	route, err := find(rpc)
+	if err != nil {
+		return nil, err
 	}
 	token, err := c.token()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	body, err := protojson.Marshal(in)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// Numbers decode as written: a uint64 stays digits, not 1e+06.
 	var fields map[string]any
 	d := json.NewDecoder(bytes.NewReader(body))
 	d.UseNumber()
 	if err := d.Decode(&fields); err != nil {
-		return err
+		return nil, err
 	}
 	path := route.Path
 	for _, p := range route.Params {
 		v, ok := fields[p]
 		if !ok {
-			return fmt.Errorf("%s: no %s", rpc, p)
+			return nil, fmt.Errorf("%s: no %s", rpc, p)
 		}
 		path = strings.Replace(path, "{"+p+"}", url.PathEscape(fmt.Sprint(v)), 1)
 	}
@@ -85,29 +113,13 @@ func (c *Client) Call(ctx context.Context, rpc string, in, out proto.Message) er
 	}
 	req, err := http.NewRequestWithContext(ctx, route.Method, target, reader)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	if reader != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	answer, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode != http.StatusOK {
-		failure := &mcv1.Failure{}
-		if protojson.Unmarshal(answer, failure) != nil {
-			failure.Error = string(answer)
-		}
-		return &Error{Status: resp.StatusCode, Code: failure.GetCode(), Text: failure.GetError()}
-	}
-	return protojson.UnmarshalOptions{DiscardUnknown: true}.Unmarshal(answer, out)
+	return req, nil
 }
 
 func (c *Client) token() (string, error) {

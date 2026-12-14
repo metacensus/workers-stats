@@ -38,7 +38,8 @@ const (
 	// answerer's reply, so continue-as-new cancels no answer in flight.
 	replyPoll = time.Minute
 	replyWait = 30 * time.Minute
-	// noteDroppedChange gates noting the answer continue-as-new cancels.
+	// noteDroppedChange gates noting the answer continue-as-new cancels, and
+	// a continued run's reading what arrived as it continued.
 	noteDroppedChange = "note-dropped-answer"
 )
 
@@ -59,6 +60,10 @@ type session struct {
 	// seen is the newest seq handed on; it rides continue-as-new as after.
 	seen     uint32
 	answerer workflow.ChildWorkflowFuture
+	// noting is noteDroppedChange's: a continued run picks up what the last
+	// left unhanded, and a run that continues as new notes an answer it
+	// cancels.
+	noting bool
 }
 
 func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisMessageListRequest) error {
@@ -67,6 +72,11 @@ func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisMessageListRe
 		RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 5},
 	})
 	s := &session{Conversation: c, spec: spec, seen: spec.GetAfter()}
+	s.noting = workflow.GetVersion(ctx, noteDroppedChange, workflow.DefaultVersion, 1) == 1
+	// A continued run answers any message signalled while the last drained.
+	if s.noting && spec.GetAfter() > 0 {
+		s.answer(ctx, s.seen)
+	}
 	signals := workflow.GetSignalChannel(ctx, MessageSignalName)
 	received := 0
 	waited := time.Duration(0)
@@ -174,7 +184,7 @@ func (s *session) note(ctx workflow.Context, what string, err error) {
 // replied, or waited is past replyWait, when the answer continuing as new
 // cancels is noted.
 func (s *session) drained(ctx workflow.Context, waited time.Duration) bool {
-	if workflow.GetVersion(ctx, noteDroppedChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+	if !s.noting {
 		return waited >= replyWait || s.replied(ctx)
 	}
 	if s.replied(ctx) {

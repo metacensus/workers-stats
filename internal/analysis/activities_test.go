@@ -117,18 +117,21 @@ func TestReply(t *testing.T) {
 		// answers 200.
 		statuses []int
 		code     string
-		// down closes the server first, so no connection is made.
+		// down closes the server first, so no connection is made; noToken
+		// leaves the token file unwritten, so no request is sent.
 		down      bool
+		noToken   bool
 		wantCalls int
 		wantErr   string
 	}{
 		{name: "success - posted", wantCalls: 1},
-		{name: "success - a 503 unavailable retries, and the reply posts once", statuses: []int{http.StatusServiceUnavailable}, code: "unavailable", wantCalls: 2},
 		{name: "success - a rate limit retries", statuses: []int{http.StatusTooManyRequests}, code: "rate_limited", wantCalls: 2},
 		{name: "success - a 401 while the token file rotates retries", statuses: []int{http.StatusUnauthorized}, code: "unauthenticated", wantCalls: 2},
 		{name: "error - a refusal ends unretried, typed by its code", statuses: []int{http.StatusConflict}, code: "stale_revision", wantCalls: 1, wantErr: "stale_revision"},
 		{name: "error - a server error may have written, and ends unretried", statuses: []int{http.StatusBadGateway}, wantCalls: 1, wantErr: "Ambiguous"},
 		{name: "error - a timeout may have written, and ends unretried", statuses: []int{http.StatusRequestTimeout}, wantCalls: 1, wantErr: "Ambiguous"},
+		{name: "error - a 503 unavailable may have committed, and ends unretried", statuses: []int{http.StatusServiceUnavailable}, code: "unavailable", wantCalls: 1, wantErr: "Ambiguous"},
+		{name: "error - a request never sent retries until the policy ends it", noToken: true, wantErr: "not sent"},
 		{name: "error - a connection never made retries until the policy ends it", down: true, wantErr: "dial"},
 	}
 	for _, tt := range tests {
@@ -149,7 +152,9 @@ func TestReply(t *testing.T) {
 				defer s.Close()
 			}
 			path := filepath.Join(t.TempDir(), "token")
-			require.NoError(t, os.WriteFile(path, []byte("t"), 0o600))
+			if !tt.noToken {
+				require.NoError(t, os.WriteFile(path, []byte("t"), 0o600))
+			}
 			a := &Activities{API: &api.Client{BaseURL: s.URL, TokenFile: path, HTTP: &http.Client{}}}
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			register(env, ReplyName, a.Reply)
@@ -167,7 +172,7 @@ func TestReply(t *testing.T) {
 				return
 			}
 			require.ErrorContains(t, err, tt.wantErr)
-			if tt.down {
+			if tt.down || tt.noToken {
 				require.NotContains(t, err.Error(), "Ambiguous")
 			}
 		})
