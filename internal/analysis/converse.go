@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"time"
-	"unicode/utf8"
 
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/temporal"
@@ -29,6 +28,9 @@ const (
 	MessageSignalName = "message"
 )
 
+// Note is the member's whole view of a failure; its detail is logged.
+const Note = "I stopped before answering. Send another message to try again."
+
 const (
 	// signalsPerRun bounds history before continue-as-new.
 	signalsPerRun = 100
@@ -36,8 +38,6 @@ const (
 	// answerer's reply, so continue-as-new cancels no answer in flight.
 	replyPoll = time.Minute
 	replyWait = 30 * time.Minute
-	// noteMax is the most of a failure a note quotes.
-	noteMax = 300
 )
 
 // Conversation is a ConverseSpec workflow, which hands each new member
@@ -81,10 +81,12 @@ func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisMessageListRe
 		}
 		sel.AddReceive(ctx.Done(), func(workflow.ReceiveChannel, bool) {})
 		polling := received >= signalsPerRun
+		timerCtx, cancelTimer := workflow.WithCancel(ctx)
 		if polling {
-			sel.AddFuture(workflow.NewTimer(ctx, replyPoll), func(workflow.Future) { waited += replyPoll })
+			sel.AddFuture(workflow.NewTimer(timerCtx, replyPoll), func(workflow.Future) { waited += replyPoll })
 		}
 		sel.Select(ctx)
+		cancelTimer()
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -102,7 +104,7 @@ func (s *session) answer(ctx workflow.Context, after uint32) {
 	var list *mcv1.AnalysisMessageList
 	req := &mcv1.AnalysisMessageListRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), After: max(after, s.seen)}
 	if err := workflow.ExecuteActivity(ctx, ListMessagesName, req).Get(ctx, &list); err != nil {
-		s.note(ctx, "I could not read the conversation", err)
+		s.note(ctx, "conversation not read", err)
 		return
 	}
 	var fresh []*mcv1.AnalysisMessage
@@ -117,14 +119,14 @@ func (s *session) answer(ctx workflow.Context, after uint32) {
 	}
 	if s.answerer == nil {
 		if err := s.start(ctx, fresh[0].GetSeq()); err != nil {
-			s.note(ctx, "I could not start", err)
+			s.note(ctx, "answerer not started", err)
 			return
 		}
 	}
 	for _, m := range fresh {
 		in := &operantv1.MessageInput{From: m.GetUserId(), Text: m.GetText()}
 		if err := s.answerer.SignalChildWorkflow(ctx, operant.MessageSignalName, in).Get(ctx, nil); err != nil {
-			s.note(ctx, "I could not read your message", err)
+			s.note(ctx, "message not handed on", err)
 			return
 		}
 		s.seen = m.GetSeq()
@@ -153,16 +155,15 @@ func (s *session) ended(ctx workflow.Context, err error) {
 	if err == nil {
 		err = errors.New("it ended")
 	}
-	s.note(ctx, "I stopped before answering", err)
+	s.note(ctx, "answerer ended", err)
 }
 
-// note replies with what went wrong; the conversation goes on regardless.
+// note logs what went wrong and replies with Note, at most once; the
+// conversation goes on regardless.
 func (s *session) note(ctx workflow.Context, what string, err error) {
-	reply := &mcv1.AnalysisMessageReplyRequest{
-		TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(),
-		Text: fmt.Sprintf("%s: %s. Send another message to try again.", what, short(err)),
-	}
-	if err := workflow.ExecuteActivity(ctx, ReplyName, reply).Get(ctx, nil); err != nil {
+	workflow.GetLogger(ctx).Error(what, "error", err)
+	reply := &mcv1.AnalysisMessageReplyRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), Text: Note}
+	if err := workflow.ExecuteActivity(once(ctx), ReplyName, reply).Get(ctx, nil); err != nil {
 		workflow.GetLogger(ctx).Error("failure note not posted", "error", err)
 	}
 }
@@ -179,22 +180,4 @@ func (s *session) replied(ctx workflow.Context) bool {
 		return false
 	}
 	return slices.ContainsFunc(list.GetItems(), func(m *mcv1.AnalysisMessage) bool { return m.GetRole() == mcv1.AnalysisMessage_Agent })
-}
-
-// short is err's own message, the root's where it wraps an
-// ApplicationError, cut to noteMax.
-func short(err error) string {
-	why := err.Error()
-	var app *temporal.ApplicationError
-	if errors.As(err, &app) {
-		why = app.Message()
-	}
-	if len(why) <= noteMax {
-		return why
-	}
-	cut := noteMax
-	for cut > 0 && !utf8.RuneStart(why[cut]) {
-		cut--
-	}
-	return why[:cut] + "…"
 }

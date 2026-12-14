@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -29,7 +30,9 @@ func TestConverse(t *testing.T) {
 	tests := []struct {
 		name string
 		// failFirst makes the first answerer end on its first message.
-		failFirst  bool
+		failFirst bool
+		// replyErr fails every reply the session posts.
+		replyErr   error
 		wantHanded []string
 		wantNotes  []string
 	}{
@@ -41,7 +44,14 @@ func TestConverse(t *testing.T) {
 			name:       "error - an answerer that ends is noted, and the next message starts another",
 			failFirst:  true,
 			wantHanded: []string{"answer-2:user:a:why RR?", "answer-4:user:b:and OR?", "answer-4:user:a:thanks"},
-			wantNotes:  []string{"I stopped before answering: sandbox lease timed out. Send another message to try again."},
+			wantNotes:  []string{Note},
+		},
+		{
+			name:       "error - a note that fails to post is tried once, and the session goes on",
+			failFirst:  true,
+			replyErr:   errors.New("connection reset"),
+			wantHanded: []string{"answer-2:user:a:why RR?", "answer-4:user:b:and OR?", "answer-4:user:a:thanks"},
+			wantNotes:  []string{Note},
 		},
 	}
 	for _, tt := range tests {
@@ -65,7 +75,7 @@ func TestConverse(t *testing.T) {
 			})
 			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisMessageReplyRequest) (*mcv1.AnalysisMessage, error) {
 				notes = append(notes, in.GetText())
-				return &mcv1.AnalysisMessage{}, nil
+				return &mcv1.AnalysisMessage{}, tt.replyErr
 			})
 			started := 0
 			env.RegisterWorkflowWithOptions(func(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest) error {
