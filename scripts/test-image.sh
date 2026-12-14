@@ -7,13 +7,19 @@ kind=${2:?}
 run() {
   script=$1
   shift
-  docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL \
+  docker run --rm --network none --read-only --tmpfs /tmp --tmpfs /workspace:mode=1777 --cap-drop ALL \
     --security-opt no-new-privileges "$@" --entrypoint sh "$image" -c "$script"
 }
 
 test "$(docker image inspect -f '{{.Config.User}}' "$image")" = 65532:65532
 test "$(run 'id -u')" = 65532
 run '! command -v git && ! command -v gh'
+
+case $kind in
+python|r)
+  # As the sandbox pod runs it: HOME and the working directory are writable.
+  run 'test "$(pwd)" = /workspace && touch "$HOME/.probe" /workspace/.probe' ;;
+esac
 
 # A network call that succeeds is the failure.
 if run 'curl -sS -m 3 -o /dev/null https://example.com' 2>/dev/null; then

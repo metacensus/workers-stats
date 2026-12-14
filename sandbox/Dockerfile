@@ -1,4 +1,6 @@
-# Both sandbox images, one target each, on library-agents' sandbox-base.
+# Both sandbox images, one target each, on library-agents' sandbox-base. Each
+# runs as uid 65532 on a read-only root with /tmp and /workspace mounted, so
+# HOME and the caches are under /tmp.
 ARG BASE=docker.io/metacensus/sandbox-base:v0.1.0@sha256:45fa2c05bf64f7971b1f9d970ac5621ccf0a51289d644b23ee86ff7855d9b116
 
 # CPython and the stats stack are built into /opt, then copied whole, so the
@@ -22,7 +24,8 @@ USER root
 RUN apk add --no-cache freetype libpng libstdc++
 COPY --from=python-build /opt/python /opt/python
 COPY --from=python-build /opt/venv /opt/venv
-ENV PATH=/opt/venv/bin:$PATH MPLBACKEND=Agg MPLCONFIGDIR=/tmp/matplotlib
+ENV PATH=/opt/venv/bin:$PATH MPLBACKEND=Agg MPLCONFIGDIR=/tmp/matplotlib HOME=/tmp XDG_CACHE_HOME=/tmp/.cache
+WORKDIR /workspace
 USER 65532:65532
 
 # R from Alpine and metafor from a dated CRAN snapshot; the compilers it needs
@@ -34,4 +37,6 @@ RUN apk add --no-cache R R-mathlib libgfortran libstdc++ \
  && apk add --no-cache --virtual .build R-dev build-base gfortran \
  && Rscript -e "install.packages('metafor', repos = '$CRAN', Ncpus = 4); library(metafor)" \
  && apk del .build
+ENV HOME=/tmp XDG_CACHE_HOME=/tmp/.cache
+WORKDIR /workspace
 USER 65532:65532
