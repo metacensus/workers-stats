@@ -39,6 +39,7 @@ func Operant() operant.Operant[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateReq
 			},
 		},
 		Prepare: prepare,
+		After:   after,
 		Gates: []operant.Gate[*mcv1.AnalysisGetRequest]{
 			operant.Command[*mcv1.AnalysisGetRequest]("rerun", rerunGate),
 			operant.Command[*mcv1.AnalysisGetRequest]("rows", rowsGate),

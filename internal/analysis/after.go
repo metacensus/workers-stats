@@ -1,0 +1,85 @@
+package analysis
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"time"
+
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/proto"
+
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	operant "github.com/metacensus/library-agents/lib/operant/v1"
+	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
+	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
+)
+
+// after posts the agent's findings as the Analysis, Complete, once the
+// gates pass. It reads the plan, rows and results back and holds the plan
+// and rows to the API's, which the sandbox cannot rewrite; findings Check
+// refuses, a file that differs, and a post the API calls invalid are
+// feedback to the agent. Any other error ends the Operant.
+func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *operant.Result[*mcv1.AnalysisUpdateRequest], sandbox *sandboxv1.Handle) error {
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
+	var analysis *mcv1.Analysis
+	if err := workflow.ExecuteActivity(ctx, ReadAnalysisName, charter).Get(ctx, &analysis); err != nil {
+		return ends(err)
+	}
+	var spec *mcv1.AnalysisSpec
+	read := &mcv1.AnalysisSpecGetRequest{TopicId: analysis.GetTopicId(), AnalysisSpecId: analysis.GetAnalysisSpecId(), Revision: analysis.GetSpecRevision()}
+	if err := workflow.ExecuteActivity(ctx, ReadSpecName, read).Get(ctx, &spec); err != nil {
+		return ends(err)
+	}
+	plan, err := Plan(spec)
+	if err != nil {
+		return err
+	}
+	var rows []byte
+	if err := workflow.ExecuteActivity(ctx, ReadRowsName, spec).Get(ctx, &rows); err != nil {
+		return ends(err)
+	}
+
+	staged := map[string][]byte{}
+	for _, path := range []string{PlanFile, RowsFile, ResultsFile} {
+		if staged[path], err = handle.Get(ctx, sandbox, path); err != nil {
+			return ends(err)
+		}
+	}
+	for path, want := range map[string][]byte{PlanFile: plan, RowsFile: rows} {
+		if !bytes.Equal(staged[path], want) {
+			return feedback(fmt.Sprintf("%s is not the file staged: leave the plan and inputs as they are", path))
+		}
+	}
+	results, err := ParseResults(staged[ResultsFile])
+	if err != nil {
+		return feedback(err.Error())
+	}
+	if err := Check(result.Output, spec, results); err != nil {
+		return feedback(err.Error())
+	}
+
+	post := proto.Clone(result.Output).(*mcv1.AnalysisUpdateRequest)
+	post.TopicId, post.AnalysisId, post.Status = charter.GetTopicId(), charter.GetAnalysisId(), mcv1.Analysis_Complete
+	post.Receipt = Receipt(rows, results, spec.GetRevision(), workflow.Now(ctx))
+	err = workflow.ExecuteActivity(ctx, PostAnalysisName, post).Get(ctx, nil)
+	var app *temporal.ApplicationError
+	if errors.As(err, &app) && app.Type() == "analysis_invalid" {
+		return feedback(app.Message())
+	}
+	return ends(err)
+}
+
+func feedback(why string) error {
+	return temporal.NewNonRetryableApplicationError(why, "FindingsRefused", nil)
+}
+
+// ends makes err one that ends the Operant rather than one the agent
+// answers: its text alone, no longer an ApplicationError.
+func ends(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(err.Error())
+}

@@ -1,0 +1,115 @@
+package analysis
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/proto"
+
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	operant "github.com/metacensus/library-agents/lib/operant/v1"
+	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
+)
+
+func TestAfter(t *testing.T) {
+	tests := []struct {
+		name     string
+		sandbox  func(files map[string][]byte)
+		output   func(*mcv1.AnalysisUpdateRequest)
+		postErr  error
+		feedback string // the refusal the agent reads
+		ends     string // the error that ends the Operant
+	}{
+		{name: "success - the findings post Complete with the receipt"},
+		{
+			name:     "error - rows rewritten in the sandbox are feedback",
+			sandbox:  func(f map[string][]byte) { f[RowsFile] = []byte("row_id\n") },
+			feedback: "inputs/rows.csv is not the file staged",
+		},
+		{
+			name:     "error - results that do not parse are feedback",
+			sandbox:  func(f map[string][]byte) { f[ResultsFile] = []byte("{") },
+			feedback: "out/results.json",
+		},
+		{
+			name:     "error - findings Check refuses are feedback",
+			output:   func(o *mcv1.AnalysisUpdateRequest) { o.Findings[0].PooledEstimate.Estimate = "0.49" },
+			feedback: `"0.49" is not a value`,
+		},
+		{
+			name:     "error - a post the API calls invalid is feedback",
+			postErr:  temporal.NewNonRetryableApplicationError("400 analysis_invalid: a cell outside", "analysis_invalid", nil),
+			feedback: "400 analysis_invalid: a cell outside",
+		},
+		{
+			name:    "error - an analysis no longer running ends the Operant",
+			postErr: temporal.NewNonRetryableApplicationError("409 finished: no", "finished", nil),
+			ends:    "409 finished: no",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+			env.SetStartTime(now)
+			spec := fixtureSpec(t)
+			plan, err := Plan(spec)
+			require.NoError(t, err)
+			rows := read(t, "inputs/bcg.csv")
+			files := map[string][]byte{PlanFile: plan, RowsFile: rows, ResultsFile: read(t, "results.json")}
+			if tt.sandbox != nil {
+				tt.sandbox(files)
+			}
+			var posted []*mcv1.AnalysisUpdateRequest
+			register(env, ReadAnalysisName, func(_ context.Context, in *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
+				return &mcv1.Analysis{Id: in.GetAnalysisId(), TopicId: in.GetTopicId(), AnalysisSpecId: spec.GetId(), SpecRevision: spec.GetRevision(), Sandbox: mcv1.AnalysisSandbox_StatsPython}, nil
+			})
+			register(env, ReadSpecName, func(context.Context, *mcv1.AnalysisSpecGetRequest) (*mcv1.AnalysisSpec, error) { return spec, nil })
+			register(env, ReadRowsName, func(context.Context, *mcv1.AnalysisSpec) ([]byte, error) { return rows, nil })
+			register(env, PostAnalysisName, func(_ context.Context, in *mcv1.AnalysisUpdateRequest) (*mcv1.Analysis, error) {
+				posted = append(posted, in)
+				return &mcv1.Analysis{}, tt.postErr
+			})
+			register(env, sandboxv1.GetFileActivityName, func(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
+				data, ok := files[in.GetPath()]
+				if !ok {
+					return nil, errors.New("no file " + in.GetPath())
+				}
+				return &sandboxv1.GetFileResult{Data: data}, nil
+			})
+			out := findings()
+			if tt.output != nil {
+				tt.output(out)
+			}
+
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				return after(ctx, charter, &operant.Result[*mcv1.AnalysisUpdateRequest]{Output: out}, sandbox)
+			})
+			err = env.GetWorkflowError()
+
+			var app *temporal.ApplicationError
+			switch {
+			case tt.feedback != "":
+				require.ErrorAs(t, err, &app)
+				require.True(t, app.NonRetryable())
+				require.Contains(t, app.Message(), tt.feedback)
+			case tt.ends != "":
+				require.ErrorContains(t, err, tt.ends)
+				require.False(t, errors.As(err, &app) && app.NonRetryable(), "an ending error is not feedback: %v", err)
+			default:
+				require.NoError(t, err)
+				require.Len(t, posted, 1)
+				want := proto.Clone(findings()).(*mcv1.AnalysisUpdateRequest)
+				want.TopicId, want.AnalysisId, want.Status = "topic:bcg", "analysis:1", mcv1.Analysis_Complete
+				want.Receipt = Receipt(rows, fixtureResults(t), spec.GetRevision(), now)
+				require.True(t, proto.Equal(want, posted[0]), "posted %v", posted[0])
+			}
+		})
+	}
+}
