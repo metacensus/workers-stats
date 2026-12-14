@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -34,6 +35,17 @@ const (
 	// artifactMax is the most of one artifact a reply carries.
 	artifactMax = 64 << 10
 )
+
+// replyInvalid is the codes of ReplyAnalysisMessage's refusals of the reply
+// itself: 400 message_invalid and 422 invalid_content.
+var replyInvalid = []string{"message_invalid", "invalid_content"}
+
+// once runs an activity a single time: a reply posted twice is seen twice.
+func once(ctx workflow.Context) workflow.Context {
+	opts := workflow.GetActivityOptions(ctx)
+	opts.RetryPolicy = &temporal.RetryPolicy{MaximumAttempts: 1}
+	return workflow.WithActivityOptions(ctx, opts)
+}
 
 //go:embed answer.md
 var answerPrompt string
@@ -86,8 +98,10 @@ func prepareAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListReques
 }
 
 // afterAnswer posts the agent's reply, each artifact it names appended as
-// text, read here before the sandbox is released. An artifact a reply cannot
-// carry, and a reply the API refuses, are feedback to the agent.
+// text, read here before the sandbox is released. An artifact it cannot read
+// or a reply cannot carry, and a reply the API calls invalid, are feedback to
+// the agent. The reply posts at most once: any other failure ends the
+// Operant, and the session notes it.
 func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest, result *operant.Result[*mcv1.AnalysisMessageReplyRequest], sandbox *sandboxv1.Handle) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
 	reply := proto.Clone(result.Output).(*mcv1.AnalysisMessageReplyRequest)
@@ -97,7 +111,7 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 	for _, path := range result.Artifacts {
 		data, err := handle.Get(ctx, sandbox, path)
 		if err != nil {
-			return ends(err)
+			return feedback(fmt.Sprintf("%s could not be read: %v. Name only files this sandbox holds, or [] for none", path, err))
 		}
 		if !utf8.Valid(data) || len(data) > artifactMax {
 			return feedback(fmt.Sprintf("%s is not text a reply can carry: name only text artifacts under %d KiB, or describe it in the reply", path, artifactMax>>10))
@@ -108,9 +122,9 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 	if strings.TrimSpace(reply.Text) == "" {
 		return feedback("the reply has no text")
 	}
-	err := workflow.ExecuteActivity(ctx, ReplyName, reply).Get(ctx, nil)
+	err := workflow.ExecuteActivity(once(ctx), ReplyName, reply).Get(ctx, nil)
 	var app *temporal.ApplicationError
-	if errors.As(err, &app) && app.NonRetryable() {
+	if errors.As(err, &app) && slices.Contains(replyInvalid, app.Type()) {
 		return feedback(app.Message())
 	}
 	return ends(err)

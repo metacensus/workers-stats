@@ -47,8 +47,9 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 			return ends(err)
 		}
 	}
-	for path, want := range map[string][]byte{PlanFile: plan, RowsFile: rows} {
-		if !bytes.Equal(staged[path], want) {
+	want := map[string][]byte{PlanFile: plan, RowsFile: rows}
+	for _, path := range []string{PlanFile, RowsFile} {
+		if !bytes.Equal(staged[path], want[path]) {
 			return feedback(fmt.Sprintf("%s is not the file staged: leave the plan and inputs as they are", path))
 		}
 	}
