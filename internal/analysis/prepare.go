@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
@@ -18,6 +19,8 @@ const (
 	// runPlan writes the results the agent reads and the rerun gate compares.
 	runPlan        = "stats-run /workspace/" + PlanFile + " /workspace/inputs /workspace/" + OutDir
 	runPlanTimeout = 10 * time.Minute
+	// errorTail is how much of stats-run's output a failure keeps: its end.
+	errorTail = 4 << 10
 )
 
 // prepare stages the analysis's confirmed spec revision in a new sandbox,
@@ -33,10 +36,17 @@ func prepare(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, sandbox *sa
 	if analysis.GetSandbox() != mcv1.AnalysisSandbox_StatsPython {
 		return fail(ctx, charter, fmt.Sprintf("%s runs in stats-python, not %s", Name, analysis.GetSandbox()))
 	}
+	// Revision 0 reads the latest, which no member confirmed.
+	if analysis.GetSpecRevision() == 0 {
+		return fail(ctx, charter, "the analysis names no spec revision")
+	}
 	var spec *mcv1.AnalysisSpec
 	read := &mcv1.AnalysisSpecGetRequest{TopicId: analysis.GetTopicId(), AnalysisSpecId: analysis.GetAnalysisSpecId(), Revision: analysis.GetSpecRevision()}
 	if err := workflow.ExecuteActivity(ctx, ReadSpecName, read).Get(ctx, &spec); err != nil {
 		return err
+	}
+	if spec.GetRevision() != analysis.GetSpecRevision() {
+		return fail(ctx, charter, fmt.Sprintf("read spec revision %d, not the analysis's %d", spec.GetRevision(), analysis.GetSpecRevision()))
 	}
 	plan, err := Plan(spec)
 	if err != nil {
@@ -63,7 +73,7 @@ func prepare(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, sandbox *sa
 		return err
 	}
 	if exit.State.GetStatus() != execdv1.Status_STATUS_EXITED || exit.State.GetExit() != 0 {
-		return fail(ctx, charter, "stats-run refused the plan:\n"+exit.Output)
+		return fail(ctx, charter, "stats-run refused the plan:\n"+tail(exit.Output))
 	}
 	return nil
 }
@@ -75,4 +85,15 @@ func fail(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, why string) er
 		return err
 	}
 	return temporal.NewNonRetryableApplicationError(why, "AnalysisFailed", nil)
+}
+
+func tail(output string) string {
+	if len(output) <= errorTail {
+		return output
+	}
+	cut := len(output) - errorTail
+	for cut < len(output) && !utf8.RuneStart(output[cut]) {
+		cut++
+	}
+	return "…" + output[cut:]
 }

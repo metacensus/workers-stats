@@ -41,13 +41,11 @@ func (a *Activities) Register(w worker.ActivityRegistry) {
 	w.RegisterActivityWithOptions(a.PostAnalysis, activity.RegisterOptions{Name: PostAnalysisName})
 }
 
-// ReadAnalysis reads the analysis a Charter names.
 func (a *Activities) ReadAnalysis(ctx context.Context, in *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
 	out := &mcv1.Analysis{}
 	return out, refused(a.API.Call(ctx, "GetAnalysis", in, out))
 }
 
-// ReadSpec reads the spec at the revision the analysis runs from.
 func (a *Activities) ReadSpec(ctx context.Context, in *mcv1.AnalysisSpecGetRequest) (*mcv1.AnalysisSpec, error) {
 	spec := &mcv1.AnalysisSpec{}
 	return spec, refused(a.API.Call(ctx, "GetAnalysisSpec", in, spec))
@@ -75,24 +73,22 @@ func (a *Activities) ReadRows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]b
 	return data, nil
 }
 
-// PostAnalysis posts the run's findings or its failure.
 func (a *Activities) PostAnalysis(ctx context.Context, in *mcv1.AnalysisUpdateRequest) (*mcv1.Analysis, error) {
 	out := &mcv1.Analysis{}
 	return out, refused(a.API.Call(ctx, "UpdateAnalysis", in, out))
 }
 
-// refused makes a refusal non-retryable, typed by its code; any other error
-// retries.
+// refused makes a refusal non-retryable, typed by its code; a timeout, a
+// rate limit and any other error retry.
 func refused(err error) error {
 	var e *api.Error
-	if errors.As(err, &e) && e.Status >= http.StatusBadRequest && e.Status < http.StatusInternalServerError {
+	if errors.As(err, &e) && e.Status >= http.StatusBadRequest && e.Status < http.StatusInternalServerError &&
+		e.Status != http.StatusRequestTimeout && e.Status != http.StatusTooManyRequests {
 		return temporal.NewNonRetryableApplicationError(e.Error(), e.Code, nil)
 	}
 	return err
 }
 
-// unserved is Rows until the contract serves a run's rows: it refuses every
-// read.
 type unserved struct{}
 
 func (unserved) Rows(context.Context, *mcv1.AnalysisSpec) ([]Row, error) {

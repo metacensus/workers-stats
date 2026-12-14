@@ -9,7 +9,7 @@ Work lands through a branch and a pull request, with CI green before it merges. 
 - `sandbox/Dockerfile` builds both images, a target each (`python`, `r`), and holds the stand-in `base` stage.
 - `stats/` is the stats library and `stats-run`; its `uv.lock` is the Python image's one source of packages.
 - `sandbox/python/build-constraints.txt` pins the tools that build statsmodels' and matplotlib's sdists.
-- `cmd/workers/operant` is the operant worker and its Dockerfile; `internal/analysis` is `AnalyzeTopicPython`, its staging, checks and activities; `internal/api` calls library-api's routes by name.
+- `cmd/workers/operant` is the operant worker.
 - `scripts/test-image.sh` is `make test-image`.
 - `.github/workflows/` holds `ci.yml` (pull requests), `main.yml` (publish on push to `main`), `release.yml` (version tags) and `actions-audit.yml`; every action is pinned to a commit SHA.
 

@@ -72,6 +72,8 @@ func TestPostAnalysis(t *testing.T) {
 		{name: "success - posted", status: http.StatusOK},
 		{name: "error - a refusal does not retry", status: http.StatusConflict, kind: "finished"},
 		{name: "error - a server error retries", status: http.StatusBadGateway, retryable: true},
+		{name: "error - a timeout retries", status: http.StatusRequestTimeout, retryable: true},
+		{name: "error - a rate limit retries", status: http.StatusTooManyRequests, retryable: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

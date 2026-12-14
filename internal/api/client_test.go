@@ -56,6 +56,14 @@ func TestCall(t *testing.T) {
 			want:   seen{method: "GET", path: "/metacensus/api/v1/topic/topic:a%2Fb/analysis-spec/analysisspec:1", query: "revision=2", auth: "Bearer t0k"},
 		},
 		{
+			name:   "success - a large number in the query stays digits",
+			rpc:    "GetAnalysisSpec",
+			in:     &mcv1.AnalysisSpecGetRequest{TopicId: "topic:a", AnalysisSpecId: "analysisspec:1", Revision: 1000000},
+			status: http.StatusOK,
+			answer: `{"revision": 2}`,
+			want:   seen{method: "GET", path: "/metacensus/api/v1/topic/topic:a/analysis-spec/analysisspec:1", query: "revision=1000000", auth: "Bearer t0k"},
+		},
+		{
 			name:   "error - a refusal's code",
 			rpc:    "GetAnalysisSpec",
 			in:     &mcv1.AnalysisSpecGetRequest{TopicId: "topic:a", AnalysisSpecId: "analysisspec:1"},

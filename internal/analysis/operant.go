@@ -21,8 +21,8 @@ var prompt string
 // The gates, in the sandbox: the plan reruns to the same bytes, and the
 // rows and plan are the ones staged.
 const (
-	rerun = "rm -rf /tmp/rerun && stats-run /workspace/" + PlanFile + " /workspace/inputs /tmp/rerun && cmp /tmp/rerun/results.json /workspace/" + ResultsFile
-	rows  = "cd /workspace && sha256sum -c " + ChecksumsFile
+	rerunGate = "rm -rf /tmp/rerun && stats-run /workspace/" + PlanFile + " /workspace/inputs /tmp/rerun && cmp /tmp/rerun/results.json /workspace/" + ResultsFile
+	rowsGate  = "cd /workspace && sha256sum -c " + ChecksumsFile
 )
 
 func Operant() operant.Operant[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateRequest] {
@@ -40,8 +40,8 @@ func Operant() operant.Operant[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateReq
 		},
 		Prepare: prepare,
 		Gates: []operant.Gate[*mcv1.AnalysisGetRequest]{
-			operant.Command[*mcv1.AnalysisGetRequest]("rerun", rerun),
-			operant.Command[*mcv1.AnalysisGetRequest]("rows", rows),
+			operant.Command[*mcv1.AnalysisGetRequest]("rerun", rerunGate),
+			operant.Command[*mcv1.AnalysisGetRequest]("rows", rowsGate),
 		},
 	}
 }

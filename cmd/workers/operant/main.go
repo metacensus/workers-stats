@@ -1,5 +1,4 @@
-// Command operant is the operant worker: CallModel and AnalyzeTopicPython,
-// with its activities, on the operant queue.
+// Command operant is the operant worker.
 package main
 
 import (

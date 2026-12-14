@@ -1,8 +1,10 @@
 package analysis
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/mock"
@@ -32,13 +34,16 @@ type prepared struct {
 
 func TestPrepare(t *testing.T) {
 	tests := []struct {
-		name     string
-		sandbox  mcv1.AnalysisSandbox_Kind
-		spec     func(*mcv1.AnalysisSpec)
-		rowsErr  error
-		exit     int32
-		wantPut  []string
-		wantFail string
+		name       string
+		sandbox    mcv1.AnalysisSandbox_Kind
+		spec       func(*mcv1.AnalysisSpec)
+		noRevision bool   // the analysis names revision 0
+		readBack   uint32 // the revision the spec reads back at, when not the spec's
+		rowsErr    error
+		exit       int32
+		output     string
+		wantPut    []string
+		wantFail   string
 	}{
 		{
 			name:    "success - the plan, rows and checksums staged, and the plan run",
@@ -49,6 +54,18 @@ func TestPrepare(t *testing.T) {
 			name:     "error - another sandbox's analysis posts Failed",
 			sandbox:  mcv1.AnalysisSandbox_StatsR,
 			wantFail: "AnalyzeTopicPython runs in stats-python, not StatsR",
+		},
+		{
+			name:       "error - an analysis of revision 0 posts Failed",
+			sandbox:    mcv1.AnalysisSandbox_StatsPython,
+			noRevision: true,
+			wantFail:   "the analysis names no spec revision",
+		},
+		{
+			name:     "error - a spec read back at another revision posts Failed",
+			sandbox:  mcv1.AnalysisSandbox_StatsPython,
+			readBack: 3,
+			wantFail: "read spec revision 3, not the analysis's 2",
 		},
 		{
 			name:     "error - a plan reading another input posts Failed",
@@ -69,6 +86,14 @@ func TestPrepare(t *testing.T) {
 			wantPut:  []string{PlanFile, RowsFile, ChecksumsFile},
 			wantFail: "stats-run refused the plan:\nstats-run: no",
 		},
+		{
+			name:     "error - a long refusal keeps its last 4 KiB",
+			sandbox:  mcv1.AnalysisSandbox_StatsPython,
+			exit:     1,
+			output:   strings.Repeat("x", 5000) + strings.Repeat("y", errorTail-1),
+			wantPut:  []string{PlanFile, RowsFile, ChecksumsFile},
+			wantFail: "stats-run refused the plan:\n…x" + strings.Repeat("y", errorTail-1),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -79,12 +104,20 @@ func TestPrepare(t *testing.T) {
 				tt.spec(spec)
 			}
 			rows := read(t, "inputs/bcg.csv")
+			revision := spec.GetRevision()
+			if tt.noRevision {
+				revision = 0
+			}
+			output := cmp.Or(tt.output, "stats-run: no")
 			register(env, ReadAnalysisName, func(_ context.Context, in *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
-				return &mcv1.Analysis{Id: in.GetAnalysisId(), TopicId: in.GetTopicId(), AnalysisSpecId: spec.GetId(), SpecRevision: spec.GetRevision(), Sandbox: tt.sandbox}, nil
+				return &mcv1.Analysis{Id: in.GetAnalysisId(), TopicId: in.GetTopicId(), AnalysisSpecId: spec.GetId(), SpecRevision: revision, Sandbox: tt.sandbox}, nil
 			})
 			register(env, ReadSpecName, func(_ context.Context, in *mcv1.AnalysisSpecGetRequest) (*mcv1.AnalysisSpec, error) {
 				if in.GetRevision() != spec.GetRevision() {
 					return nil, errors.New("read another revision")
+				}
+				if tt.readBack != 0 {
+					spec.Revision = tt.readBack
 				}
 				return spec, nil
 			})
@@ -101,7 +134,7 @@ func TestPrepare(t *testing.T) {
 			sandboxv1.RegisterCommandsActivities(env, commands)
 			if tt.wantPut != nil {
 				commands.EXPECT().Run(mock.Anything, mock.MatchedBy(func(in *sandboxv1.RunInput) bool { return in.GetArgs().GetCommand() == runPlan })).
-					Return(&sandboxv1.RunResult{State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: tt.exit}, Output: "stats-run: no"}, nil).Once()
+					Return(&sandboxv1.RunResult{State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: tt.exit}, Output: output}, nil).Once()
 			}
 
 			env.ExecuteWorkflow(func(ctx workflow.Context) error { return prepare(ctx, charter, sandbox) })

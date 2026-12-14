@@ -54,8 +54,11 @@ func (c *Client) Call(ctx context.Context, rpc string, in, out proto.Message) er
 	if err != nil {
 		return err
 	}
+	// Numbers decode as written: a uint64 stays digits, not 1e+06.
 	var fields map[string]any
-	if err := json.Unmarshal(body, &fields); err != nil {
+	d := json.NewDecoder(bytes.NewReader(body))
+	d.UseNumber()
+	if err := d.Decode(&fields); err != nil {
 		return err
 	}
 	path := route.Path
