@@ -1,0 +1,143 @@
+name: Main
+
+on:
+  push:
+    branches: [main]
+
+# A newer run waits instead of cancelling, so it never stops a publish midway.
+# GitHub keeps only the newest pending run per group, so a commit whose pending
+# run is replaced gets no sha- image.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-2
+
+# Each image goes to its own private ECR repository untagged, is tested there,
+# and only then is tagged sha-<7>: a sha- image is one that passed
+# make test-image. `main` moves only while the commit is main's head.
+jobs:
+  check:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make check
+
+  publish:
+    name: Publish ${{ matrix.kind }}
+    needs: check
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: python
+            role_var: SANDBOX_PYTHON_IMAGE_ROLE_ARN
+          - kind: r
+            role_var: SANDBOX_R_IMAGE_ROLE_ARN
+    env:
+      ECR_REPOSITORY: metacensus/sandbox-stats-${{ matrix.kind }}
+    steps:
+      - name: Require the push role
+        env:
+          ROLE: ${{ vars[matrix.role_var] }}
+          ROLE_VAR: ${{ matrix.role_var }}
+        run: |
+          if [ -z "$ROLE" ]; then
+            echo "::error title=Missing variable::$ROLE_VAR is not set. Set it to this image's push role: gh variable set $ROLE_VAR --repo $GITHUB_REPOSITORY --body <arn>"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A re-run of an older main run must not move main back to its commit.
+      - name: Check this commit is main's head
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          echo "current=$([ "$head" = "$GITHUB_SHA" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars[matrix.role_var] }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # sha- tags are immutable and every build has a new digest, so a re-run for
+      # a commit already in ECR reuses its image rather than pushing another.
+      - name: Look for this commit's image
+        id: existing
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          if digest=$(docker buildx imagetools inspect "$REGISTRY/$ECR_REPOSITORY:sha-${GITHUB_SHA::7}" --format '{{.Manifest.Digest}}' 2>"$RUNNER_TEMP/err"); then
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          elif ! grep -qi 'not found' "$RUNNER_TEMP/err"; then
+            cat "$RUNNER_TEMP/err" >&2
+            exit 1
+          fi
+
+      # One platform, the nodes', and no attestations: the push is a single
+      # manifest rather than an index, so the repository's untagged-image expiry
+      # cannot remove a platform an index still references.
+      - name: Build and push by digest
+        if: steps.existing.outputs.digest == ''
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: sandbox/Dockerfile
+          target: ${{ matrix.kind }}
+          platforms: linux/arm64
+          provenance: false
+          outputs: type=image,name=${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Test the pushed digest
+        if: steps.existing.outputs.digest == ''
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          docker pull "$REGISTRY/$ECR_REPOSITORY@$DIGEST"
+          make test-image IMAGE="$REGISTRY/$ECR_REPOSITORY@$DIGEST" KIND="$KIND"
+
+      - name: Tag sha-<7>, and main while this commit is main's head
+        if: steps.existing.outputs.digest == '' || steps.head.outputs.current == 'true'
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          DIGEST: ${{ steps.existing.outputs.digest || steps.build.outputs.digest }}
+          EXISTING: ${{ steps.existing.outputs.digest }}
+          CURRENT: ${{ steps.head.outputs.current }}
+        run: |
+          tags=()
+          if [ -z "$EXISTING" ]; then tags+=(--tag "$REGISTRY/$ECR_REPOSITORY:sha-${GITHUB_SHA::7}"); fi
+          if [ "$CURRENT" = true ]; then tags+=(--tag "$REGISTRY/$ECR_REPOSITORY:main"); fi
+          [ "${#tags[@]}" -gt 0 ] || exit 0
+          docker buildx imagetools create --prefer-index=false "${tags[@]}" "$REGISTRY/$ECR_REPOSITORY@$DIGEST"
+
+      - name: Print the image's digest reference
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          DIGEST: ${{ steps.existing.outputs.digest || steps.build.outputs.digest }}
+        run: echo "::notice title=Image::$REGISTRY/$ECR_REPOSITORY@$DIGEST"
