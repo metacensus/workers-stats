@@ -48,6 +48,11 @@ func TestAfter(t *testing.T) {
 			feedback: "400 analysis_invalid: a cell outside",
 		},
 		{
+			name:     "error - a post with content the API refuses is feedback",
+			postErr:  temporal.NewNonRetryableApplicationError("422 invalid_content: a cell outside the rows", "invalid_content", nil),
+			feedback: "422 invalid_content: a cell outside the rows",
+		},
+		{
 			name:    "error - an analysis no longer running ends the Operant",
 			postErr: temporal.NewNonRetryableApplicationError("409 finished: no", "finished", nil),
 			ends:    "409 finished: no",

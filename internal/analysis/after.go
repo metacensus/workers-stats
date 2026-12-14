@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.temporal.io/sdk/temporal"
@@ -66,11 +67,15 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 	post.Receipt = Receipt(rows, results, spec.GetRevision(), workflow.Now(ctx))
 	err = workflow.ExecuteActivity(ctx, PostAnalysisName, post).Get(ctx, nil)
 	var app *temporal.ApplicationError
-	if errors.As(err, &app) && app.Type() == "analysis_invalid" {
+	if errors.As(err, &app) && slices.Contains(analysisInvalid, app.Type()) {
 		return feedback(app.Message())
 	}
 	return ends(err)
 }
+
+// analysisInvalid is the codes of UpdateAnalysis's refusals of the findings
+// themselves: 400 analysis_invalid and 422 invalid_content.
+var analysisInvalid = []string{"analysis_invalid", "invalid_content"}
 
 func feedback(why string) error {
 	return temporal.NewNonRetryableApplicationError(why, "FindingsRefused", nil)

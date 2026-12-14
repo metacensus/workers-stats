@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 
 	"go.temporal.io/sdk/activity"
@@ -88,21 +89,44 @@ func (a *Activities) ListMessages(ctx context.Context, in *mcv1.AnalysisMessageL
 	return out, refused(a.API.Call(ctx, "ListAnalysisMessages", in, out))
 }
 
-// Reply posts the agent's message to a spec's conversation.
+// Reply posts the agent's message to a spec's conversation, at most once: a
+// reply posted twice is seen twice. Only a failure that proves nothing was
+// written retries; a refusal is non-retryable, typed by its code, and any
+// other failure non-retryable as Ambiguous.
 func (a *Activities) Reply(ctx context.Context, in *mcv1.AnalysisMessageReplyRequest) (*mcv1.AnalysisMessage, error) {
 	out := &mcv1.AnalysisMessage{}
-	return out, refused(a.API.Call(ctx, "ReplyAnalysisMessage", in, out))
+	err := a.API.Call(ctx, "ReplyAnalysisMessage", in, out)
+	if err == nil || unwritten(err) {
+		return out, err
+	}
+	var app *temporal.ApplicationError
+	if errors.As(refused(err), &app) {
+		return out, app
+	}
+	return out, temporal.NewNonRetryableApplicationError(err.Error(), "Ambiguous", nil)
 }
 
 // refused makes a refusal non-retryable, typed by its code; a timeout, a
-// rate limit and any other error retry.
+// rate limit, a 401 while the token file rotates, and any other error retry.
 func refused(err error) error {
 	var e *api.Error
 	if errors.As(err, &e) && e.Status >= http.StatusBadRequest && e.Status < http.StatusInternalServerError &&
-		e.Status != http.StatusRequestTimeout && e.Status != http.StatusTooManyRequests {
+		e.Status != http.StatusRequestTimeout && e.Status != http.StatusTooManyRequests && e.Status != http.StatusUnauthorized {
 		return temporal.NewNonRetryableApplicationError(e.Error(), e.Code, nil)
 	}
 	return err
+}
+
+// unwritten reports whether err proves the API wrote nothing: a 401, a rate
+// limit, a 503 unavailable, or a connection never made.
+func unwritten(err error) bool {
+	var e *api.Error
+	if errors.As(err, &e) {
+		return e.Status == http.StatusUnauthorized || e.Status == http.StatusTooManyRequests ||
+			(e.Status == http.StatusServiceUnavailable && e.Code == "unavailable")
+	}
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
 }
 
 type unserved struct{}

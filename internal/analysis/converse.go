@@ -38,6 +38,8 @@ const (
 	// answerer's reply, so continue-as-new cancels no answer in flight.
 	replyPoll = time.Minute
 	replyWait = 30 * time.Minute
+	// noteDroppedChange gates noting the answer continue-as-new cancels.
+	noteDroppedChange = "note-dropped-answer"
 )
 
 // Conversation is a ConverseSpec workflow, which hands each new member
@@ -90,7 +92,7 @@ func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisMessageListRe
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if polling && signals.Len() == 0 && (waited >= replyWait || s.replied(ctx)) {
+		if polling && signals.Len() == 0 && s.drained(ctx, waited) {
 			next := &mcv1.AnalysisMessageListRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetAnalysisSpecId(), After: s.seen}
 			return workflow.NewContinueAsNewError(ctx, c.Name, next)
 		}
@@ -163,9 +165,26 @@ func (s *session) ended(ctx workflow.Context, err error) {
 func (s *session) note(ctx workflow.Context, what string, err error) {
 	workflow.GetLogger(ctx).Error(what, "error", err)
 	reply := &mcv1.AnalysisMessageReplyRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), Text: Note}
-	if err := workflow.ExecuteActivity(once(ctx), ReplyName, reply).Get(ctx, nil); err != nil {
+	if err := workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil); err != nil {
 		workflow.GetLogger(ctx).Error("failure note not posted", "error", err)
 	}
+}
+
+// drained reports whether the run may continue as new: the answerer has
+// replied, or waited is past replyWait, when the answer continuing as new
+// cancels is noted.
+func (s *session) drained(ctx workflow.Context, waited time.Duration) bool {
+	if workflow.GetVersion(ctx, noteDroppedChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		return waited >= replyWait || s.replied(ctx)
+	}
+	if s.replied(ctx) {
+		return true
+	}
+	if waited < replyWait {
+		return false
+	}
+	s.note(ctx, "answer cancelled by continue-as-new", fmt.Errorf("no reply in %v", replyWait))
+	return true
 }
 
 // replied reports whether the answerer has replied since the newest member

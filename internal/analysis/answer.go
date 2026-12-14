@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -37,15 +38,22 @@ const (
 )
 
 // replyInvalid is the codes of ReplyAnalysisMessage's refusals of the reply
-// itself: 400 message_invalid and 422 invalid_content.
-var replyInvalid = []string{"message_invalid", "invalid_content"}
+// itself: 400 message_invalid, 409 stale_revision and sandbox_changed of its
+// proposal, and 422 invalid_content.
+var replyInvalid = []string{"message_invalid", "stale_revision", "sandbox_changed", "invalid_content"}
 
-// once runs an activity a single time: a reply posted twice is seen twice.
-func once(ctx workflow.Context) workflow.Context {
+// posting runs Reply, which retries only a failure that proves nothing was
+// written: a reply posted twice is seen twice. Its timeout outlasts the API
+// client's, so a call that hangs fails in the activity, unretried.
+func posting(ctx workflow.Context) workflow.Context {
 	opts := workflow.GetActivityOptions(ctx)
-	opts.RetryPolicy = &temporal.RetryPolicy{MaximumAttempts: 1}
+	opts.StartToCloseTimeout = 2 * time.Minute
+	opts.RetryPolicy = bounded
 	return workflow.WithActivityOptions(ctx, opts)
 }
+
+// bounded retries an activity a few times over about a minute.
+var bounded = &temporal.RetryPolicy{InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 30 * time.Second, MaximumAttempts: 5}
 
 //go:embed answer.md
 var answerPrompt string
@@ -70,9 +78,10 @@ func Answerer(name, sandbox string) operant.Operant[*mcv1.AnalysisMessageListReq
 }
 
 // prepareAnswer stages the spec's latest revision and its conversation so
-// far. It overwrites both, so it runs again on each new sandbox.
+// far, the newest messages that fit in a file. It overwrites both, so it runs
+// again on each new sandbox.
 func prepareAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest, sandbox *sandboxv1.Handle) error {
-	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
 	var spec *mcv1.AnalysisSpec
 	read := &mcv1.AnalysisSpecGetRequest{TopicId: charter.GetTopicId(), AnalysisSpecId: charter.GetAnalysisSpecId()}
 	if err := workflow.ExecuteActivity(ctx, ReadSpecName, read).Get(ctx, &spec); err != nil {
@@ -83,18 +92,41 @@ func prepareAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListReques
 	if err := workflow.ExecuteActivity(ctx, ListMessagesName, list).Get(ctx, &messages); err != nil {
 		return err
 	}
-	staged := map[string]proto.Message{SpecFile: spec, MessagesFile: messages}
-	// One at a time: each Put rides in the workflow task's request.
-	for _, path := range []string{SpecFile, MessagesFile} {
-		data, err := protojson.MarshalOptions{Multiline: true}.Marshal(staged[path])
-		if err != nil {
-			return err
-		}
-		if err := handle.Put(ctx, sandbox, path, data); err != nil {
-			return err
-		}
+	specData, err := pretty(spec)
+	if err != nil {
+		return err
 	}
-	return nil
+	messagesData, err := newest(messages)
+	if err != nil {
+		return err
+	}
+	// One at a time: each Put rides in the workflow task's request.
+	if err := handle.Put(ctx, sandbox, SpecFile, specData); err != nil {
+		return err
+	}
+	return handle.Put(ctx, sandbox, MessagesFile, messagesData)
+}
+
+func pretty(m proto.Message) ([]byte, error) {
+	return protojson.MarshalOptions{Multiline: true}.Marshal(m)
+}
+
+// newest stages the longest tail of the conversation that fits in a file.
+func newest(messages *mcv1.AnalysisMessageList) ([]byte, error) {
+	items := messages.GetItems()
+	var failed error
+	from := sort.Search(len(items)+1, func(from int) bool {
+		data, err := pretty(&mcv1.AnalysisMessageList{Items: items[from:]})
+		if err != nil {
+			failed = err
+			return true
+		}
+		return len(data) <= handle.MaxFileBytes
+	})
+	if failed != nil {
+		return nil, failed
+	}
+	return pretty(&mcv1.AnalysisMessageList{Items: items[from:]})
 }
 
 // afterAnswer posts the agent's reply, each artifact it names appended as
@@ -110,8 +142,12 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 	text.WriteString(reply.GetText())
 	for _, path := range result.Artifacts {
 		data, err := handle.Get(ctx, sandbox, path)
-		if err != nil {
+		var missing *temporal.ApplicationError
+		if errors.As(err, &missing) && missing.NonRetryable() {
 			return feedback(fmt.Sprintf("%s could not be read: %v. Name only files this sandbox holds, or [] for none", path, err))
+		}
+		if err != nil {
+			return ends(err)
 		}
 		if !utf8.Valid(data) || len(data) > artifactMax {
 			return feedback(fmt.Sprintf("%s is not text a reply can carry: name only text artifacts under %d KiB, or describe it in the reply", path, artifactMax>>10))
@@ -122,7 +158,7 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 	if strings.TrimSpace(reply.Text) == "" {
 		return feedback("the reply has no text")
 	}
-	err := workflow.ExecuteActivity(once(ctx), ReplyName, reply).Get(ctx, nil)
+	err := workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil)
 	var app *temporal.ApplicationError
 	if errors.As(err, &app) && slices.Contains(replyInvalid, app.Type()) {
 		return feedback(app.Message())

@@ -3,15 +3,18 @@ package analysis
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
+	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
 
@@ -39,13 +42,47 @@ func TestPrepareAnswer(t *testing.T) {
 	require.Equal(t, []string{SpecFile, MessagesFile}, put)
 }
 
+func TestPrepareAnswer_StagesTheNewestMessagesThatFit(t *testing.T) {
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	register(env, ReadSpecName, func(context.Context, *mcv1.AnalysisSpecGetRequest) (*mcv1.AnalysisSpec, error) {
+		return &mcv1.AnalysisSpec{Revision: 4}, nil
+	})
+	// Twenty messages of 100 KiB each: about twice what a file may move.
+	list := &mcv1.AnalysisMessageList{}
+	for seq := uint32(1); seq <= 20; seq++ {
+		list.Items = append(list.Items, &mcv1.AnalysisMessage{Seq: seq, Role: mcv1.AnalysisMessage_Member, Text: strings.Repeat("x", 100<<10)})
+	}
+	register(env, ListMessagesName, func(context.Context, *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
+		return list, nil
+	})
+	put := map[string][]byte{}
+	register(env, sandboxv1.PutFileActivityName, func(_ context.Context, in *sandboxv1.PutFileInput) (*sandboxv1.PutFileResult, error) {
+		put[in.GetPath()] = in.GetData()
+		return &sandboxv1.PutFileResult{}, nil
+	})
+
+	env.ExecuteWorkflow(func(ctx workflow.Context) error { return prepareAnswer(ctx, conversation, sandbox) })
+
+	require.NoError(t, env.GetWorkflowError())
+	require.LessOrEqual(t, len(put[MessagesFile]), handle.MaxFileBytes)
+	staged := &mcv1.AnalysisMessageList{}
+	require.NoError(t, protojson.Unmarshal(put[MessagesFile], staged))
+	var seqs []uint32
+	for _, m := range staged.GetItems() {
+		seqs = append(seqs, m.GetSeq())
+	}
+	require.Equal(t, []uint32{11, 12, 13, 14, 15, 16, 17, 18, 19, 20}, seqs)
+}
+
 func TestAfterAnswer(t *testing.T) {
 	tests := []struct {
 		name      string
 		text      string
 		artifacts map[string]string
-		// missing names an artifact the sandbox does not hold.
+		// missing names an artifact the sandbox does not hold, or getErr
+		// fails reading it.
 		missing      string
+		getErr       error
 		replyErr     error
 		wantText     string
 		wantFeedback string
@@ -72,6 +109,13 @@ func TestAfterAnswer(t *testing.T) {
 			wantFeedback: "/workspace/out/table.txt could not be read",
 		},
 		{
+			name:     "error - an artifact the sandbox cannot be reached for ends the Operant",
+			text:     "See the table.",
+			missing:  "/workspace/out/table.txt",
+			getErr:   errors.New("sandbox unreachable"),
+			wantEnds: "sandbox unreachable",
+		},
+		{
 			name:         "error - a 400 message_invalid is feedback",
 			text:         "x",
 			replyErr:     temporal.NewNonRetryableApplicationError("400 message_invalid: proposal base", "message_invalid", nil),
@@ -86,6 +130,20 @@ func TestAfterAnswer(t *testing.T) {
 			wantPosts:    1,
 		},
 		{
+			name:         "error - a 409 stale_revision of the proposal is feedback",
+			text:         "x",
+			replyErr:     temporal.NewNonRetryableApplicationError("409 stale_revision: base 3", "stale_revision", nil),
+			wantFeedback: "409 stale_revision: base 3",
+			wantPosts:    1,
+		},
+		{
+			name:         "error - a 409 sandbox_changed of the proposal is feedback",
+			text:         "x",
+			replyErr:     temporal.NewNonRetryableApplicationError("409 sandbox_changed: Unspecified", "sandbox_changed", nil),
+			wantFeedback: "409 sandbox_changed: Unspecified",
+			wantPosts:    1,
+		},
+		{
 			name:      "error - a 403 ends the Operant",
 			text:      "x",
 			replyErr:  temporal.NewNonRetryableApplicationError("403 not_member: no", "not_member", nil),
@@ -95,7 +153,7 @@ func TestAfterAnswer(t *testing.T) {
 		{
 			name:      "error - a reply that fails posts once and ends the Operant",
 			text:      "x",
-			replyErr:  errors.New("connection reset"),
+			replyErr:  temporal.NewNonRetryableApplicationError("connection reset", "Ambiguous", nil),
 			wantEnds:  "connection reset",
 			wantPosts: 1,
 		},
@@ -110,6 +168,9 @@ func TestAfterAnswer(t *testing.T) {
 			})
 			register(env, sandboxv1.GetFileActivityName, func(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
 				data, ok := tt.artifacts[in.GetPath()]
+				if !ok && tt.getErr != nil {
+					return nil, tt.getErr
+				}
 				if !ok {
 					return nil, temporal.NewNonRetryableApplicationError("no such file", "NotFound", nil)
 				}
