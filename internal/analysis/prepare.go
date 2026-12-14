@@ -28,7 +28,7 @@ const (
 // rows the run cannot use, and a plan the runner refuses, post the Analysis
 // Failed and end the Operant.
 func prepare(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, sandbox *sandboxv1.Handle) error {
-	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
 	var analysis *mcv1.Analysis
 	if err := workflow.ExecuteActivity(ctx, ReadAnalysisName, charter).Get(ctx, &analysis); err != nil {
 		return err

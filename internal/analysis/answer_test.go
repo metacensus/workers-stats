@@ -3,40 +3,105 @@ package analysis
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
+	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
+	"github.com/metacensus/workers-stats/internal/api"
 )
 
 var conversation = &mcv1.AnalysisMessageListRequest{TopicId: "topic:bcg", AnalysisSpecId: "analysisspec:bcg"}
 
 func TestPrepareAnswer(t *testing.T) {
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	register(env, ReadSpecName, func(_ context.Context, in *mcv1.AnalysisSpecGetRequest) (*mcv1.AnalysisSpec, error) {
-		require.Zero(t, in.GetRevision())
-		return &mcv1.AnalysisSpec{Id: in.GetAnalysisSpecId(), Revision: 4}, nil
-	})
-	register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
-		require.Zero(t, in.GetAfter())
-		return &mcv1.AnalysisMessageList{Items: []*mcv1.AnalysisMessage{{Seq: 1, Text: "why RR?"}}}, nil
-	})
-	var put []string
-	register(env, sandboxv1.PutFileActivityName, func(_ context.Context, in *sandboxv1.PutFileInput) (*sandboxv1.PutFileResult, error) {
-		put = append(put, in.GetPath())
-		return &sandboxv1.PutFileResult{}, nil
-	})
+	tests := []struct {
+		name string
+		// before replays a run from before ReadTranscript.
+		before   bool
+		wantRead string
+	}{
+		{name: "success - the transcript ReadTranscript answers is staged", wantRead: TranscriptName},
+		{name: "success - a run from before ReadTranscript lists the messages itself", before: true, wantRead: ListMessagesName},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			register(env, ReadSpecName, func(_ context.Context, in *mcv1.AnalysisSpecGetRequest) (*mcv1.AnalysisSpec, error) {
+				require.Zero(t, in.GetRevision())
+				return &mcv1.AnalysisSpec{Id: in.GetAnalysisSpecId(), Revision: 4}, nil
+			})
+			list := &mcv1.AnalysisMessageList{Items: []*mcv1.AnalysisMessage{{Seq: 1, Text: "why RR?"}}}
+			transcript, err := pretty(list)
+			require.NoError(t, err)
+			var read []string
+			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
+				require.Zero(t, in.GetAfter())
+				read = append(read, ListMessagesName)
+				return list, nil
+			})
+			register(env, TranscriptName, func(_ context.Context, in *mcv1.AnalysisMessageListRequest) ([]byte, error) {
+				require.Zero(t, in.GetAfter())
+				read = append(read, TranscriptName)
+				return transcript, nil
+			})
+			if tt.before {
+				env.OnGetVersion(transcriptChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			var put []string
+			staged := map[string][]byte{}
+			register(env, sandboxv1.PutFileActivityName, func(_ context.Context, in *sandboxv1.PutFileInput) (*sandboxv1.PutFileResult, error) {
+				put = append(put, in.GetPath())
+				staged[in.GetPath()] = in.GetData()
+				return &sandboxv1.PutFileResult{}, nil
+			})
 
-	env.ExecuteWorkflow(func(ctx workflow.Context) error { return prepareAnswer(ctx, conversation, sandbox) })
+			env.ExecuteWorkflow(func(ctx workflow.Context) error { return prepareAnswer(ctx, conversation, sandbox) })
 
-	require.NoError(t, env.GetWorkflowError())
-	require.Equal(t, []string{SpecFile, MessagesFile}, put)
+			require.NoError(t, env.GetWorkflowError())
+			require.Equal(t, []string{tt.wantRead}, read)
+			require.Equal(t, []string{SpecFile, MessagesFile}, put)
+			require.Equal(t, string(transcript), string(staged[MessagesFile]))
+		})
+	}
+}
+
+func TestReadTranscript_TheNewestMessagesThatFit(t *testing.T) {
+	// Twenty messages of 100 KiB each: about twice what a file may move.
+	list := &mcv1.AnalysisMessageList{}
+	for seq := uint32(1); seq <= 20; seq++ {
+		list.Items = append(list.Items, &mcv1.AnalysisMessage{Seq: seq, Role: mcv1.AnalysisMessage_Member, Text: strings.Repeat("x", 100<<10)})
+	}
+	body, err := protojson.Marshal(list)
+	require.NoError(t, err)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
+	defer s.Close()
+	path := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(path, []byte("t"), 0o600))
+	a := &Activities{API: &api.Client{BaseURL: s.URL, TokenFile: path, HTTP: s.Client()}}
+
+	got, err := a.ReadTranscript(context.Background(), conversation)
+
+	require.NoError(t, err)
+	require.LessOrEqual(t, len(got), handle.MaxFileBytes)
+	staged := &mcv1.AnalysisMessageList{}
+	require.NoError(t, protojson.Unmarshal(got, staged))
+	var seqs []uint32
+	for _, m := range staged.GetItems() {
+		seqs = append(seqs, m.GetSeq())
+	}
+	require.Equal(t, []uint32{11, 12, 13, 14, 15, 16, 17, 18, 19, 20}, seqs)
 }
 
 func TestAfterAnswer(t *testing.T) {
@@ -44,8 +109,10 @@ func TestAfterAnswer(t *testing.T) {
 		name      string
 		text      string
 		artifacts map[string]string
-		// missing names an artifact the sandbox does not hold.
+		// missing names an artifact the sandbox does not hold, or getErr
+		// fails reading it.
 		missing      string
+		getErr       error
 		replyErr     error
 		wantText     string
 		wantFeedback string
@@ -72,6 +139,13 @@ func TestAfterAnswer(t *testing.T) {
 			wantFeedback: "/workspace/out/table.txt could not be read",
 		},
 		{
+			name:     "error - an artifact the sandbox cannot be reached for ends the Operant",
+			text:     "See the table.",
+			missing:  "/workspace/out/table.txt",
+			getErr:   errors.New("sandbox unreachable"),
+			wantEnds: "sandbox unreachable",
+		},
+		{
 			name:         "error - a 400 message_invalid is feedback",
 			text:         "x",
 			replyErr:     temporal.NewNonRetryableApplicationError("400 message_invalid: proposal base", "message_invalid", nil),
@@ -86,6 +160,20 @@ func TestAfterAnswer(t *testing.T) {
 			wantPosts:    1,
 		},
 		{
+			name:         "error - a 409 stale_revision of the proposal is feedback",
+			text:         "x",
+			replyErr:     temporal.NewNonRetryableApplicationError("409 stale_revision: base 3", "stale_revision", nil),
+			wantFeedback: "409 stale_revision: base 3",
+			wantPosts:    1,
+		},
+		{
+			name:         "error - a 409 sandbox_changed of the proposal is feedback",
+			text:         "x",
+			replyErr:     temporal.NewNonRetryableApplicationError("409 sandbox_changed: Unspecified", "sandbox_changed", nil),
+			wantFeedback: "409 sandbox_changed: Unspecified",
+			wantPosts:    1,
+		},
+		{
 			name:      "error - a 403 ends the Operant",
 			text:      "x",
 			replyErr:  temporal.NewNonRetryableApplicationError("403 not_member: no", "not_member", nil),
@@ -95,7 +183,7 @@ func TestAfterAnswer(t *testing.T) {
 		{
 			name:      "error - a reply that fails posts once and ends the Operant",
 			text:      "x",
-			replyErr:  errors.New("connection reset"),
+			replyErr:  temporal.NewNonRetryableApplicationError("connection reset", "Ambiguous", nil),
 			wantEnds:  "connection reset",
 			wantPosts: 1,
 		},
@@ -110,6 +198,9 @@ func TestAfterAnswer(t *testing.T) {
 			})
 			register(env, sandboxv1.GetFileActivityName, func(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
 				data, ok := tt.artifacts[in.GetPath()]
+				if !ok && tt.getErr != nil {
+					return nil, tt.getErr
+				}
 				if !ok {
 					return nil, temporal.NewNonRetryableApplicationError("no such file", "NotFound", nil)
 				}

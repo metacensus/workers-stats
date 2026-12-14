@@ -8,10 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
 
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 	"github.com/metacensus/workers-stats/internal/api"
@@ -74,6 +76,7 @@ func TestPostAnalysis(t *testing.T) {
 		{name: "error - a server error retries", status: http.StatusBadGateway, retryable: true},
 		{name: "error - a timeout retries", status: http.StatusRequestTimeout, retryable: true},
 		{name: "error - a rate limit retries", status: http.StatusTooManyRequests, retryable: true},
+		{name: "error - a 401 while the token file rotates retries", status: http.StatusUnauthorized, retryable: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -103,6 +106,75 @@ func TestPostAnalysis(t *testing.T) {
 			}
 			require.Error(t, err)
 			require.False(t, errors.As(err, &app) && app.NonRetryable())
+		})
+	}
+}
+
+func TestReply(t *testing.T) {
+	tests := []struct {
+		name string
+		// statuses are the API's answers, one per call; past the last it
+		// answers 200.
+		statuses []int
+		code     string
+		// down closes the server first, so no connection is made; noToken
+		// leaves the token file unwritten, so no request is sent.
+		down      bool
+		noToken   bool
+		wantCalls int
+		wantErr   string
+	}{
+		{name: "success - posted", wantCalls: 1},
+		{name: "success - a rate limit retries", statuses: []int{http.StatusTooManyRequests}, code: "rate_limited", wantCalls: 2},
+		{name: "success - a 401 while the token file rotates retries", statuses: []int{http.StatusUnauthorized}, code: "unauthenticated", wantCalls: 2},
+		{name: "error - a refusal ends unretried, typed by its code", statuses: []int{http.StatusConflict}, code: "stale_revision", wantCalls: 1, wantErr: "stale_revision"},
+		{name: "error - a server error may have written, and ends unretried", statuses: []int{http.StatusBadGateway}, wantCalls: 1, wantErr: "Ambiguous"},
+		{name: "error - a timeout may have written, and ends unretried", statuses: []int{http.StatusRequestTimeout}, wantCalls: 1, wantErr: "Ambiguous"},
+		{name: "error - a 503 unavailable may have committed, and ends unretried", statuses: []int{http.StatusServiceUnavailable}, code: "unavailable", wantCalls: 1, wantErr: "Ambiguous"},
+		{name: "error - a request never sent retries until the policy ends it", noToken: true, wantErr: "not sent"},
+		{name: "error - a connection never made retries until the policy ends it", down: true, wantErr: "dial"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+				if calls <= len(tt.statuses) {
+					w.WriteHeader(tt.statuses[calls-1])
+					_, _ = w.Write([]byte(`{"error": "no", "code": "` + tt.code + `"}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			if tt.down {
+				s.Close()
+			} else {
+				defer s.Close()
+			}
+			path := filepath.Join(t.TempDir(), "token")
+			if !tt.noToken {
+				require.NoError(t, os.WriteFile(path, []byte("t"), 0o600))
+			}
+			a := &Activities{API: &api.Client{BaseURL: s.URL, TokenFile: path, HTTP: &http.Client{}}}
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			register(env, ReplyName, a.Reply)
+
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
+				reply := &mcv1.AnalysisMessageReplyRequest{TopicId: "t", AnalysisSpecId: "s", Text: "x"}
+				return workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil)
+			})
+			err := env.GetWorkflowError()
+
+			require.Equal(t, tt.wantCalls, calls)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+			if tt.down || tt.noToken {
+				require.NotContains(t, err.Error(), "Ambiguous")
+			}
 		})
 	}
 }

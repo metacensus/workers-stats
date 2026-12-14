@@ -38,6 +38,9 @@ const (
 	// answerer's reply, so continue-as-new cancels no answer in flight.
 	replyPoll = time.Minute
 	replyWait = 30 * time.Minute
+	// noteDroppedChange gates noting the answer continue-as-new cancels, and
+	// a continued run's reading what arrived as it continued.
+	noteDroppedChange = "note-dropped-answer"
 )
 
 // Conversation is a ConverseSpec workflow, which hands each new member
@@ -57,6 +60,10 @@ type session struct {
 	// seen is the newest seq handed on; it rides continue-as-new as after.
 	seen     uint32
 	answerer workflow.ChildWorkflowFuture
+	// noting is noteDroppedChange's: a continued run picks up what the last
+	// left unhanded, and a run that continues as new notes an answer it
+	// cancels.
+	noting bool
 }
 
 func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisMessageListRequest) error {
@@ -65,6 +72,16 @@ func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisMessageListRe
 		RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 5},
 	})
 	s := &session{Conversation: c, spec: spec, seen: spec.GetAfter()}
+	s.noting = workflow.GetVersion(ctx, noteDroppedChange, workflow.DefaultVersion, 1) == 1
+	// A continued run answers any message signalled while the last drained;
+	// a read that fails here is only logged, since no one may be waiting.
+	if s.noting && spec.GetAfter() > 0 {
+		if fresh, err := s.fresh(ctx, s.seen); err != nil {
+			workflow.GetLogger(ctx).Error("conversation not read on continuing", "error", err)
+		} else {
+			s.hand(ctx, fresh)
+		}
+	}
 	signals := workflow.GetSignalChannel(ctx, MessageSignalName)
 	received := 0
 	waited := time.Duration(0)
@@ -90,7 +107,7 @@ func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisMessageListRe
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if polling && signals.Len() == 0 && (waited >= replyWait || s.replied(ctx)) {
+		if polling && signals.Len() == 0 && s.drained(ctx, waited) {
 			next := &mcv1.AnalysisMessageListRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetAnalysisSpecId(), After: s.seen}
 			return workflow.NewContinueAsNewError(ctx, c.Name, next)
 		}
@@ -101,11 +118,21 @@ func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisMessageListRe
 // last it was handed, starting one if none runs. Older messages reach it
 // through the transcript Prepare stages.
 func (s *session) answer(ctx workflow.Context, after uint32) {
+	fresh, err := s.fresh(ctx, after)
+	if err != nil {
+		s.note(ctx, "conversation not read", err)
+		return
+	}
+	s.hand(ctx, fresh)
+}
+
+// fresh reads the member messages after both after and the last handed on,
+// oldest first.
+func (s *session) fresh(ctx workflow.Context, after uint32) ([]*mcv1.AnalysisMessage, error) {
 	var list *mcv1.AnalysisMessageList
 	req := &mcv1.AnalysisMessageListRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), After: max(after, s.seen)}
 	if err := workflow.ExecuteActivity(ctx, ListMessagesName, req).Get(ctx, &list); err != nil {
-		s.note(ctx, "conversation not read", err)
-		return
+		return nil, err
 	}
 	var fresh []*mcv1.AnalysisMessage
 	for _, m := range list.GetItems() {
@@ -114,6 +141,11 @@ func (s *session) answer(ctx workflow.Context, after uint32) {
 		}
 	}
 	slices.SortFunc(fresh, func(a, b *mcv1.AnalysisMessage) int { return cmp.Compare(a.GetSeq(), b.GetSeq()) })
+	return fresh, nil
+}
+
+// hand hands the answerer fresh, starting one if none runs.
+func (s *session) hand(ctx workflow.Context, fresh []*mcv1.AnalysisMessage) {
 	if len(fresh) == 0 {
 		return
 	}
@@ -163,9 +195,26 @@ func (s *session) ended(ctx workflow.Context, err error) {
 func (s *session) note(ctx workflow.Context, what string, err error) {
 	workflow.GetLogger(ctx).Error(what, "error", err)
 	reply := &mcv1.AnalysisMessageReplyRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), Text: Note}
-	if err := workflow.ExecuteActivity(once(ctx), ReplyName, reply).Get(ctx, nil); err != nil {
+	if err := workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil); err != nil {
 		workflow.GetLogger(ctx).Error("failure note not posted", "error", err)
 	}
+}
+
+// drained reports whether the run may continue as new: the answerer has
+// replied, or waited is past replyWait, when the answer continuing as new
+// cancels is noted.
+func (s *session) drained(ctx workflow.Context, waited time.Duration) bool {
+	if !s.noting {
+		return waited >= replyWait || s.replied(ctx)
+	}
+	if s.replied(ctx) {
+		return true
+	}
+	if waited < replyWait {
+		return false
+	}
+	s.note(ctx, "answer cancelled by continue-as-new", fmt.Errorf("no reply in %v", replyWait))
+	return true
 }
 
 // replied reports whether the answerer has replied since the newest member
