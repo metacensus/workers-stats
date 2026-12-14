@@ -9,10 +9,14 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Effect:
-    """An effect on the log scale and its sampling variance."""
+    """An effect on the log scale and its sampling variance, finite and positive."""
 
     effect: float
     variance: float
+
+    def __post_init__(self) -> None:
+        if not (math.isfinite(self.effect) and math.isfinite(self.variance) and self.variance > 0):
+            raise ValueError(f"an effect of {self.effect} with variance {self.variance} is no finite effect with a positive variance")
 
 
 @dataclass(frozen=True)

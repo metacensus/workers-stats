@@ -3,20 +3,8 @@
 An input is a CSV with the columns `COLUMNS`: one row per study, keyed by its row id
 and carrying its paper id, with each arm's events and total.
 
-The run writes only into the output directory, which it creates or which must be empty.
-Every file there is checked against `MAX_FILE_BYTES`; one over it fails the run, naming it.
-
-Each call records its values under its step's key (see `stats.results`):
-- effect_sizes: per row, `estimate`, `ci95_lower` and `ci95_upper` on the ratio's scale,
-  and `log_estimate` and `log_variance`; `rows`, and `zero_cells_repaired`, the rows with
-  a zero cell.
-- not_poolable: `rows`, the rows it marks.
-- pool: `estimate`, `ci95_lower` and `ci95_upper` on the ratio's scale, `log_estimate`,
-  `standard_error` of the log, `z` and its two-sided `p_value`, `studies`, `not_pooled`,
-  and per row its `weight` as a percent.
-- heterogeneity: `q`, `df` and Cochran's Q test's `p_value`, `tau_squared`, `i_squared`
-  as a percent, and `h_squared`.
-- forest_plot: its file alone.
+The run writes only into the output directory, which it creates or which must be empty,
+and only once every output is within `MAX_FILE_BYTES`; one over it fails the run, naming it.
 """
 
 import csv
@@ -35,11 +23,11 @@ _MEASURES = {
     "odds_ratio": (effects.log_odds_ratio, "Odds ratio"),
     "risk_ratio": (effects.log_risk_ratio, "Risk ratio"),
 }
+# By method, and a random-effects pool's by its estimator.
 _METHODS = {
-    ("fixed_effect", ""): (pooling.fixed_effect, "Fixed effect"),
-    ("random_effects", ""): (pooling.reml, "Random effects (REML)"),
-    ("random_effects", "reml"): (pooling.reml, "Random effects (REML)"),
-    ("random_effects", "dersimonian_laird"): (pooling.dersimonian_laird, "Random effects (DerSimonian-Laird)"),
+    "fixed_effect": (pooling.fixed_effect, "Fixed effect"),
+    "reml": (pooling.reml, "Random effects (REML)"),
+    "dersimonian_laird": (pooling.dersimonian_laird, "Random effects (DerSimonian-Laird)"),
 }
 
 
@@ -81,9 +69,10 @@ class _Run:
         compute, _ = _MEASURES[measure]
         rows = {}
         for row_id, paper_id, table in _read(self.inputs_dir, s.params["input"]):
-            effect = compute(table)
-            if not (math.isfinite(effect.effect) and math.isfinite(effect.variance) and effect.variance > 0):
-                raise RunError(f"step {s.step!r}: row {row_id!r} gives no finite effect with a positive variance")
+            try:
+                effect = compute(table)
+            except ValueError as e:
+                raise RunError(f"step {s.step!r}: row {row_id!r}: {e}") from e
             rows[row_id] = _Row(paper_id, effect, table.has_zero())
             half = pooling.Z * math.sqrt(effect.variance)
             self.record(s.step, "estimate", math.exp(effect.effect), row_id)
@@ -116,7 +105,8 @@ class _Run:
         measure, rows = self.tables[source]
         marked = self.marked.get(source, {})
         included = [r for r in rows if r not in marked]
-        pool_fn, label = _METHODS[(s.params["method"], s.params["tau_squared"])]
+        method = s.params["method"]
+        pool_fn, label = _METHODS[method if method == "fixed_effect" else s.params["tau_squared"]]
         try:
             pooled = pool_fn([rows[r].effect for r in included])
         except pooling.PoolingError as e:
@@ -157,14 +147,13 @@ def run(plan_path: Path, inputs_dir: Path, out_dir: Path, max_file_bytes: int = 
     r = _Run(inputs_dir)
     for s in steps:
         getattr(r, s.call)(s)
+    outputs = {**r.plots, RESULTS_FILE: results.encode(r.values, r.not_pooled)}
+    for name, data in sorted(outputs.items()):
+        if len(data) > max_file_bytes:
+            raise RunError(f"{name} is {len(data)} bytes, over the {max_file_bytes}-byte limit")
     out_dir.mkdir(parents=True, exist_ok=True)
-    for name, data in sorted(r.plots.items()):
+    for name, data in sorted(outputs.items()):
         (out_dir / name).write_bytes(data)
-    (out_dir / RESULTS_FILE).write_bytes(results.encode(r.values, r.not_pooled))
-    for path in sorted(out_dir.iterdir()):
-        size = path.stat().st_size
-        if size > max_file_bytes:
-            raise RunError(f"{path.name} is {size} bytes, over the {max_file_bytes}-byte limit")
 
 
 def _read(inputs_dir: Path, name: str) -> list[tuple[str, str, effects.Table]]:

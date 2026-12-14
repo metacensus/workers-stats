@@ -76,6 +76,7 @@ def test_marking_every_row_leaves_nothing_to_pool(tmp_path):
 def test_an_output_over_the_limit_fails_naming_it(tmp_path):
     with pytest.raises(RunError, match=r"results\.json is \d+ bytes, over the 16384-byte limit"):
         run(PLAN, INPUTS, tmp_path / "out", max_file_bytes=16384)
+    assert not (tmp_path / "out").exists()
 
 
 def test_a_nonempty_output_directory_is_refused(tmp_path):

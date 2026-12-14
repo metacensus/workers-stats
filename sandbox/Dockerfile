@@ -23,7 +23,6 @@ ENV UV_PYTHON_INSTALL_DIR=/opt/python UV_PYTHON_DOWNLOADS=manual UV_LINK_MODE=co
 RUN uv python install 3.12.13
 COPY sandbox/python/build-constraints.txt /tmp/
 COPY stats /src/stats
-# The stats library and the sandbox group, from stats/uv.lock.
 RUN uv export --project /src/stats --frozen --no-dev --group sandbox --no-emit-project -o /tmp/requirements.txt \
  && uv venv --python 3.12.13 /opt/venv \
  && UV_BUILD_CONSTRAINT=/tmp/build-constraints.txt uv pip install --python /opt/venv/bin/python \

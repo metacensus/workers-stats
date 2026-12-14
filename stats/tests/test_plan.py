@@ -23,7 +23,7 @@ def param(step: dict, name: str) -> dict:
 def test_fixture_decodes_with_defaults():
     steps = plan.load(FIXTURE)
     assert [s.call for s in steps[:6]] == ["effect_sizes", "pool", "pool", "pool", "heterogeneity", "forest_plot"]
-    assert steps[3].params == {"effect_sizes": "s1", "method": "random_effects", "tau_squared": ""}
+    assert steps[3].params == {"effect_sizes": "s1", "method": "random_effects", "tau_squared": "reml"}
     assert steps[7].params == {"effect_sizes": "s7", "reason": "declined", "row": "bcg-08"}
 
 
@@ -55,6 +55,7 @@ def test_every_call_runs():
         (lambda p: p[1]["params"].append({"name": "tau_squared", "value": "reml"}), "param 'tau_squared' is for random_effects alone"),
         (lambda p: param(p[7], "effect_sizes").update(value="s1"), "step 's8': comes after a pool over 's1'"),
         (lambda p: param(p[7], "reason").update(value="Declined"), "param 'reason': 'Declined': want one of"),
+        (lambda p: p[2]["params"].reverse(), "step 's3': params out of order; pool takes effect_sizes, method, tau_squared"),
         (lambda p: p.clear(), "plan: want a non-empty list of steps"),
     ],
 )
@@ -63,6 +64,13 @@ def test_refused_naming_what(edit, message):
     edit(p)
     with pytest.raises(PlanError, match=re.escape(message)):
         plan.parse(p)
+
+
+def test_a_repeated_key_is_refused(tmp_path):
+    path = tmp_path / "plan.json"
+    path.write_text('[{"step": "s1", "step": "s2", "call": "heterogeneity"}]')
+    with pytest.raises(PlanError, match="key 'step' repeats"):
+        plan.load(path)
 
 
 def test_not_json_is_refused(tmp_path):

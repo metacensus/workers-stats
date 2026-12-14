@@ -89,9 +89,6 @@ def reml(effects: Sequence[Effect]) -> Pooled:
 def _check(effects: Sequence[Effect]) -> None:
     if len(effects) < 2:
         raise PoolingError(f"pooling needs at least 2 studies, got {len(effects)}")
-    for e in effects:
-        if not (math.isfinite(e.effect) and math.isfinite(e.variance) and e.variance > 0):
-            raise PoolingError(f"an effect of {e.effect} with variance {e.variance} cannot be pooled")
 
 
 def _q(effects: Sequence[Effect]) -> tuple[float, int, float]:

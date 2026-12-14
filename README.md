@@ -17,7 +17,7 @@ Every package is installed at build time from pinned artifacts, so a sandbox wit
 
 ## The stats library
 
-[`stats/`](stats) is the library a plan calls and `stats-run <plan.json> <inputs-dir> <out-dir>`, which runs one: each call and its parameters are in [`plan.py`](stats/src/stats/plan.py), what a run reads and records in [`run.py`](stats/src/stats/run.py). The same plan and inputs give the same `results.json`, byte for byte.
+[`stats/`](stats) is the library a plan calls and `stats-run`, which runs one: each call and its parameters are in [`plan.py`](stats/src/stats/plan.py), what a run reads and records in [`run.py`](stats/src/stats/run.py). The same plan and inputs give the same `results.json`, byte for byte.
 
 ## Commands
 

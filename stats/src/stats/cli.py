@@ -1,4 +1,4 @@
-"""`stats-run <plan.json> <inputs-dir> <out-dir>`: exit 0 on success, 1 when the run is refused or fails, 2 on usage."""
+"""`stats-run`: exits 0 on success, 1 when the run is refused or fails, 2 on usage."""
 
 import sys
 from pathlib import Path

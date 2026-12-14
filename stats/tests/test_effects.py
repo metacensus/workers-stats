@@ -28,3 +28,8 @@ def test_log_odds_ratio_matches_clasp():
 def test_zero_cell_adds_a_half_to_each_cell():
     assert effects.log_odds_ratio(Table(0, 10, 5, 5)) == effects.log_odds_ratio(Table(0.5, 10.5, 5.5, 5.5))
     assert effects.log_risk_ratio(Table(0, 10, 5, 5)) == effects.log_risk_ratio(Table(0.5, 10.5, 5.5, 5.5))
+
+
+def test_an_effect_without_a_positive_variance_is_refused():
+    with pytest.raises(ValueError, match="positive variance"):
+        effects.Effect(0.1, 0.0)

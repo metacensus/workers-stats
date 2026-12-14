@@ -4,7 +4,6 @@ set -eu
 image=${1:?usage: test-image.sh <image> python|r}
 kind=${2:?}
 
-# Any further arguments go to docker run.
 run() {
   script=$1
   shift

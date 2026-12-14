@@ -1,11 +1,8 @@
 """The plan: a JSON list of `metacensus.v1.AnalysisStep` in protojson form, decoded strictly.
 
 Each step is `{"step": key, "call": name, "params": [{"name": n, "value": v}, …], "why": text}`.
-`CALLS` is the library's calls and the parameters each takes; a value is a string the
-parameter parses. Decoding refuses, naming it: a field the message does not hold, a
-step key repeated or not of the form `STEP`, an unknown call, an unknown, repeated or
-missing parameter, a value the parameter does not parse, and a reference to a step
-that is not an earlier step of the call the parameter names.
+`CALLS` is the library's calls and the parameters each takes, in order; a value is a
+string the parameter parses.
 """
 
 import json
@@ -69,28 +66,23 @@ REASONS = {
 }
 
 CALLS: dict[str, tuple[Param, ...]] = {
-    # One log ratio per row of `input`, a CSV in the inputs directory (see `stats.run`).
     "effect_sizes": (
         Param("input", pattern(INPUT_FILE)),
         Param("measure", choice("odds_ratio", "risk_ratio")),
     ),
-    # Marks one row of an effect_sizes step, or with no `row` every row, not poolable.
-    # It comes before any pool over that step.
+    # With no `row`, every row.
     "not_poolable": (
         step_of("effect_sizes"),
         Param("reason", choice(*REASONS)),
         Param("row", pattern(ROW), default=""),
     ),
-    # Pools an effect_sizes step's rows less those marked not poolable. random_effects
-    # estimates τ² by `tau_squared`, reml when it is unset; fixed_effect takes none.
+    # `tau_squared` is random_effects' estimator.
     "pool": (
         step_of("effect_sizes"),
         Param("method", choice("fixed_effect", "random_effects"), default="random_effects"),
-        Param("tau_squared", choice("reml", "dersimonian_laird"), default=""),
+        Param("tau_squared", choice("reml", "dersimonian_laird"), default="reml"),
     ),
-    # Cochran's Q over a pool's studies, with τ², I² and H² by the pool's method.
     "heterogeneity": (step_of("pool"),),
-    # A pool's forest plot, written as `file` in the output directory.
     "forest_plot": (
         step_of("pool"),
         Param("file", pattern(PLOT_FILE)),
@@ -108,7 +100,7 @@ class Step:
 
 def load(path: Path) -> list[Step]:
     try:
-        value = json.loads(path.read_bytes())
+        value = json.loads(path.read_bytes(), object_pairs_hook=_unique)
     except json.JSONDecodeError as e:
         raise PlanError(f"plan is not JSON: {e}") from e
     return parse(value)
@@ -130,8 +122,6 @@ def parse(value: object) -> list[Step]:
                 if p["effect_sizes"] in pooled:
                     raise PlanError(f"{where}: comes after a pool over {p['effect_sizes']!r}")
             case "pool":
-                if p["method"] == "fixed_effect" and p["tau_squared"]:
-                    raise PlanError(f"{where}: param 'tau_squared' is for random_effects alone")
                 pooled.add(p["effect_sizes"])
             case "forest_plot":
                 if p["file"] in plots:
@@ -169,10 +159,14 @@ def _step(raw: object, where: str, calls: dict[str, str]) -> Step:
         if name in values:
             raise PlanError(f"{where}: param {name!r} repeats")
         values[name] = value
-    signature = {p.name: p for p in CALLS[call]}
+    order = [p.name for p in CALLS[call]]
     for name in values:
-        if name not in signature:
+        if name not in order:
             raise PlanError(f"{where}: unknown param {name!r} for {call}")
+    if sorted(values, key=order.index) != list(values):
+        raise PlanError(f"{where}: params out of order; {call} takes {', '.join(order)}")
+    if call == "pool" and values.get("method") == "fixed_effect" and "tau_squared" in values:
+        raise PlanError(f"{where}: param 'tau_squared' is for random_effects alone")
     params: dict[str, str] = {}
     for p in CALLS[call]:
         value = values.get(p.name, p.default)
@@ -203,4 +197,14 @@ def _object(value: object, where: str, known: set[str]) -> dict:
 def _string(value: object, where: str) -> str:
     if not isinstance(value, str) or not value:
         raise PlanError(f"{where}: want a non-empty string, got {json.dumps(value)}")
+    return value
+
+
+def _unique(pairs: list[tuple[str, object]]) -> dict:
+    """An object's keys, refused when one repeats, as protojson refuses them."""
+    value: dict = {}
+    for key, v in pairs:
+        if key in value:
+            raise PlanError(f"plan: key {key!r} repeats in an object")
+        value[key] = v
     return value
