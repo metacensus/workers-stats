@@ -4,3 +4,8 @@
 !stats/pyproject.toml
 !stats/uv.lock
 !stats/src/**
+!go.mod
+!go.sum
+!cmd/**
+!internal/**
+internal/**/*_test.go

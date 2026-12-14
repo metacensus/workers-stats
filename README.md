@@ -1,6 +1,6 @@
 # workers-stats
 
-The statistics side of MetaCensus's agent workers: the images in which an agent runs its analysis offline, and the code that runs there.
+The statistics side of MetaCensus's agent workers: the images in which an agent runs its analysis offline, the code that runs there, and the worker that runs the agent.
 
 ## Images
 
@@ -11,7 +11,7 @@ Two sandbox images, built from [`sandbox/Dockerfile`](sandbox/Dockerfile), one t
 | `sandbox-stats-python` | CPython 3.12 with the stats library and `stats-run`, numpy, scipy, pandas, statsmodels and matplotlib |
 | `sandbox-stats-r` | R with `metafor` and its dependencies |
 
-Each is `FROM ${BASE}`, the sandbox base of [metacensus/library-agents](https://github.com/metacensus/library-agents): uid and gid 65532, no `git` or `gh`. Until it publishes, `BASE` defaults to the Dockerfile's `base` stage.
+Each is `FROM ${BASE}`, [metacensus/library-agents](https://github.com/metacensus/library-agents)' `sandbox-base`, pinned by digest, with no `git` or `gh`; each image runs as uid and gid 65532.
 
 Every package is installed at build time from pinned artifacts, so a sandbox with no network has all it needs. Python packages are hashed wheels from [`stats/uv.lock`](stats/uv.lock), the library's dependencies and its `sandbox` group; statsmodels and matplotlib publish no musllinux aarch64 wheel, so their hashed sdists compile in a build stage that the image does not keep. R's packages come from a dated CRAN snapshot (`CRAN` in the Dockerfile).
 
@@ -19,9 +19,17 @@ Every package is installed at build time from pinned artifacts, so a sandbox wit
 
 [`stats/`](stats) is the library a plan calls and `stats-run`, which runs one: each call and its parameters are in [`plan.py`](stats/src/stats/plan.py), what a run reads and records in [`run.py`](stats/src/stats/run.py). The same plan and inputs give the same `results.json`, byte for byte.
 
+## The operant worker
+
+[`cmd/workers/operant`](cmd/workers/operant) is the operant worker of [metacensus/library-agents](https://github.com/metacensus/library-agents), its image `worker-agents-stats-operant`. It registers `AnalyzeTopicPython` ([`internal/analysis`](internal/analysis)): an Operant whose agent, in a `stats-python` sandbox, writes the findings of a confirmed analysis spec's plan as `stats-run` recorded them, and whose gates run the plan again to the same bytes and check the staged rows and plan. Its Charter is an `AnalysisGetRequest`, and its output the `AnalysisUpdateRequest` it posts, both from [metacensus/library-api](https://github.com/metacensus/library-api)'s `analysis.proto`. Its activities, on the worker's own queue, read the analysis, its spec revision and the rows, and post the Analysis. On each new sandbox, Prepare puts the plan, the rows and their checksums in through the sandbox's handle and runs the plan; a plan or rows it cannot use, or a plan `stats-run` refuses, posts the Analysis `Failed`. Once the gates pass, After reads the plan, rows and results back, holds the plan and rows to the API's, checks every reference the findings carry, and posts the Analysis `Complete` with its receipt; a refusal is feedback to the agent.
+
+It also registers a spec's agent session, `ConverseSpecPython` and `ConverseSpecR`, which the API signal-with-starts as `analysis-session/<analysisSpecId>` on each member message: its input an `AnalysisMessageListRequest` naming the spec, its signal `message` the same with `after`, exclusive, the seq before the new messages. The session lists the messages after `after`, and hands each new member message to one long-lived Operant, `AnswerSpecPython` or `AnswerSpecR` in a `stats-python` or `stats-r` sandbox, through its `Message` signal. Prepare stages the spec's latest revision and the conversation; After reads the artifacts the agent names and posts its reply through `ReplyAnalysisMessage`, and the sandbox is released. The next message relets a sandbox and runs Prepare again. An answerer that ends is noted in the conversation, and the next message starts another; the session continues as new after 100 signals, once the answerer has replied.
+
+The agent's model is Anthropic's, as `MODEL_PROVIDERS=anthropic` with its key in `MODEL_PROVIDER_ANTHROPIC_KEY_FILE`. Beside the library's environment, the worker reads `METACENSUS_API_URL` and `METACENSUS_API_TOKEN_FILE`, a bearer token read again on each call. The API serves no route for a run's rows yet, so reading them refuses.
+
 ## Commands
 
-`make` lists the targets. `make check` is the gate, and needs Docker and uv; `make build test-image KIND=python|r` builds an image and runs its toolchain with `--network none`, and for Python the fixture plan through `stats-run`.
+`make` lists the targets. `make check` is the gate, and needs Docker, uv and Go; `make build test-image KIND=python|r|operant` builds an image and checks it with `--network none`: a sandbox's toolchain, and for Python the fixture plan through `stats-run`, or the worker's refusal to start unconfigured.
 
 ## License
 

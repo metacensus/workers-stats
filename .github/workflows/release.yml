@@ -29,11 +29,16 @@ jobs:
       matrix:
         include:
           - kind: python
+            repository: sandbox-stats-python
             role_var: SANDBOX_PYTHON_IMAGE_ROLE_ARN
           - kind: r
+            repository: sandbox-stats-r
             role_var: SANDBOX_R_IMAGE_ROLE_ARN
+          - kind: operant
+            repository: worker-agents-stats-operant
+            role_var: MAIN_IMAGE_ROLE_ARN
     env:
-      ECR_REPOSITORY: metacensus/sandbox-stats-${{ matrix.kind }}
+      ECR_REPOSITORY: metacensus/${{ matrix.repository }}
     steps:
       - name: Require the push role
         env:

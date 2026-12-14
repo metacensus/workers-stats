@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: "docker"
-    directory: "/sandbox"
+    directories: ["/sandbox", "/cmd/workers/operant"]
     schedule:
       interval: "weekly"
     cooldown:
@@ -28,5 +28,15 @@ updates:
       default-days: 7
     groups:
       uv:
+        applies-to: version-updates
+        patterns: ["*"]
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    groups:
+      gomod:
         applies-to: version-updates
         patterns: ["*"]
