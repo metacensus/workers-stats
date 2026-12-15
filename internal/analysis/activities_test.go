@@ -26,10 +26,12 @@ func (f rowsFunc) Rows(context.Context, *mcv1.AnalysisSpec) ([]Row, error) { ret
 func TestReadRows(t *testing.T) {
 	tests := []struct {
 		name  string
+		spec  func(*mcv1.AnalysisSpec)
 		rows  func([]Row) ([]Row, error)
 		error string
 	}{
 		{name: "success - one row per study", rows: func(r []Row) ([]Row, error) { return r, nil }},
+		{name: "success - under counts, a study's row is its exposed arm row", spec: underCounts, rows: func(r []Row) ([]Row, error) { return r, nil }},
 		{name: "error - a study without its row", rows: func(r []Row) ([]Row, error) { return r[1:], nil }, error: "12 rows for 13 studies"},
 		{
 			name: "error - a row another study's",
@@ -39,13 +41,26 @@ func TestReadRows(t *testing.T) {
 			},
 			error: "row 0 is bcg-02 of ferguson-simes-1949, not study bcg-01 of aronson-1948",
 		},
+		{
+			name: "error - under counts, a study named by its row_id alone",
+			spec: func(s *mcv1.AnalysisSpec) {
+				underCounts(s)
+				s.Comparability.Studies[0].RowId, s.Comparability.Studies[0].ExposedRowId = "bcg-01", ""
+			},
+			rows:  func(r []Row) ([]Row, error) { return r, nil },
+			error: "row 0 is bcg-01 of aronson-1948, not study  of aronson-1948",
+		},
 		{name: "error - the reader's", rows: func([]Row) ([]Row, error) { return nil, errors.New("down") }, error: "down"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rows := fixtureRows(t)
+			spec := fixtureSpec(t)
+			if tt.spec != nil {
+				tt.spec(spec)
+			}
 			a := &Activities{Rows: rowsFunc(func() ([]Row, error) { return tt.rows(rows) })}
-			got, err := a.ReadRows(context.Background(), fixtureSpec(t))
+			got, err := a.ReadRows(context.Background(), spec)
 			if tt.error != "" {
 				require.ErrorContains(t, err, tt.error)
 				return
@@ -54,14 +69,6 @@ func TestReadRows(t *testing.T) {
 			require.Equal(t, string(read(t, "inputs/bcg.csv")), string(got))
 		})
 	}
-}
-
-func TestUnservedRows(t *testing.T) {
-	_, err := unserved{}.Rows(context.Background(), nil)
-	var app *temporal.ApplicationError
-	require.ErrorAs(t, err, &app)
-	require.True(t, app.NonRetryable())
-	require.Equal(t, "RowsUnserved", app.Type())
 }
 
 func TestPostAnalysis(t *testing.T) {

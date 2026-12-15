@@ -64,6 +64,7 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 
 	post := proto.Clone(result.Output).(*mcv1.AnalysisUpdateRequest)
 	post.TopicId, post.AnalysisId, post.Status = charter.GetTopicId(), charter.GetAnalysisId(), mcv1.Analysis_Complete
+	byArms(post, spec)
 	post.Receipt = Receipt(rows, results, spec.GetRevision(), workflow.Now(ctx))
 	err = workflow.ExecuteActivity(ctx, PostAnalysisName, post).Get(ctx, nil)
 	var app *temporal.ApplicationError
@@ -71,6 +72,26 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 		return feedback(app.Message())
 	}
 	return ends(err)
+}
+
+// byArms names each study estimate, under counts, by its study's arm rows,
+// as the API asks; the agent names it by rows.csv's row_id, the exposed
+// arm row's key.
+func byArms(post *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec) {
+	if spec.GetSelection().GetCounts() == nil {
+		return
+	}
+	studies := map[string]*mcv1.AnalysisComparability_Study{}
+	for _, s := range spec.GetComparability().GetStudies() {
+		studies[s.GetExposedRowId()] = s
+	}
+	for _, f := range post.GetFindings() {
+		for _, e := range slices.Concat(f.GetPooledEstimate().GetRows(), f.GetNotPoolable().GetStudies()) {
+			if s, ok := studies[e.GetRowId()]; ok {
+				e.RowId, e.ExposedRowId, e.ComparatorRowId = "", s.GetExposedRowId(), s.GetComparatorRowId()
+			}
+		}
+	}
 }
 
 // analysisInvalid is the codes of UpdateAnalysis's refusals of the findings

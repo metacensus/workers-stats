@@ -15,7 +15,7 @@ import (
 // Module serves the Operant's activities against METACENSUS_API_URL, with
 // the bearer token in METACENSUS_API_TOKEN_FILE.
 var Module = fx.Module("analysis",
-	fx.Provide(clientFromEnv, func() Rows { return unserved{} }),
+	fx.Provide(clientFromEnv, func(c *api.Client) Rows { return ResultRows{API: c} }),
 	fx.Invoke(func(w worker.ActivityRegistry, c *api.Client, r Rows) {
 		(&Activities{API: c, Rows: r}).Register(w)
 	}),

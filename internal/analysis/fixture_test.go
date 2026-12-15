@@ -52,6 +52,15 @@ func fixtureSpec(t *testing.T) *mcv1.AnalysisSpec {
 	return spec
 }
 
+// underCounts pools spec from counts: each study's row becomes its exposed
+// arm row, beside a comparator arm row of its own.
+func underCounts(spec *mcv1.AnalysisSpec) {
+	spec.Selection.Counts = &mcv1.AnalysisCounts{Events: "n_events", Total: "n_total"}
+	for _, s := range spec.GetComparability().GetStudies() {
+		s.ExposedRowId, s.ComparatorRowId, s.RowId = s.GetRowId(), s.GetRowId()+"-c", ""
+	}
+}
+
 func fixtureRows(t *testing.T) []Row {
 	t.Helper()
 	records, err := csv.NewReader(bytes.NewReader(read(t, "inputs/bcg.csv"))).ReadAll()

@@ -3,7 +3,6 @@ package analysis
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 
@@ -66,11 +65,11 @@ func (a *Activities) ReadRows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]b
 	}
 	studies := spec.GetComparability().GetStudies()
 	if len(rows) != len(studies) {
-		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("%d rows for %d studies", len(rows), len(studies)), "RowsNotStudies", nil)
+		return nil, notStudies("%d rows for %d studies", len(rows), len(studies))
 	}
 	for i, s := range studies {
-		if rows[i].RowID != s.GetRowId() || rows[i].PaperID != s.GetPaperId() {
-			return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("row %d is %s of %s, not study %s of %s", i, rows[i].RowID, rows[i].PaperID, s.GetRowId(), s.GetPaperId()), "RowsNotStudies", nil)
+		if key := studyRowID(s, spec.GetSelection()); rows[i].RowID != key || rows[i].PaperID != s.GetPaperId() {
+			return nil, notStudies("row %d is %s of %s, not study %s of %s", i, rows[i].RowID, rows[i].PaperID, key, s.GetPaperId())
 		}
 	}
 	data, err := RowsCSV(rows)
@@ -142,10 +141,4 @@ func (a *Activities) ReadTranscript(ctx context.Context, in *mcv1.AnalysisMessag
 		return nil, err
 	}
 	return newest(list)
-}
-
-type unserved struct{}
-
-func (unserved) Rows(context.Context, *mcv1.AnalysisSpec) ([]Row, error) {
-	return nil, temporal.NewNonRetryableApplicationError("the API serves no route for a run's rows yet", "RowsUnserved", nil)
 }

@@ -74,10 +74,10 @@ func TestPrepare(t *testing.T) {
 			wantFail: "step s1 reads bcg.csv; the staged rows are rows.csv",
 		},
 		{
-			name:     "error - rows the API does not serve post Failed",
+			name:     "error - rows the run cannot use post Failed",
 			sandbox:  mcv1.AnalysisSandbox_StatsPython,
-			rowsErr:  temporal.NewNonRetryableApplicationError("the API serves no route for a run's rows yet", "RowsUnserved", nil),
-			wantFail: "the API serves no route for a run's rows yet",
+			rowsErr:  temporal.NewNonRetryableApplicationError("stats-run pools from counts; the selection sets none", "RowsNotCounts", nil),
+			wantFail: "stats-run pools from counts; the selection sets none",
 		},
 		{
 			name:     "error - a plan the runner refuses posts Failed with its output",

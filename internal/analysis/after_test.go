@@ -19,14 +19,27 @@ import (
 
 func TestAfter(t *testing.T) {
 	tests := []struct {
-		name     string
-		sandbox  func(files map[string][]byte)
-		output   func(*mcv1.AnalysisUpdateRequest)
-		postErr  error
+		name    string
+		spec    func(*mcv1.AnalysisSpec)
+		sandbox func(files map[string][]byte)
+		output  func(*mcv1.AnalysisUpdateRequest)
+		postErr error
+		// posted changes findings() to the findings posted.
+		posted   func(*mcv1.AnalysisUpdateRequest)
 		feedback string // the refusal the agent reads
 		ends     string // the error that ends the Operant
 	}{
 		{name: "success - the findings post Complete with the receipt"},
+		{
+			name: "success - under counts, each study estimate posts by its arm rows",
+			spec: underCounts,
+			posted: func(o *mcv1.AnalysisUpdateRequest) {
+				pooled := o.Findings[0].PooledEstimate.Rows[0]
+				pooled.RowId, pooled.ExposedRowId, pooled.ComparatorRowId = "", "bcg-01", "bcg-01-c"
+				declined := o.Findings[4].NotPoolable.Studies[0]
+				declined.RowId, declined.ExposedRowId, declined.ComparatorRowId = "", "bcg-08", "bcg-08-c"
+			},
+		},
 		{
 			name:     "error - rows rewritten in the sandbox are feedback",
 			sandbox:  func(f map[string][]byte) { f[RowsFile] = []byte("row_id\n") },
@@ -64,6 +77,9 @@ func TestAfter(t *testing.T) {
 			now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 			env.SetStartTime(now)
 			spec := fixtureSpec(t)
+			if tt.spec != nil {
+				tt.spec(spec)
+			}
 			plan, err := Plan(spec)
 			require.NoError(t, err)
 			rows := read(t, "inputs/bcg.csv")
@@ -110,7 +126,10 @@ func TestAfter(t *testing.T) {
 			default:
 				require.NoError(t, err)
 				require.Len(t, posted, 1)
-				want := proto.Clone(findings()).(*mcv1.AnalysisUpdateRequest)
+				want := findings()
+				if tt.posted != nil {
+					tt.posted(want)
+				}
 				want.TopicId, want.AnalysisId, want.Status = "topic:bcg", "analysis:1", mcv1.Analysis_Complete
 				want.Receipt = Receipt(rows, fixtureResults(t), spec.GetRevision(), now)
 				require.True(t, proto.Equal(want, posted[0]), "posted %v", posted[0])
