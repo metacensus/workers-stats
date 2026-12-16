@@ -25,13 +25,14 @@ func TestAnswerersRegister(t *testing.T) {
 }
 
 func TestConverse(t *testing.T) {
+	const callModel = "agent.v1.CallModel"
+	leaseTimeout := temporal.NewNonRetryableApplicationError("sandbox lease timed out", "SandboxLeaseTimeout", nil)
 	spec := &mcv1.AnalysisMessageListRequest{TopicId: "topic:bcg", AnalysisSpecId: "analysisspec:bcg"}
 	tests := []struct {
 		name string
-		// failFirst makes the first answerer end on its first message with
-		// failErr, or a lease timeout.
-		failFirst bool
-		failErr   error
+		// failErr ends the first answerer on its first message, through a
+		// CallModel that fails with it.
+		failErr error
 		// replyErr fails every reply the session posts.
 		replyErr   error
 		wantHanded []string
@@ -43,20 +44,19 @@ func TestConverse(t *testing.T) {
 		},
 		{
 			name:       "error - an answerer that ends is noted, and the next message starts another",
-			failFirst:  true,
+			failErr:    leaseTimeout,
 			wantHanded: []string{"answer-2:user:a:why RR?", "answer-4:user:b:and OR?", "answer-4:user:a:thanks"},
 			wantNotes:  []string{Note},
 		},
 		{
 			name:       "error - an answerer the model refused is noted as declined",
-			failFirst:  true,
 			failErr:    temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil),
 			wantHanded: []string{"answer-2:user:a:why RR?", "answer-4:user:b:and OR?", "answer-4:user:a:thanks"},
 			wantNotes:  []string{RefusedNote},
 		},
 		{
 			name:       "error - a note that fails to post is tried once, and the session goes on",
-			failFirst:  true,
+			failErr:    leaseTimeout,
 			replyErr:   temporal.NewNonRetryableApplicationError("connection reset", "Ambiguous", nil),
 			wantHanded: []string{"answer-2:user:a:why RR?", "answer-4:user:b:and OR?", "answer-4:user:a:thanks"},
 			wantNotes:  []string{Note},
@@ -85,11 +85,12 @@ func TestConverse(t *testing.T) {
 				notes = append(notes, in.GetText())
 				return &mcv1.AnalysisMessage{}, tt.replyErr
 			})
+			register(env, callModel, func(context.Context) error { return tt.failErr })
 			started := 0
 			env.RegisterWorkflowWithOptions(func(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest) error {
 				require.Equal(t, spec.GetAnalysisSpecId(), charter.GetAnalysisSpecId())
 				started++
-				fail := tt.failFirst && started == 1
+				fail := tt.failErr != nil && started == 1
 				id := workflow.GetInfo(ctx).WorkflowExecution.ID
 				id = id[len(id)-len("answer-2"):]
 				ch := workflow.GetSignalChannel(ctx, operant.MessageSignalName)
@@ -103,11 +104,9 @@ func TestConverse(t *testing.T) {
 						return ctx.Err()
 					}
 					handed = append(handed, id+":"+in.GetFrom()+":"+in.GetText())
-					if fail && tt.failErr != nil {
-						return tt.failErr
-					}
 					if fail {
-						return temporal.NewNonRetryableApplicationError("sandbox lease timed out", "SandboxLeaseTimeout", nil)
+						opts := workflow.ActivityOptions{StartToCloseTimeout: time.Minute}
+						return workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, opts), callModel).Get(ctx, nil)
 					}
 				}
 			}, workflow.RegisterOptions{Name: AnswerPythonName})
