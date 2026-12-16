@@ -13,7 +13,14 @@ Two sandbox images, built from [`sandbox/Dockerfile`](sandbox/Dockerfile), one t
 
 Each is `FROM ${BASE}`, [metacensus/library-agents](https://github.com/metacensus/library-agents)' `sandbox-base`, pinned by digest, with no `git` or `gh`; each image runs as uid and gid 65532.
 
-Every package is installed at build time from pinned artifacts, so a sandbox with no network has all it needs. Python packages are hashed wheels from [`stats/uv.lock`](stats/uv.lock), the library's dependencies and its `sandbox` group; statsmodels and matplotlib publish no musllinux aarch64 wheel, so their hashed sdists compile in a build stage that the image does not keep. R's packages come from a dated CRAN snapshot (`CRAN` in the Dockerfile).
+Every package is installed at build time from pinned artifacts, so a sandbox with no network has all it needs. Python packages are hashed wheels from [`stats/uv.lock`](stats/uv.lock), the library's dependencies and its `sandbox` group; statsmodels and matplotlib publish no musllinux aarch64 wheel, so their hashed sdists compile in a build stage that the image does not keep. R's packages come from a dated CRAN snapshot (`CRAN` in the Dockerfile). The build tools of those sdists and of the stats package, `uv_build` included, are pinned by hash in [`build-constraints.txt`](sandbox/python/build-constraints.txt).
+
+## Supply chain
+
+Every build input is pinned as far as it can be rebuilt: the base image and the Go and Alpine images by digest, the Python packages and their build tools by hash, the R packages to the dated snapshot, and every action to a commit SHA. The Alpine packages (uv, R, the compilers and libraries) are pinned to the Alpine release their base carries and not to package versions: Alpine's mirror keeps only a release's latest build of a package, so a version pin fails the build whenever the mirror moves on, and an image that cannot be rebuilt cannot take a security fix. The weekly rebuild of `main`'s head takes the current packages instead, and the nightly image scan fails on a HIGH or CRITICAL finding that has a fix.
+
+- **Secrets.** CI scans the full git history with gitleaks on every pull request (`make secrets`).
+- **Images.** [`image-scan.yml`](.github/workflows/image-scan.yml) scans the three published `main` images nightly. `main.yml` rebuilds `main`'s head weekly with no cache, tests it and moves `main` alone; each commit's `sha-` image stays what its own run tested.
 
 ## The stats library
 

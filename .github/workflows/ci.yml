@@ -28,6 +28,17 @@ jobs:
           cache: false
       - run: make check
 
+  # The whole history, so a secret in an earlier commit fails the pull request that is merged over it.
+  secrets:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: make secrets
+
   # Native arm64, so R's packages compile without emulation.
   image:
     name: image (${{ matrix.kind }})
@@ -44,7 +55,7 @@ jobs:
       - run: make build test-image KIND=${{ matrix.kind }}
 
   ci:
-    needs: [check, image]
+    needs: [check, secrets, image]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

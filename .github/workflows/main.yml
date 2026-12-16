@@ -3,6 +3,8 @@ name: Main
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: "23 3 * * 0"
 
 # A newer run waits instead of cancelling, so it never stops a publish midway.
 # GitHub keeps only the newest pending run per group, so a commit whose pending
@@ -20,6 +22,11 @@ env:
 # Each image goes to its own private ECR repository untagged, is tested there,
 # and only then is tagged sha-<7>: a sha- image is one that passed
 # make test-image. `main` moves only while the commit is main's head.
+#
+# The weekly run rebuilds main's head with no cache, so the images take the
+# Alpine packages' and the CRAN snapshot's current files, tests it as a push
+# does and moves `main` alone: the head's sha- image stays what its own run
+# published.
 jobs:
   check:
     runs-on: ubuntu-24.04-arm
@@ -104,6 +111,7 @@ jobs:
       # a commit already in ECR reuses its image rather than pushing another.
       - name: Look for this commit's image
         id: existing
+        if: github.event_name == 'push'
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
         run: |
@@ -127,6 +135,7 @@ jobs:
           target: ${{ matrix.target }}
           platforms: linux/arm64
           provenance: false
+          no-cache: ${{ github.event_name == 'schedule' }}
           outputs: type=image,name=${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }},push-by-digest=true,name-canonical=true,push=true
 
       - name: Test the pushed digest
@@ -148,7 +157,7 @@ jobs:
           CURRENT: ${{ steps.head.outputs.current }}
         run: |
           tags=()
-          if [ -z "$EXISTING" ]; then tags+=(--tag "$REGISTRY/$ECR_REPOSITORY:sha-${GITHUB_SHA::7}"); fi
+          if [ -z "$EXISTING" ] && [ "$GITHUB_EVENT_NAME" = push ]; then tags+=(--tag "$REGISTRY/$ECR_REPOSITORY:sha-${GITHUB_SHA::7}"); fi
           if [ "$CURRENT" = true ]; then tags+=(--tag "$REGISTRY/$ECR_REPOSITORY:main"); fi
           [ "${#tags[@]}" -gt 0 ] || exit 0
           docker buildx imagetools create --prefer-index=false "${tags[@]}" "$REGISTRY/$ECR_REPOSITORY@$DIGEST"

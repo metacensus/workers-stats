@@ -17,7 +17,7 @@ RUN uv export --project /src/stats --frozen --no-dev --group sandbox --no-emit-p
  && UV_BUILD_CONSTRAINT=/tmp/build-constraints.txt uv pip install --python /opt/venv/bin/python \
       --compile-bytecode \
       --require-hashes --only-binary :all: --no-binary statsmodels,matplotlib -r /tmp/requirements.txt \
- && uv pip install --python /opt/venv/bin/python --compile-bytecode --no-deps /src/stats
+ && UV_BUILD_CONSTRAINT=/tmp/build-constraints.txt uv pip install --python /opt/venv/bin/python --compile-bytecode --no-deps /src/stats
 
 FROM ${BASE} AS python
 USER root

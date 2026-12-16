@@ -8,11 +8,11 @@ Work lands through a branch and a pull request, with CI green before it merges. 
 
 - `sandbox/Dockerfile` builds both images, a target each (`python`, `r`), on library-agents' `sandbox-base`.
 - `stats/` is the stats library and `stats-run`; its `uv.lock` is the Python image's one source of packages.
-- `sandbox/python/build-constraints.txt` pins the tools that build statsmodels' and matplotlib's sdists.
+- `sandbox/python/build-constraints.txt` pins by hash the tools that build statsmodels' and matplotlib's sdists and the stats package.
 - `cmd/workers/operant` is the operant worker.
 - `scripts/test-image.sh` is `make test-image`.
-- `.github/workflows/` holds `ci.yml` (pull requests), `main.yml` (publish on push to `main`), `release.yml` (version tags) and `actions-audit.yml`; every action is pinned to a commit SHA.
+- `.github/workflows/` holds `ci.yml` (pull requests), `main.yml` (publish on push to `main`, and the weekly rebuild of its head), `release.yml` (version tags), `image-scan.yml` (nightly scan of the published images) and `actions-audit.yml`; every action is pinned to a commit SHA.
 
 ## The gate
 
-`make check` is what CI's check job runs; `make build test-image KIND=python|r|operant` is its image job, which `main.yml` repeats over the pushed digest. Run all three before a push.
+`make check` is what CI's check job runs, `make secrets` its secrets job; `make build test-image KIND=python|r|operant` is its image job, which `main.yml` repeats over the pushed digest. Run them before a push; `make secrets` needs a full clone, not a worktree.
