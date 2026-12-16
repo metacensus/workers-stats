@@ -2,7 +2,6 @@ package analysis
 
 import (
 	"context"
-	"sync"
 	"testing"
 	"time"
 
@@ -39,8 +38,6 @@ func TestConverse(t *testing.T) {
 		replyErr   error
 		wantHanded []string
 		wantNotes  []string
-		// wantCategory is the refusal category the note logs.
-		wantCategory string
 	}{
 		{
 			name:       "success - one answerer is handed each new member message, once, in order",
@@ -53,11 +50,10 @@ func TestConverse(t *testing.T) {
 			wantNotes:  []string{Note},
 		},
 		{
-			name:         "error - an answerer the model refused is noted as declined",
-			failErr:      temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil, agent.Refusal{Category: "cyber"}),
-			wantCategory: "cyber",
-			wantHanded:   []string{"answer-2:user:a:why RR?", "answer-4:user:b:and OR?", "answer-4:user:a:thanks"},
-			wantNotes:    []string{RefusedNote},
+			name:       "error - an answerer the model refused is noted as declined",
+			failErr:    temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil, agent.Refusal{Category: "cyber"}),
+			wantHanded: []string{"answer-2:user:a:why RR?", "answer-4:user:b:and OR?", "answer-4:user:a:thanks"},
+			wantNotes:  []string{RefusedNote},
 		},
 		{
 			name:       "error - a note that fails to post is tried once, and the session goes on",
@@ -69,10 +65,7 @@ func TestConverse(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			suite := &testsuite.WorkflowTestSuite{}
-			logs := &keyvals{}
-			suite.SetLogger(logs)
-			env := suite.NewTestWorkflowEnvironment()
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			// The conversation: seq 1 an earlier member message, then the
 			// agent's, then new member messages each signalled.
 			messages := []*mcv1.AnalysisMessage{
@@ -143,41 +136,9 @@ func TestConverse(t *testing.T) {
 			require.True(t, env.IsWorkflowCompleted())
 			require.Equal(t, tt.wantHanded, handed)
 			require.Equal(t, tt.wantNotes, notes)
-			require.Equal(t, tt.wantCategory, logs.get("refusalCategory"))
 		})
 	}
 }
-
-// keyvals keeps the last value logged under each key.
-type keyvals struct {
-	mu   sync.Mutex
-	seen map[string]any
-}
-
-func (k *keyvals) log(_ string, kv ...any) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if k.seen == nil {
-		k.seen = map[string]any{}
-	}
-	for i := 0; i+1 < len(kv); i += 2 {
-		if key, ok := kv[i].(string); ok {
-			k.seen[key] = kv[i+1]
-		}
-	}
-}
-
-func (k *keyvals) get(key string) string {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	v, _ := k.seen[key].(string)
-	return v
-}
-
-func (k *keyvals) Debug(msg string, kv ...any) { k.log(msg, kv...) }
-func (k *keyvals) Info(msg string, kv ...any)  { k.log(msg, kv...) }
-func (k *keyvals) Warn(msg string, kv ...any)  { k.log(msg, kv...) }
-func (k *keyvals) Error(msg string, kv ...any) { k.log(msg, kv...) }
 
 func TestConverse_ContinuesAsNew(t *testing.T) {
 	tests := []struct {
@@ -305,6 +266,44 @@ func TestConverse_ContinuedRunAnswersWhatArrivedAsItContinued(t *testing.T) {
 			require.True(t, env.IsWorkflowCompleted())
 			require.Equal(t, tt.wantHanded, handed)
 			require.Empty(t, notes)
+		})
+	}
+}
+
+func TestRefusal(t *testing.T) {
+	tests := []struct {
+		name         string
+		err          error
+		wantCategory string
+		wantOK       bool
+	}{
+		{
+			name:         "success - a refusal through its activity names its category",
+			err:          temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil, agent.Refusal{Category: "cyber"}),
+			wantCategory: "cyber",
+			wantOK:       true,
+		},
+		{
+			name:   "success - a refusal that carries no category is one",
+			err:    temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil),
+			wantOK: true,
+		},
+		{
+			name: "error - another failure is no refusal",
+			err:  temporal.NewNonRetryableApplicationError("sandbox lease timed out", "SandboxLeaseTimeout", nil),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			register(env, "agent.v1.CallModel", func(context.Context) error { return tt.err })
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				opts := workflow.ActivityOptions{StartToCloseTimeout: time.Minute}
+				return workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, opts), "agent.v1.CallModel").Get(ctx, nil)
+			})
+			category, ok := refusal(env.GetWorkflowError())
+			require.Equal(t, tt.wantOK, ok)
+			require.Equal(t, tt.wantCategory, category)
 		})
 	}
 }
