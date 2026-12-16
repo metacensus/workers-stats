@@ -28,8 +28,10 @@ func TestConverse(t *testing.T) {
 	spec := &mcv1.AnalysisMessageListRequest{TopicId: "topic:bcg", AnalysisSpecId: "analysisspec:bcg"}
 	tests := []struct {
 		name string
-		// failFirst makes the first answerer end on its first message.
+		// failFirst makes the first answerer end on its first message with
+		// failErr, or a lease timeout.
 		failFirst bool
+		failErr   error
 		// replyErr fails every reply the session posts.
 		replyErr   error
 		wantHanded []string
@@ -44,6 +46,13 @@ func TestConverse(t *testing.T) {
 			failFirst:  true,
 			wantHanded: []string{"answer-2:user:a:why RR?", "answer-4:user:b:and OR?", "answer-4:user:a:thanks"},
 			wantNotes:  []string{Note},
+		},
+		{
+			name:       "error - an answerer the model refused is noted as declined",
+			failFirst:  true,
+			failErr:    temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil),
+			wantHanded: []string{"answer-2:user:a:why RR?", "answer-4:user:b:and OR?", "answer-4:user:a:thanks"},
+			wantNotes:  []string{RefusedNote},
 		},
 		{
 			name:       "error - a note that fails to post is tried once, and the session goes on",
@@ -94,6 +103,9 @@ func TestConverse(t *testing.T) {
 						return ctx.Err()
 					}
 					handed = append(handed, id+":"+in.GetFrom()+":"+in.GetText())
+					if fail && tt.failErr != nil {
+						return tt.failErr
+					}
 					if fail {
 						return temporal.NewNonRetryableApplicationError("sandbox lease timed out", "SandboxLeaseTimeout", nil)
 					}

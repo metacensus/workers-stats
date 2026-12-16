@@ -31,6 +31,10 @@ const (
 // Note is the member's whole view of a failure; its detail is logged.
 const Note = "I stopped before answering. Send another message to try again."
 
+// RefusedNote is Note for a turn the model refused, which the same message
+// would only meet again.
+const RefusedNote = "The model declined to answer that. Rewording the request may help; sending it again as it is will not."
+
 const (
 	// signalsPerRun bounds history before continue-as-new.
 	signalsPerRun = 100
@@ -190,11 +194,15 @@ func (s *session) ended(ctx workflow.Context, err error) {
 	s.note(ctx, "answerer ended", err)
 }
 
-// note logs what went wrong and replies with Note, at most once; the
-// conversation goes on regardless.
+// note logs what went wrong and replies with Note, or RefusedNote when the
+// model refused, at most once; the conversation goes on regardless.
 func (s *session) note(ctx workflow.Context, what string, err error) {
 	workflow.GetLogger(ctx).Error(what, "error", err)
-	reply := &mcv1.AnalysisMessageReplyRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), Text: Note}
+	text := Note
+	if app := (*temporal.ApplicationError)(nil); errors.As(err, &app) && app.Type() == "Refusal" {
+		text = RefusedNote
+	}
+	reply := &mcv1.AnalysisMessageReplyRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), Text: text}
 	if err := workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil); err != nil {
 		workflow.GetLogger(ctx).Error("failure note not posted", "error", err)
 	}
