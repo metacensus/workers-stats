@@ -33,7 +33,7 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 	if err := workflow.ExecuteActivity(ctx, ReadSpecName, read).Get(ctx, &spec); err != nil {
 		return ends(err)
 	}
-	plan, err := Plan(spec)
+	plan, err := Plan(spec.GetPlan())
 	if err != nil {
 		return err
 	}

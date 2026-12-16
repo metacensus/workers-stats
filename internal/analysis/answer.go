@@ -55,11 +55,16 @@ func posting(ctx workflow.Context) workflow.Context {
 // transcriptChange gates reading the transcript through ReadTranscript.
 const transcriptChange = "read-transcript"
 
+// planProposalChange gates holding a proposal's plan to Plan before it posts.
+const planProposalChange = "plan-proposal"
+
 // bounded retries an activity a few times over about a minute.
 var bounded = &temporal.RetryPolicy{InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 30 * time.Second, MaximumAttempts: 5}
 
 //go:embed answer.md
-var answerPrompt string
+var answerTemplate string
+
+var answerPrompt = strings.ReplaceAll(answerTemplate, "{{rows}}", rowsInput)
 
 // Answerer is the Operant that answers a spec's conversation in sandbox.
 func Answerer(name, sandbox string) operant.Operant[*mcv1.AnalysisMessageListRequest, *mcv1.AnalysisMessageReplyRequest] {
@@ -139,8 +144,8 @@ func newest(messages *mcv1.AnalysisMessageList) ([]byte, error) {
 
 // afterAnswer posts the agent's reply, each artifact it names appended as
 // text, read here before the sandbox is released. An artifact the sandbox
-// does not hold or a reply cannot carry, and a reply or proposal the API
-// refuses as invalid, are feedback to the agent. The reply posts at most
+// does not hold or a reply cannot carry, and a reply Plan or the API refuses
+// as invalid, are feedback to the agent. The reply posts at most
 // once: Reply retries only a failure that proves nothing was written, and any
 // other failure, a retryable artifact read among them, ends the Operant, and
 // the session notes it.
@@ -167,6 +172,11 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 	reply.Text = text.String()
 	if strings.TrimSpace(reply.Text) == "" {
 		return feedback("the reply has no text")
+	}
+	if workflow.GetVersion(ctx, planProposalChange, workflow.DefaultVersion, 1) == 1 {
+		if _, err := Plan(reply.GetProposal().GetPlan()); err != nil {
+			return feedback("the proposal's plan: " + err.Error())
+		}
 	}
 	err := workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil)
 	var app *temporal.ApplicationError

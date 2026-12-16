@@ -40,7 +40,7 @@ func TestPlan(t *testing.T) {
 			if tt.spec != nil {
 				tt.spec(spec)
 			}
-			got, err := Plan(spec)
+			got, err := Plan(spec.GetPlan())
 			if tt.error != "" {
 				require.ErrorContains(t, err, tt.error)
 				return
@@ -50,7 +50,7 @@ func TestPlan(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(strings.ReplaceAll(string(read(t, "plan.json")), "bcg.csv", rowsInput)), &want))
 			require.NoError(t, json.Unmarshal(got, &have))
 			require.Equal(t, want, have)
-			again, err := Plan(fixtureSpec(t))
+			again, err := Plan(fixtureSpec(t).GetPlan())
 			require.NoError(t, err)
 			require.Equal(t, got, again)
 		})
@@ -78,7 +78,7 @@ func TestStagedFilesRun(t *testing.T) {
 		t.Skip("needs uv")
 	}
 	dir := t.TempDir()
-	plan, err := Plan(fixtureSpec(t))
+	plan, err := Plan(fixtureSpec(t).GetPlan())
 	require.NoError(t, err)
 	rows, err := RowsCSV(fixtureRows(t))
 	require.NoError(t, err)
