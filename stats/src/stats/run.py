@@ -176,7 +176,7 @@ def _read(inputs_dir: Path, name: str) -> list[tuple[str, str, effects.Table]]:
     for line, row in enumerate(rows, start=2):
         where = f"input {name} line {line}"
         row_id = row["row_id"]
-        if not plan.ROW.fullmatch(row_id):
+        if not row_id:
             raise RunError(f"{where}: no row id")
         if row_id in seen:
             raise RunError(f"{where}: row id {row_id!r} repeats")

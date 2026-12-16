@@ -100,13 +100,13 @@ def test_a_marked_row_missing_from_its_effect_sizes_fails(tmp_path):
 
 
 def test_a_row_id_with_a_slash_runs_and_is_marked(tmp_path):
-    # A run's row keys hold "/"; only a paper id is a segment of a value's ref.
     inputs = tmp_path / "inputs"
     shutil.copytree(INPUTS, inputs)
     csv = inputs / "bcg.csv"
     csv.write_text(csv.read_text().replace("bcg-08,", "result/bcg 08,"))
     p = json.loads(PLAN.read_text())
-    p[7]["params"][2]["value"] = "result/bcg 08"
+    (marked,) = (param for s in p if s["call"] == "not_poolable" for param in s["params"] if param["name"] == "row")
+    marked["value"] = "result/bcg 08"
     (tmp_path / "plan.json").write_text(json.dumps(p))
     run(tmp_path / "plan.json", inputs, tmp_path / "out")
     got = json.loads((tmp_path / "out" / "results.json").read_bytes())
