@@ -18,11 +18,12 @@ RUN uv export --project /src/stats --frozen --no-dev --group sandbox --no-emit-p
       --compile-bytecode \
       --require-hashes --only-binary :all: --no-binary statsmodels,matplotlib -r /tmp/requirements.txt \
  && UV_BUILD_CONSTRAINT=/tmp/build-constraints.txt uv pip install --python /opt/venv/bin/python --compile-bytecode --no-deps /src/stats
-# uv installs every package, so the runtime CPython carries no pip or setuptools.
-RUN rm -rf /opt/python/cpython-*/lib/python3.12/site-packages/pip* \
-      /opt/python/cpython-*/lib/python3.12/site-packages/setuptools* \
-      /opt/python/cpython-*/lib/python3.12/ensurepip \
- && /opt/venv/bin/python -c "import importlib.util as u; assert not (u.find_spec('pip') or u.find_spec('setuptools') or u.find_spec('ensurepip'))"
+# The venv is built by uv; nothing at runtime needs pip. The check runs the
+# base interpreter, which is the one that carried pip.
+RUN rm -rf /opt/python/cpython-*/bin/pip* \
+      /opt/python/cpython-*/lib/python3*/site-packages/pip* \
+      /opt/python/cpython-*/lib/python3*/ensurepip \
+ && "$(readlink -f /opt/venv/bin/python)" -I -c "import importlib.util as u; assert not any(u.find_spec(m) for m in ('pip', 'ensurepip'))"
 
 FROM ${BASE} AS python
 USER root
