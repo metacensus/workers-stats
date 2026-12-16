@@ -124,6 +124,8 @@ def test_a_row_id_with_a_slash_runs_and_is_marked(tmp_path):
         ("extra,,1,10,1,10", "line 15: paper id '' is not of the form"),
         ("extra,a/b,1,10,1,10", "line 15: paper id 'a/b' is not of the form"),
         ("extra,aronson-1948,1,10,1,10", "line 15: paper id 'aronson-1948' repeats"),
+        ("extra,extra-1999,1,10,1", "line 15: want 6 fields, got fewer"),
+        ("extra,extra-1999,1,10,1,10,7", "line 15: want 6 fields, got more"),
         ("extra,extra-1999,11,10,1,10", "events must lie between 0 and a positive total"),
     ],
 )
@@ -151,3 +153,29 @@ def test_cli_exit_codes(tmp_path, capsys):
     assert cli.main([str(PLAN), str(tmp_path / "missing"), str(tmp_path / "out")]) == 1
     assert "bcg.csv" in capsys.readouterr().err
     assert cli.main([]) == 2
+
+
+def test_cli_refuses_input_that_is_not_utf8(tmp_path, capsys):
+    inputs = tmp_path / "inputs"
+    shutil.copytree(INPUTS, inputs)
+    with (inputs / "bcg.csv").open("ab") as f:
+        f.write(b"extra,\xff,1,10,1,10\n")
+    assert cli.main([str(PLAN), str(inputs), str(tmp_path / "out")]) == 1
+    assert "input bcg.csv: not UTF-8" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("row", ["extra,extra-1999,1,10,1", "extra,extra-1999,1,10,1,10,7"])
+def test_cli_refuses_a_row_of_the_wrong_width(tmp_path, capsys, row):
+    inputs = tmp_path / "inputs"
+    shutil.copytree(INPUTS, inputs)
+    with (inputs / "bcg.csv").open("a") as f:
+        f.write(row + "\n")
+    assert cli.main([str(PLAN), str(inputs), str(tmp_path / "out")]) == 1
+    assert "input bcg.csv line 15: want 6 fields" in capsys.readouterr().err
+
+
+def test_cli_refuses_a_plan_that_is_not_utf8(tmp_path, capsys):
+    path = tmp_path / "plan.json"
+    path.write_bytes(b'[{"step": "\xff"}]')
+    assert cli.main([str(path), str(INPUTS), str(tmp_path / "out")]) == 1
+    assert "plan plan.json is not UTF-8" in capsys.readouterr().err

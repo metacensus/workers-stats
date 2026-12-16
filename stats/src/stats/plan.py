@@ -100,7 +100,9 @@ class Step:
 
 def load(path: Path) -> list[Step]:
     try:
-        value = json.loads(path.read_bytes(), object_pairs_hook=_unique)
+        value = json.loads(path.read_bytes().decode("utf-8"), object_pairs_hook=_unique)
+    except UnicodeDecodeError as e:
+        raise PlanError(f"plan {path.name} is not UTF-8: {e.reason} at byte {e.start}") from e
     except json.JSONDecodeError as e:
         raise PlanError(f"plan is not JSON: {e}") from e
     return parse(value)

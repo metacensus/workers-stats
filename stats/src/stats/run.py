@@ -163,6 +163,8 @@ def _read(inputs_dir: Path, name: str) -> list[tuple[str, str, effects.Table]]:
             reader = csv.DictReader(f)
             rows = list(reader)
             header = reader.fieldnames or []
+    except UnicodeDecodeError as e:
+        raise RunError(f"input {name}: not UTF-8: {e.reason} at byte {e.start}") from e
     except OSError as e:
         raise RunError(f"input {name}: {e.strerror}") from e
     for column in COLUMNS:
@@ -175,6 +177,8 @@ def _read(inputs_dir: Path, name: str) -> list[tuple[str, str, effects.Table]]:
     papers: set[str] = set()
     for line, row in enumerate(rows, start=2):
         where = f"input {name} line {line}"
+        if None in row or None in row.values():
+            raise RunError(f"{where}: want {len(COLUMNS)} fields, got {'more' if None in row else 'fewer'}")
         row_id = row["row_id"]
         if not row_id:
             raise RunError(f"{where}: no row id")
