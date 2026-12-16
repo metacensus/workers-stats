@@ -176,7 +176,7 @@ def _read(inputs_dir: Path, name: str) -> list[tuple[str, str, effects.Table]]:
             rows.append((reader.line_num, row))
         header = reader.fieldnames or []
     except csv.Error as e:
-        raise RunError(f"input {name} line {reader.line_num}: {e}") from e
+        raise RunError(f"input {name} line {reader.line_num + 1}: {e}") from e
     for column in COLUMNS:
         if column not in header:
             raise RunError(f"input {name}: no column {column!r}")
