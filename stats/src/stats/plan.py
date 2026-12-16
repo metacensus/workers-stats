@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 STEP = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
-ROW = re.compile(r"[^/\s]+")
+PAPER = re.compile(r"[^/\s]+")
 INPUT_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.csv")
 PLOT_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\.svg")
 
@@ -74,7 +74,7 @@ CALLS: dict[str, tuple[Param, ...]] = {
     "not_poolable": (
         step_of("effect_sizes"),
         Param("reason", choice(*REASONS)),
-        Param("row", pattern(ROW), default=""),
+        Param("row", str, default=""),
     ),
     # `tau_squared` is random_effects' estimator.
     "pool": (

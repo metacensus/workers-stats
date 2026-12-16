@@ -176,14 +176,14 @@ def _read(inputs_dir: Path, name: str) -> list[tuple[str, str, effects.Table]]:
     for line, row in enumerate(rows, start=2):
         where = f"input {name} line {line}"
         row_id = row["row_id"]
-        if not plan.ROW.fullmatch(row_id):
-            raise RunError(f"{where}: row id {row_id!r} is not of the form {plan.ROW.pattern}")
+        if not row_id:
+            raise RunError(f"{where}: no row id")
         if row_id in seen:
             raise RunError(f"{where}: row id {row_id!r} repeats")
         seen.add(row_id)
         paper_id = row["paper_id"]
-        if not plan.ROW.fullmatch(paper_id):
-            raise RunError(f"{where}: paper id {paper_id!r} is not of the form {plan.ROW.pattern}")
+        if not plan.PAPER.fullmatch(paper_id):
+            raise RunError(f"{where}: paper id {paper_id!r} is not of the form {plan.PAPER.pattern}")
         if paper_id in papers:
             raise RunError(f"{where}: paper id {paper_id!r} repeats; a study is one paper's row")
         papers.add(paper_id)

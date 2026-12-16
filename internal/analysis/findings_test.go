@@ -90,7 +90,7 @@ func TestCheck(t *testing.T) {
 		{
 			name:   "error - a row the plan did not mark",
 			change: func(o *mcv1.AnalysisUpdateRequest) { o.Findings = o.Findings[:4] },
-			error:  "are not the rows the plan marked: [bcg-08]",
+			error:  `are not the rows the plan marked: ["bcg-08"]`,
 		},
 	}
 	for _, tt := range tests {
