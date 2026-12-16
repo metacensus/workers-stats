@@ -68,8 +68,8 @@ func (a *Activities) ReadRows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]b
 		return nil, notStudies("%d rows for %d studies", len(rows), len(studies))
 	}
 	for i, s := range studies {
-		if key := studyRowID(s, spec.GetSelection()); rows[i].RowID != key || rows[i].PaperID != s.GetPaperId() {
-			return nil, notStudies("row %d is %s of %s, not study %s of %s", i, rows[i].RowID, rows[i].PaperID, key, s.GetPaperId())
+		if rows[i].RowID != s.GetExposedRowId() || rows[i].PaperID != s.GetPaperId() {
+			return nil, notStudies("row %d is %s of %s, not study %s of %s", i, rows[i].RowID, rows[i].PaperID, s.GetExposedRowId(), s.GetPaperId())
 		}
 	}
 	data, err := RowsCSV(rows)

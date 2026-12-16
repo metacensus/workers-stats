@@ -1,7 +1,6 @@
 package analysis
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +10,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/testsuite"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
@@ -21,15 +22,14 @@ import (
 
 func number(s string) *mcv1.Value { return &mcv1.Value{Kind: mcv1.Value_Number, Number: s} }
 
-func quantity(s string) *mcv1.Value {
-	return &mcv1.Value{Kind: mcv1.Value_Quantity, Quantity: &mcv1.ValueQuantity{AsPrinted: s, Scale: "count", Value: s}}
+func quantity(printed, value string) *mcv1.Value {
+	return &mcv1.Value{Kind: mcv1.Value_Quantity, Quantity: &mcv1.ValueQuantity{AsPrinted: printed, Scale: "count", Value: value}}
 }
 
-// armRow is an arm row holding its events and total.
 func armRow(key string, events, total *mcv1.Value) *mcv1.ResultRow {
 	return &mcv1.ResultRow{Entity: "arm", Key: key, Cells: []*mcv1.ResultCell{
-		{Field: "n_events", Values: []*mcv1.Value{events}},
-		{Field: "n_total", Values: []*mcv1.Value{total}},
+		{Field: "n_events", Values: []*mcv1.Value{events}, EvidenceKeys: []string{"q1"}},
+		{Field: "n_total", Values: []*mcv1.Value{total}, EvidenceKeys: []string{"t1"}},
 	}}
 }
 
@@ -48,41 +48,47 @@ func countsSpec() *mcv1.AnalysisSpec {
 	}
 }
 
-// countsResults is countsSpec's results, by paper: the events as numbers,
-// the totals as quantities.
+// countsResults is the run's results, by paper; paper-z is no study's.
 func countsResults() map[string][]*mcv1.Result {
 	return map[string][]*mcv1.Result{
 		"paper-a": {{Id: "result:a", PaperId: "paper-a", SchemaVersion: "v2", Rows: []*mcv1.ResultRow{
-			armRow("a-exp", number("3"), quantity("100")),
-			armRow("a-cmp", number("7"), quantity("98")),
+			armRow("a-exp", number("3"), quantity(" 1,000", "1000")),
+			armRow("a-cmp", number("7"), quantity("98", "98")),
 		}}},
 		"paper-b": {{Id: "result:b", PaperId: "paper-b", SchemaVersion: "v2", Rows: []*mcv1.ResultRow{
 			{Entity: "study", Key: "b-study"},
 			armRow("b-exp", number("0"), number("40")),
-			armRow("b-cmp", quantity("2"), number("41")),
+			armRow("b-cmp", quantity("2", "2"), number("41")),
 		}}},
+		"paper-z": {{Id: "result:z", PaperId: "paper-z", SchemaVersion: "v2"}},
 	}
 }
 
 func TestResultRows_Rows(t *testing.T) {
 	want := []Row{
-		{RowID: "a-exp", PaperID: "paper-a", TreatmentEvents: 3, TreatmentTotal: 100, ControlEvents: 7, ControlTotal: 98},
+		{RowID: "a-exp", PaperID: "paper-a", TreatmentEvents: 3, TreatmentTotal: 1000, ControlEvents: 7, ControlTotal: 98},
 		{RowID: "b-exp", PaperID: "paper-b", TreatmentEvents: 0, TreatmentTotal: 40, ControlEvents: 2, ControlTotal: 41},
 	}
+	aExp := func(r map[string][]*mcv1.Result) *mcv1.ResultRow { return r["paper-a"][0].Rows[0] }
 	tests := []struct {
 		name    string
 		spec    func(*mcv1.AnalysisSpec)
 		results func(map[string][]*mcv1.Result)
 		// status, when set, is every call's answer.
-		status   int
-		want     []Row
-		wantGets []string
-		kind     string // a non-retryable error's type
-		error    string
+		status int
+		want   []Row
+		kind   string // a non-retryable error's type
+		error  string
 		// hidden is a value the error must not carry.
 		hidden string
 	}{
-		{name: "success - each study's arm rows' counts", want: want, wantGets: []string{"result:a", "result:b"}},
+		{
+			name:  "error - a selection without counts",
+			spec:  func(s *mcv1.AnalysisSpec) { s.Selection.Counts = nil },
+			kind:  "RowsNotCounts",
+			error: "stats-run pools from counts; the selection sets none",
+		},
+		{name: "success - each study's arm rows' counts, as numbers and quantities", want: want},
 		{
 			name: "success - a result at another schema version is not read",
 			results: func(r map[string][]*mcv1.Result) {
@@ -90,20 +96,19 @@ func TestResultRows_Rows(t *testing.T) {
 					armRow("a-exp", number("5"), number("5")),
 				}})
 			},
-			want:     want,
-			wantGets: []string{"result:a", "result:b"},
+			want: want,
 		},
 		{
-			name:  "error - a selection without counts",
-			spec:  func(s *mcv1.AnalysisSpec) { s.Selection.Counts = nil },
-			kind:  "RowsNotCounts",
-			error: "stats-run pools from counts; the selection sets none",
+			name:    "success - a derived count, where the selection keeps derived values",
+			spec:    func(s *mcv1.AnalysisSpec) { s.Selection.IncludeDerived = true },
+			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[1].EvidenceKeys = nil },
+			want:    want,
 		},
 		{
 			name:    "error - an arm row not in the results",
 			results: func(r map[string][]*mcv1.Result) { r["paper-b"][0].Rows = r["paper-b"][0].Rows[:2] },
 			kind:    "RowsNotStudies",
-			error:   `study b-exp of paper-b: 0 rows "b-cmp" in run run:1 at schema v2, not one`,
+			error:   "comparator arm row b-cmp of paper-b: 0 rows at schema v2, not one",
 		},
 		{
 			name: "error - two rows for one key",
@@ -113,54 +118,102 @@ func TestResultRows_Rows(t *testing.T) {
 				}})
 			},
 			kind:  "RowsNotStudies",
-			error: `study a-exp of paper-a: 2 rows "a-exp"`,
+			error: "exposed arm row a-exp of paper-a: 2 rows at schema v2, not one",
 		},
 		{
 			name:    "error - a missing cell",
-			results: func(r map[string][]*mcv1.Result) { r["paper-a"][0].Rows[1].Cells = r["paper-a"][0].Rows[1].Cells[:1] },
+			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells = aExp(r).Cells[:1] },
 			kind:    "RowsNotStudies",
-			error:   "row a-cmp of paper-a: field n_total holds no one non-negative integer",
+			error:   "row a-exp of paper-a: field n_total is not one non-negative integer",
+		},
+		{
+			name:    "error - a derived count, where the selection keeps reported values",
+			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[1].EvidenceKeys = nil },
+			kind:    "RowsNotStudies",
+			error:   "row a-exp of paper-a: field n_total is derived, and the selection keeps reported values only",
 		},
 		{
 			name:    "error - a decimal count",
-			results: func(r map[string][]*mcv1.Result) { r["paper-a"][0].Rows[0].Cells[0].Values[0] = number("2.5") },
+			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[0].Values[0] = number("2.5") },
 			kind:    "RowsNotStudies",
-			error:   "row a-exp of paper-a: field n_events holds no one non-negative integer",
+			error:   "row a-exp of paper-a: field n_events is not one non-negative integer",
 			hidden:  "2.5",
 		},
 		{
 			name:    "error - a negative count",
-			results: func(r map[string][]*mcv1.Result) { r["paper-a"][0].Rows[0].Cells[0].Values[0] = number("-4") },
+			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[0].Values[0] = number("-4") },
 			kind:    "RowsNotStudies",
-			error:   "row a-exp of paper-a: field n_events",
+			error:   "row a-exp of paper-a: field n_events is not one non-negative integer",
 			hidden:  "-4",
 		},
 		{
 			name: "error - a printed range",
 			results: func(r map[string][]*mcv1.Result) {
-				r["paper-a"][0].Rows[0].Cells[1].Values[0] = &mcv1.Value{Kind: mcv1.Value_Quantity, Quantity: &mcv1.ValueQuantity{
-					AsPrinted: "90-110", Lower: &mcv1.ValueBound{Value: "90"}, Upper: &mcv1.ValueBound{Value: "110"},
+				aExp(r).Cells[1].Values[0] = &mcv1.Value{Kind: mcv1.Value_Quantity, Quantity: &mcv1.ValueQuantity{
+					AsPrinted: "90-110", Scale: "count", Lower: &mcv1.ValueBound{Value: "90"}, Upper: &mcv1.ValueBound{Value: "110"},
 				}}
 			},
 			kind:  "RowsNotStudies",
-			error: "row a-exp of paper-a: field n_total",
+			error: "row a-exp of paper-a: field n_total is not one non-negative integer",
+		},
+		{
+			name:    "error - a bound printed as a count",
+			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[0].Values[0] = quantity("<5", "5") },
+			kind:    "RowsNotStudies",
+			error:   "row a-exp of paper-a: field n_events is not one non-negative integer",
+			hidden:  "<5",
+		},
+		{
+			name: "error - a percent",
+			results: func(r map[string][]*mcv1.Result) {
+				v := quantity("5%", "5")
+				v.Quantity.Scale = "percent"
+				aExp(r).Cells[0].Values[0] = v
+			},
+			kind:   "RowsNotStudies",
+			error:  "row a-exp of paper-a: field n_events is not one non-negative integer",
+			hidden: "5%",
+		},
+		{
+			name: "error - a quantity without a scale",
+			results: func(r map[string][]*mcv1.Result) {
+				v := quantity("3", "3")
+				v.Quantity.Scale = ""
+				aExp(r).Cells[0].Values[0] = v
+			},
+			kind:  "RowsNotStudies",
+			error: "row a-exp of paper-a: field n_events is not one non-negative integer",
 		},
 		{
 			name: "error - two values in a cell",
 			results: func(r map[string][]*mcv1.Result) {
-				cell := r["paper-a"][0].Rows[0].Cells[0]
-				cell.Values = append(cell.Values, number("4"))
+				aExp(r).Cells[0].Values = append(aExp(r).Cells[0].Values, number("4"))
 			},
 			kind:  "RowsNotStudies",
-			error: "row a-exp of paper-a: field n_events",
+			error: "row a-exp of paper-a: field n_events is not one non-negative integer",
 		},
 		{
 			name: "error - a count as text",
 			results: func(r map[string][]*mcv1.Result) {
-				r["paper-a"][0].Rows[0].Cells[0].Values[0] = &mcv1.Value{Kind: mcv1.Value_Text, Text: "3"}
+				aExp(r).Cells[0].Values[0] = &mcv1.Value{Kind: mcv1.Value_Text, Text: "3"}
 			},
 			kind:  "RowsNotStudies",
-			error: "row a-exp of paper-a: field n_events",
+			error: "row a-exp of paper-a: field n_events is not one non-negative integer",
+		},
+		{
+			name:    "error - more events than the total",
+			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[0].Values[0] = number("2000") },
+			kind:    "RowsNotStudies",
+			error:   "row a-exp of paper-a: n_total is not positive and at least n_events",
+			hidden:  "2000",
+		},
+		{
+			name: "error - a total of none",
+			results: func(r map[string][]*mcv1.Result) {
+				aExp(r).Cells[0].Values[0], aExp(r).Cells[1].Values[0] = number("0"), number("0")
+			},
+			kind:  "RowsNotStudies",
+			error: "row a-exp of paper-a: n_total is not positive and at least n_events",
 		},
 		{
 			name:   "error - a refusal does not retry, typed by its code",
@@ -174,16 +227,18 @@ func TestResultRows_Rows(t *testing.T) {
 			error:  "502",
 		},
 	}
+	const results = "/metacensus/api/v1/topic/topic:t/run/run:1/result"
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			spec := countsSpec()
 			if tt.spec != nil {
 				tt.spec(spec)
 			}
-			results := countsResults()
+			served := countsResults()
 			if tt.results != nil {
-				tt.results(results)
+				tt.results(served)
 			}
+			var lists int
 			var gets []string
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if tt.status != 0 {
@@ -192,21 +247,29 @@ func TestResultRows_Rows(t *testing.T) {
 					return
 				}
 				var answer proto.Message
-				if id, ok := strings.CutPrefix(r.URL.Path, "/metacensus/api/v1/topic/topic:t/run/run:1/result/"); ok {
+				if r.URL.Path == results && r.URL.RawQuery == "" {
+					lists++
+					list := &mcv1.ResultList{}
+					for _, paper := range served {
+						for _, res := range paper {
+							list.Items = append(list.Items, &mcv1.ResultSummary{Id: res.GetId(), PaperId: res.GetPaperId(), SchemaVersion: res.GetSchemaVersion(), Rows: uint32(len(res.GetRows()))})
+						}
+					}
+					answer = list
+				} else if id, ok := strings.CutPrefix(r.URL.Path, results+"/"); ok {
 					gets = append(gets, id)
-					for _, paper := range results {
+					for _, paper := range served {
 						for _, res := range paper {
 							if res.GetId() == id {
 								answer = res
 							}
 						}
 					}
-				} else {
-					list := &mcv1.ResultList{}
-					for _, res := range results[r.URL.Query().Get("paperId")] {
-						list.Items = append(list.Items, &mcv1.ResultSummary{Id: res.GetId(), PaperId: res.GetPaperId(), SchemaVersion: res.GetSchemaVersion(), Rows: uint32(len(res.GetRows()))})
-					}
-					answer = list
+				}
+				if answer == nil {
+					t.Errorf("unexpected %s", r.URL)
+					w.WriteHeader(http.StatusNotFound)
+					return
 				}
 				data, err := protojson.Marshal(answer)
 				require.NoError(t, err)
@@ -215,13 +278,18 @@ func TestResultRows_Rows(t *testing.T) {
 			defer s.Close()
 			token := filepath.Join(t.TempDir(), "token")
 			require.NoError(t, os.WriteFile(token, []byte("t"), 0o600))
+			act := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+			act.RegisterActivityWithOptions(ResultRows{API: &api.Client{BaseURL: s.URL, TokenFile: token, HTTP: s.Client()}}.Rows, activity.RegisterOptions{Name: "rows"})
 
-			got, err := ResultRows{API: &api.Client{BaseURL: s.URL, TokenFile: token, HTTP: s.Client()}}.Rows(context.Background(), spec)
+			val, err := act.ExecuteActivity("rows", spec)
 
 			if tt.error == "" {
 				require.NoError(t, err)
+				var got []Row
+				require.NoError(t, val.Get(&got))
 				require.Equal(t, tt.want, got)
-				require.Equal(t, tt.wantGets, gets)
+				require.Equal(t, 1, lists)
+				require.ElementsMatch(t, []string{"result:a", "result:b"}, gets)
 				return
 			}
 			require.ErrorContains(t, err, tt.error)

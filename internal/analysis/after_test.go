@@ -19,25 +19,27 @@ import (
 
 func TestAfter(t *testing.T) {
 	tests := []struct {
-		name    string
-		spec    func(*mcv1.AnalysisSpec)
-		sandbox func(files map[string][]byte)
-		output  func(*mcv1.AnalysisUpdateRequest)
-		postErr error
-		// posted changes findings() to the findings posted.
+		name     string
+		sandbox  func(files map[string][]byte)
+		output   func(*mcv1.AnalysisUpdateRequest)
+		postErr  error
 		posted   func(*mcv1.AnalysisUpdateRequest)
 		feedback string // the refusal the agent reads
 		ends     string // the error that ends the Operant
 	}{
-		{name: "success - the findings post Complete with the receipt"},
 		{
-			name: "success - under counts, each study estimate posts by its arm rows",
-			spec: underCounts,
+			name: "success - the findings post Complete with the receipt, each study estimate by its arm rows",
 			posted: func(o *mcv1.AnalysisUpdateRequest) {
-				pooled := o.Findings[0].PooledEstimate.Rows[0]
-				pooled.RowId, pooled.ExposedRowId, pooled.ComparatorRowId = "", "bcg-01", "bcg-01-c"
-				declined := o.Findings[4].NotPoolable.Studies[0]
-				declined.RowId, declined.ExposedRowId, declined.ComparatorRowId = "", "bcg-08", "bcg-08-c"
+				byArm(o.Findings[0].PooledEstimate.Rows[0], "bcg-01")
+				byArm(o.Findings[4].NotPoolable.Studies[0], "bcg-08")
+			},
+		},
+		{
+			name:   "success - an estimate naming no study's row posts as the agent wrote it",
+			output: func(o *mcv1.AnalysisUpdateRequest) { o.Findings[0].PooledEstimate.Rows[0].RowId = "bcg-99" },
+			posted: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings[0].PooledEstimate.Rows[0].RowId = "bcg-99"
+				byArm(o.Findings[4].NotPoolable.Studies[0], "bcg-08")
 			},
 		},
 		{
@@ -77,9 +79,6 @@ func TestAfter(t *testing.T) {
 			now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 			env.SetStartTime(now)
 			spec := fixtureSpec(t)
-			if tt.spec != nil {
-				tt.spec(spec)
-			}
 			plan, err := Plan(spec)
 			require.NoError(t, err)
 			rows := read(t, "inputs/bcg.csv")
@@ -127,13 +126,15 @@ func TestAfter(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, posted, 1)
 				want := findings()
-				if tt.posted != nil {
-					tt.posted(want)
-				}
+				tt.posted(want)
 				want.TopicId, want.AnalysisId, want.Status = "topic:bcg", "analysis:1", mcv1.Analysis_Complete
 				want.Receipt = Receipt(rows, fixtureResults(t), spec.GetRevision(), now)
 				require.True(t, proto.Equal(want, posted[0]), "posted %v", posted[0])
 			}
 		})
 	}
+}
+
+func byArm(e *mcv1.AnalysisStudyEstimate, row string) {
+	e.RowId, e.ExposedRowId, e.ComparatorRowId = "", row, row+"-c"
 }

@@ -4,19 +4,29 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
+	"time"
 
+	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
 
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 	"github.com/metacensus/workers-stats/internal/api"
 )
 
-// ResultRows reads each study's row from its paper's results in the
-// selection's run, at the selection's schema version: the events and totals
-// the selection's counts name, in the study's exposed and comparator arm
-// rows.
+// ResultRows reads the rows from the selection's run's results, at its
+// schema version.
 type ResultRows struct {
 	API *api.Client
+}
+
+// readingRows is ReadRows' options: it reads every study paper's results,
+// heartbeating on each.
+func readingRows(ctx workflow.Context) workflow.Context {
+	opts := workflow.GetActivityOptions(ctx)
+	opts.StartToCloseTimeout, opts.HeartbeatTimeout, opts.RetryPolicy = 5*time.Minute, time.Minute, bounded
+	return workflow.WithActivityOptions(ctx, opts)
 }
 
 func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, error) {
@@ -24,102 +34,99 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 	if sel.GetCounts() == nil {
 		return nil, temporal.NewNonRetryableApplicationError("stats-run pools from counts; the selection sets none", "RowsNotCounts", nil)
 	}
+	list := &mcv1.ResultList{}
+	if err := r.API.Call(ctx, "ListResults", &mcv1.ResultListRequest{TopicId: spec.GetTopicId(), RunId: sel.GetRunId()}, list); err != nil {
+		return nil, refused(err)
+	}
+	results := map[string][]string{}
+	for _, s := range list.GetItems() {
+		if s.GetSchemaVersion() == sel.GetSchemaVersion() {
+			results[s.GetPaperId()] = append(results[s.GetPaperId()], s.GetId())
+		}
+	}
+	papers := map[string]map[string][]*mcv1.ResultRow{}
 	studies := spec.GetComparability().GetStudies()
 	rows := make([]Row, 0, len(studies))
 	for _, s := range studies {
-		byKey, err := r.paper(ctx, spec.GetTopicId(), sel, s.GetPaperId())
-		if err != nil {
+		byKey, read := papers[s.GetPaperId()]
+		if !read {
+			byKey = map[string][]*mcv1.ResultRow{}
+			for _, id := range results[s.GetPaperId()] {
+				result := &mcv1.Result{}
+				if err := r.API.Call(ctx, "GetResult", &mcv1.ResultGetRequest{TopicId: spec.GetTopicId(), RunId: sel.GetRunId(), ResultId: id}, result); err != nil {
+					return nil, refused(err)
+				}
+				activity.RecordHeartbeat(ctx)
+				for _, row := range result.GetRows() {
+					byKey[row.GetKey()] = append(byKey[row.GetKey()], row)
+				}
+			}
+			papers[s.GetPaperId()] = byKey
+		}
+		row := Row{RowID: s.GetExposedRowId(), PaperID: s.GetPaperId()}
+		var err error
+		if row.TreatmentEvents, row.TreatmentTotal, err = arm(byKey, "exposed", s.GetExposedRowId(), s.GetPaperId(), sel); err != nil {
 			return nil, err
 		}
-		exposed, err := arm(byKey, s, s.GetExposedRowId(), sel)
-		if err != nil {
+		if row.ControlEvents, row.ControlTotal, err = arm(byKey, "comparator", s.GetComparatorRowId(), s.GetPaperId(), sel); err != nil {
 			return nil, err
 		}
-		comparator, err := arm(byKey, s, s.GetComparatorRowId(), sel)
-		if err != nil {
-			return nil, err
-		}
-		rows = append(rows, Row{
-			RowID: studyRowID(s, sel), PaperID: s.GetPaperId(),
-			TreatmentEvents: exposed[0], TreatmentTotal: exposed[1],
-			ControlEvents: comparator[0], ControlTotal: comparator[1],
-		})
+		rows = append(rows, row)
 	}
 	return rows, nil
 }
 
-// paper is the rows of a paper's results at the selection's schema version,
-// by key.
-func (r ResultRows) paper(ctx context.Context, topic string, sel *mcv1.AnalysisSelection, paper string) (map[string][]*mcv1.ResultRow, error) {
-	list := &mcv1.ResultList{}
-	if err := r.API.Call(ctx, "ListResults", &mcv1.ResultListRequest{TopicId: topic, RunId: sel.GetRunId(), PaperId: paper}, list); err != nil {
-		return nil, refused(err)
-	}
-	byKey := map[string][]*mcv1.ResultRow{}
-	for _, summary := range list.GetItems() {
-		if summary.GetSchemaVersion() != sel.GetSchemaVersion() {
-			continue
-		}
-		result := &mcv1.Result{}
-		if err := r.API.Call(ctx, "GetResult", &mcv1.ResultGetRequest{TopicId: topic, RunId: sel.GetRunId(), ResultId: summary.GetId()}, result); err != nil {
-			return nil, refused(err)
-		}
-		for _, row := range result.GetRows() {
-			byKey[row.GetKey()] = append(byKey[row.GetKey()], row)
-		}
-	}
-	return byKey, nil
-}
-
-// arm is an arm row's events and total, under the selection's counts.
-func arm(byKey map[string][]*mcv1.ResultRow, s *mcv1.AnalysisComparability_Study, key string, sel *mcv1.AnalysisSelection) ([2]uint64, error) {
-	var out [2]uint64
+func arm(byKey map[string][]*mcv1.ResultRow, label, key, paper string, sel *mcv1.AnalysisSelection) (events, total uint64, err error) {
 	found := byKey[key]
 	if len(found) != 1 {
-		return out, notStudies("study %s of %s: %d rows %q in run %s at schema %s, not one", studyRowID(s, sel), s.GetPaperId(), len(found), key, sel.GetRunId(), sel.GetSchemaVersion())
+		return 0, 0, notStudies("%s arm row %s of %s: %d rows at schema %s, not one", label, key, paper, len(found), sel.GetSchemaVersion())
 	}
-	for i, field := range []string{sel.GetCounts().GetEvents(), sel.GetCounts().GetTotal()} {
-		n, ok := integer(found[0], field)
-		if !ok {
-			return out, notStudies("row %s of %s: field %s holds no one non-negative integer", key, s.GetPaperId(), field)
-		}
-		out[i] = n
+	counts := sel.GetCounts()
+	if events, err = integer(found[0], counts.GetEvents(), paper, sel.GetIncludeDerived()); err != nil {
+		return 0, 0, err
 	}
-	return out, nil
+	if total, err = integer(found[0], counts.GetTotal(), paper, sel.GetIncludeDerived()); err != nil {
+		return 0, 0, err
+	}
+	if total == 0 || events > total {
+		return 0, 0, notStudies("row %s of %s: %s is not positive and at least %s", key, paper, counts.GetTotal(), counts.GetEvents())
+	}
+	return events, total, nil
 }
 
-// integer is a row's field as one Number or Quantity holding a non-negative
-// integer.
-func integer(row *mcv1.ResultRow, field string) (uint64, bool) {
-	var values []*mcv1.Value
+// integer is a row's field as one Number, or one Quantity of scale count
+// printed as its value; without derived, one the paper reports.
+func integer(row *mcv1.ResultRow, field, paper string, derived bool) (uint64, error) {
+	refuse := func(why string) (uint64, error) {
+		return 0, notStudies("row %s of %s: field %s %s", row.GetKey(), paper, field, why)
+	}
+	var cells []*mcv1.ResultCell
 	for _, c := range row.GetCells() {
 		if c.GetField() == field {
-			values = append(values, c.GetValues()...)
+			cells = append(cells, c)
 		}
 	}
-	if len(values) != 1 {
-		return 0, false
+	if len(cells) != 1 || len(cells[0].GetValues()) != 1 {
+		return refuse("is not one non-negative integer")
 	}
-	var digits string
-	switch v := values[0]; v.GetKind() {
+	if !derived && len(cells[0].GetEvidenceKeys()) == 0 {
+		return refuse("is derived, and the selection keeps reported values only")
+	}
+	v := cells[0].GetValues()[0]
+	switch v.GetKind() {
 	case mcv1.Value_Number:
-		digits = v.GetNumber()
+		if n, err := strconv.ParseUint(v.GetNumber(), 10, 64); err == nil {
+			return n, nil
+		}
 	case mcv1.Value_Quantity:
-		digits = v.GetQuantity().GetValue()
-	default:
-		return 0, false
+		q := v.GetQuantity()
+		n, err := strconv.ParseUint(q.GetValue(), 10, 64)
+		printed, perr := strconv.ParseUint(strings.ReplaceAll(strings.TrimSpace(q.GetAsPrinted()), ",", ""), 10, 64)
+		if err == nil && perr == nil && printed == n && q.GetScale() == "count" && q.GetLower() == nil && q.GetUpper() == nil {
+			return n, nil
+		}
 	}
-	n, err := strconv.ParseUint(digits, 10, 64)
-	return n, err == nil
-}
-
-// studyRowID is the key a study's row goes by in rows.csv and results.json:
-// its exposed arm row's under counts, else its row's.
-func studyRowID(s *mcv1.AnalysisComparability_Study, sel *mcv1.AnalysisSelection) string {
-	if sel.GetCounts() != nil {
-		return s.GetExposedRowId()
-	}
-	return s.GetRowId()
+	return refuse("is not one non-negative integer")
 }
 
 func notStudies(format string, args ...any) error {
