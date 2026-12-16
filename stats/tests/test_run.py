@@ -1,3 +1,4 @@
+import csv
 import json
 import shutil
 from pathlib import Path
@@ -151,3 +152,78 @@ def test_cli_exit_codes(tmp_path, capsys):
     assert cli.main([str(PLAN), str(tmp_path / "missing"), str(tmp_path / "out")]) == 1
     assert "bcg.csv" in capsys.readouterr().err
     assert cli.main([]) == 2
+
+
+def test_cli_refuses_input_that_is_not_utf8(tmp_path, capsys):
+    inputs = tmp_path / "inputs"
+    shutil.copytree(INPUTS, inputs)
+    with (inputs / "bcg.csv").open("ab") as f:
+        f.write(b"extra,\xff,1,10,1,10\n")
+    assert cli.main([str(PLAN), str(inputs), str(tmp_path / "out")]) == 1
+    assert "input bcg.csv: not UTF-8" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("row", ["extra,extra-1999,1,10,1", "extra,extra-1999,1,10,1,10,7"])
+def test_cli_refuses_a_row_of_the_wrong_width(tmp_path, capsys, row):
+    inputs = tmp_path / "inputs"
+    shutil.copytree(INPUTS, inputs)
+    with (inputs / "bcg.csv").open("a") as f:
+        f.write(row + "\n")
+    assert cli.main([str(PLAN), str(inputs), str(tmp_path / "out")]) == 1
+    err = capsys.readouterr().err
+    assert "input bcg.csv line 15: " in err
+    assert ("fewer" if row.count(",") < 5 else "more") + " fields than the header's 6" in err
+
+
+def test_cli_refuses_a_plan_that_is_not_utf8(tmp_path, capsys):
+    path = tmp_path / "plan.json"
+    path.write_bytes(b'[{"step": "\xff"}]')
+    assert cli.main([str(path), str(INPUTS), str(tmp_path / "out")]) == 1
+    assert "plan plan.json is not UTF-8" in capsys.readouterr().err
+
+
+def test_a_row_after_a_quoted_newline_is_named_by_its_true_line(tmp_path, capsys):
+    inputs = tmp_path / "inputs"
+    shutil.copytree(INPUTS, inputs)
+    with (inputs / "bcg.csv").open("a") as f:
+        f.write('"two\nlines",extra-1999,1,10,1,10\nshort,extra-2000,1,10,1\n')
+    assert cli.main([str(PLAN), str(inputs), str(tmp_path / "out")]) == 1
+    assert "input bcg.csv line 17: fewer fields" in capsys.readouterr().err
+
+
+def test_a_csv_field_over_the_limit_is_refused_naming_its_line(tmp_path, capsys):
+    inputs = tmp_path / "inputs"
+    shutil.copytree(INPUTS, inputs)
+    with (inputs / "bcg.csv").open("a") as f:
+        f.write("extra," + "x" * (csv.field_size_limit() + 1) + ",1,10,1,10\n")
+    assert cli.main([str(PLAN), str(inputs), str(tmp_path / "out")]) == 1
+    assert "input bcg.csv line 15: " in capsys.readouterr().err
+
+
+def test_a_csv_error_after_blank_lines_is_named_by_its_true_line(tmp_path, capsys):
+    inputs = tmp_path / "inputs"
+    shutil.copytree(INPUTS, inputs)
+    with (inputs / "bcg.csv").open("a") as f:
+        f.write("\n\nextra," + "x" * (csv.field_size_limit() + 1) + ",1,10,1,10\n")
+    assert cli.main([str(PLAN), str(inputs), str(tmp_path / "out")]) == 1
+    assert "input bcg.csv line 17: " in capsys.readouterr().err
+
+
+def test_junk_after_a_closing_quote_is_refused_naming_its_line(tmp_path, capsys):
+    inputs = tmp_path / "inputs"
+    shutil.copytree(INPUTS, inputs)
+    with (inputs / "bcg.csv").open("a") as f:
+        f.write('extra,"x"y,1,10,1,10\n')
+    assert cli.main([str(PLAN), str(inputs), str(tmp_path / "out")]) == 1
+    assert "input bcg.csv line 15: " in capsys.readouterr().err
+
+
+def test_a_utf8_bom_in_the_plan_or_an_input_is_accepted(tmp_path):
+    inputs = tmp_path / "inputs"
+    shutil.copytree(INPUTS, inputs)
+    csv = inputs / "bcg.csv"
+    csv.write_bytes(b"\xef\xbb\xbf" + csv.read_bytes())
+    plan = tmp_path / "plan.json"
+    plan.write_bytes(b"\xef\xbb\xbf" + PLAN.read_bytes())
+    run(plan, inputs, tmp_path / "out")
+    assert values(tmp_path / "out") == values(FIXTURE)

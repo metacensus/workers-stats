@@ -8,9 +8,12 @@ The run writes only into the output directory, which it creates or which must be
 and only once every output is within `MAX_FILE_BYTES`; one over it fails the run, naming it.
 """
 
+import codecs
 import csv
+import io
 import math
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -159,12 +162,28 @@ def run(plan_path: Path, inputs_dir: Path, out_dir: Path, max_file_bytes: int = 
 
 def _read(inputs_dir: Path, name: str) -> list[tuple[str, str, effects.Table]]:
     try:
-        with (inputs_dir / name).open(newline="", encoding="utf-8") as f:
-            reader = csv.DictReader(f)
-            rows = list(reader)
-            header = reader.fieldnames or []
+        data = (inputs_dir / name).read_bytes()
     except OSError as e:
         raise RunError(f"input {name}: {e.strerror}") from e
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as e:
+        offset = e.start + (3 if data.startswith(codecs.BOM_UTF8) else 0)
+        raise RunError(f"input {name}: not UTF-8: {e.reason} at byte {offset}") from e
+    taken = [0]
+
+    def lines() -> Iterator[str]:
+        for taken[0], text_line in enumerate(io.StringIO(text, newline=""), start=1):
+            yield text_line
+
+    reader = csv.DictReader(lines(), strict=True)
+    rows = []
+    try:
+        for row in reader:
+            rows.append((reader.line_num, row))
+        header = reader.fieldnames or []
+    except csv.Error as e:
+        raise RunError(f"input {name} line {taken[0]}: {e}") from e
     for column in COLUMNS:
         if column not in header:
             raise RunError(f"input {name}: no column {column!r}")
@@ -173,8 +192,10 @@ def _read(inputs_dir: Path, name: str) -> list[tuple[str, str, effects.Table]]:
     out = []
     seen: set[str] = set()
     papers: set[str] = set()
-    for line, row in enumerate(rows, start=2):
+    for line, row in rows:
         where = f"input {name} line {line}"
+        if None in row or None in row.values():
+            raise RunError(f"{where}: {'more' if None in row else 'fewer'} fields than the header's {len(header)}")
         row_id = row["row_id"]
         if not row_id:
             raise RunError(f"{where}: no row id")
