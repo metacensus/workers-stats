@@ -38,9 +38,9 @@ const (
 )
 
 // replyInvalid is the codes of ReplyAnalysisMessage's refusals of the reply
-// itself: 400 message_invalid, 404 not_found of its about's analysisId, 409
-// stale_revision and sandbox_changed of its proposal, and 422 invalid_content.
-var replyInvalid = []string{"message_invalid", "not_found", "stale_revision", "sandbox_changed", "invalid_content"}
+// itself. A not_found is one only when the reply names an Analysis in its
+// about; any other ends the Operant.
+var replyInvalid = []string{"message_invalid", "stale_revision", "sandbox_changed", "invalid_content"}
 
 // posting runs Reply, which retries only a failure that proves nothing was
 // written: a reply posted twice is seen twice. Its timeout outlasts the API
@@ -170,6 +170,9 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 	}
 	err := workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil)
 	var app *temporal.ApplicationError
+	if errors.As(err, &app) && app.Type() == "not_found" && reply.GetAbout().GetAnalysisId() != "" {
+		return feedback(fmt.Sprintf("about.analysisId %q names no Analysis: name one a member's about names, or leave about unset", reply.GetAbout().GetAnalysisId()))
+	}
 	if errors.As(err, &app) && slices.Contains(replyInvalid, app.Type()) {
 		return feedback(app.Message())
 	}
