@@ -38,9 +38,9 @@ const (
 )
 
 // replyInvalid is the codes of ReplyAnalysisMessage's refusals of the reply
-// itself: 400 message_invalid, 409 stale_revision and sandbox_changed of its
-// proposal, and 422 invalid_content.
-var replyInvalid = []string{"message_invalid", "stale_revision", "sandbox_changed", "invalid_content"}
+// itself: 400 message_invalid, 404 not_found of its about's analysisId, 409
+// stale_revision and sandbox_changed of its proposal, and 422 invalid_content.
+var replyInvalid = []string{"message_invalid", "not_found", "stale_revision", "sandbox_changed", "invalid_content"}
 
 // posting runs Reply, which retries only a failure that proves nothing was
 // written: a reply posted twice is seen twice. Its timeout outlasts the API

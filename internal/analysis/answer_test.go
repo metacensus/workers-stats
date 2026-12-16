@@ -160,6 +160,13 @@ func TestAfterAnswer(t *testing.T) {
 			wantPosts:    1,
 		},
 		{
+			name:         "error - a 404 not_found of the about's Analysis is feedback",
+			text:         "x",
+			replyErr:     temporal.NewNonRetryableApplicationError("404 not_found: analysis", "not_found", nil),
+			wantFeedback: "404 not_found: analysis",
+			wantPosts:    1,
+		},
+		{
 			name:         "error - a 409 stale_revision of the proposal is feedback",
 			text:         "x",
 			replyErr:     temporal.NewNonRetryableApplicationError("409 stale_revision: base 3", "stale_revision", nil),
