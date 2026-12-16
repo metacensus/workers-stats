@@ -20,7 +20,7 @@ import (
 // directory stats-run writes results.json into.
 const (
 	PlanFile      = "plan.json"
-	RowsFile      = "inputs/rows.csv"
+	RowsFile      = "inputs/" + rowsInput
 	ChecksumsFile = "inputs.sha256"
 	OutDir        = "out"
 	ResultsFile   = OutDir + "/results.json"
@@ -36,7 +36,7 @@ type Row struct {
 	ControlEvents, ControlTotal     uint64
 }
 
-// Plan is a spec's plan as stats-run reads it: a JSON list of its steps in
+// Plan is a plan as stats-run reads it: a JSON list of its steps in
 // protojson form, indented, the same bytes for the same steps in any build.
 // It refuses an effect_sizes step that reads another input than RowsFile.
 func Plan(plan []*mcv1.AnalysisStep) ([]byte, error) {
