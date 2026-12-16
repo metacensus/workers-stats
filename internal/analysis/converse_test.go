@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
@@ -37,6 +39,8 @@ func TestConverse(t *testing.T) {
 		replyErr   error
 		wantHanded []string
 		wantNotes  []string
+		// wantCategory is the refusal category the note logs.
+		wantCategory string
 	}{
 		{
 			name:       "success - one answerer is handed each new member message, once, in order",
@@ -49,10 +53,11 @@ func TestConverse(t *testing.T) {
 			wantNotes:  []string{Note},
 		},
 		{
-			name:       "error - an answerer the model refused is noted as declined",
-			failErr:    temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil),
-			wantHanded: []string{"answer-2:user:a:why RR?", "answer-4:user:b:and OR?", "answer-4:user:a:thanks"},
-			wantNotes:  []string{RefusedNote},
+			name:         "error - an answerer the model refused is noted as declined",
+			failErr:      temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil, agent.Refusal{Category: "cyber"}),
+			wantCategory: "cyber",
+			wantHanded:   []string{"answer-2:user:a:why RR?", "answer-4:user:b:and OR?", "answer-4:user:a:thanks"},
+			wantNotes:    []string{RefusedNote},
 		},
 		{
 			name:       "error - a note that fails to post is tried once, and the session goes on",
@@ -64,7 +69,10 @@ func TestConverse(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			suite := &testsuite.WorkflowTestSuite{}
+			logs := &keyvals{}
+			suite.SetLogger(logs)
+			env := suite.NewTestWorkflowEnvironment()
 			// The conversation: seq 1 an earlier member message, then the
 			// agent's, then new member messages each signalled.
 			messages := []*mcv1.AnalysisMessage{
@@ -135,9 +143,41 @@ func TestConverse(t *testing.T) {
 			require.True(t, env.IsWorkflowCompleted())
 			require.Equal(t, tt.wantHanded, handed)
 			require.Equal(t, tt.wantNotes, notes)
+			require.Equal(t, tt.wantCategory, logs.get("refusalCategory"))
 		})
 	}
 }
+
+// keyvals keeps the last value logged under each key.
+type keyvals struct {
+	mu   sync.Mutex
+	seen map[string]any
+}
+
+func (k *keyvals) log(_ string, kv ...any) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.seen == nil {
+		k.seen = map[string]any{}
+	}
+	for i := 0; i+1 < len(kv); i += 2 {
+		if key, ok := kv[i].(string); ok {
+			k.seen[key] = kv[i+1]
+		}
+	}
+}
+
+func (k *keyvals) get(key string) string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	v, _ := k.seen[key].(string)
+	return v
+}
+
+func (k *keyvals) Debug(msg string, kv ...any) { k.log(msg, kv...) }
+func (k *keyvals) Info(msg string, kv ...any)  { k.log(msg, kv...) }
+func (k *keyvals) Warn(msg string, kv ...any)  { k.log(msg, kv...) }
+func (k *keyvals) Error(msg string, kv ...any) { k.log(msg, kv...) }
 
 func TestConverse_ContinuesAsNew(t *testing.T) {
 	tests := []struct {

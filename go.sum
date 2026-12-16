@@ -236,8 +236,8 @@ github.com/mattn/go-isatty v0.0.20 h1:xfD0iDuEKnDkl03q4limB+vH+GxLEtL/jb4xVJSWWE
 github.com/mattn/go-isatty v0.0.20/go.mod h1:W+V8PltTTMOvKvAeJH7IuucS94S2C6jfK/D7dTCTo3Y=
 github.com/mattn/go-runewidth v0.0.9 h1:Lm995f3rfxdpd6TSmuVCHVb/QhupuXlYr8sCI/QdE+0=
 github.com/mattn/go-runewidth v0.0.9/go.mod h1:H031xJmbD/WCDINGzjvQ9THkh0rPKHF+m2gUSrubnMI=
-github.com/metacensus/library-agents v0.2.0-rc.4 h1:G/WyJTO2DxfkP+UpchzXWSyj7BNIo4xn+rW80e9QOyU=
-github.com/metacensus/library-agents v0.2.0-rc.4/go.mod h1:8iJH5MC0wLjcBoX4VQ2d03Y52vVx2eiafHswRKaQAvk=
+github.com/metacensus/library-agents v0.2.0-rc.5 h1:cl06ReFkC0HCIj/u+Oe+7r/4UKCPBQoGac3+F53VRMY=
+github.com/metacensus/library-agents v0.2.0-rc.5/go.mod h1:8iJH5MC0wLjcBoX4VQ2d03Y52vVx2eiafHswRKaQAvk=
 github.com/metacensus/library-api v0.41.0 h1:k8GutcA6B0/K4P4iXn1zVY2lqFaIvy0FSFXwASZiXqY=
 github.com/metacensus/library-api v0.41.0/go.mod h1:mGrD9b2Aweoa+WtBUYDoHZzcYF4Igig0p7uY+P5bn24=
 github.com/metacensus/library-temporal-kube v0.1.0 h1:b/a79oSy6qJy6CINr6l3my9WWecA8bw9cfuGxeeigD8=
