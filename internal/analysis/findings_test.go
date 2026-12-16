@@ -18,7 +18,7 @@ func findings() *mcv1.AnalysisUpdateRequest {
 			Estimate: "s4/estimate", Ci95Lower: "s4/ci95_lower", Ci95Upper: "s4/ci95_upper",
 			Rows: []*mcv1.AnalysisStudyEstimate{{
 				PaperId: "aronson-1948", RowId: "bcg-01",
-				Estimate: "s1/estimate/bcg-01", Ci95Lower: "s1/ci95_lower/bcg-01", Ci95Upper: "s1/ci95_upper/bcg-01", Weight: "s4/weight/bcg-01",
+				Estimate: "s1/estimate/aronson-1948", Ci95Lower: "s1/ci95_lower/aronson-1948", Ci95Upper: "s1/ci95_upper/aronson-1948", Weight: "s4/weight/aronson-1948",
 			}},
 		}},
 		{Kind: mcv1.AnalysisFinding_Heterogeneity, Heterogeneity: &mcv1.AnalysisHeterogeneity{
@@ -32,7 +32,7 @@ func findings() *mcv1.AnalysisUpdateRequest {
 		{Kind: mcv1.AnalysisFinding_Narrative, Narrative: &mcv1.AnalysisNarrative{Text: "Vaccination lowers the risk: {s4/estimate}."}},
 		{Kind: mcv1.AnalysisFinding_NotPoolable, NotPoolable: &mcv1.AnalysisNotPoolable{
 			Reasons: []mcv1.AnalysisNotPoolable_Reason{mcv1.AnalysisNotPoolable_Declined},
-			Studies: []*mcv1.AnalysisStudyEstimate{{PaperId: "tpt-madras-1980", RowId: "bcg-08", Estimate: "s7/estimate/bcg-08"}},
+			Studies: []*mcv1.AnalysisStudyEstimate{{PaperId: "tpt-madras-1980", RowId: "bcg-08", Estimate: "s7/estimate/tpt-madras-1980"}},
 			Unblock: "Fixture: shows a row marked not poolable.",
 		}},
 	}}

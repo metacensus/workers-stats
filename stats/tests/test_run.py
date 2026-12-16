@@ -34,9 +34,15 @@ def test_fixture_runs_to_results_and_plots(tmp_path):
         pytest.approx(v, abs=5e-5) for v in (0.4894, 0.3441, 0.6962)
     ]
     # escalc(measure="RR") on dat.bcg, the same page: trial 1's yi -0.8893.
-    assert float(got["s1/log_estimate/bcg-01"]) == pytest.approx(-0.8893, abs=5e-5)
+    assert float(got["s1/log_estimate/aronson-1948"]) == pytest.approx(-0.8893, abs=5e-5)
     assert got["s1/rows"] == "13"
-    assert {"s4/weight/bcg-01", "s1/estimate/bcg-01", "s1/ci95_lower/bcg-01", "s1/ci95_upper/bcg-01", "s5/p_value"} <= set(got)
+    assert {
+        "s4/weight/aronson-1948",
+        "s1/estimate/aronson-1948",
+        "s1/ci95_lower/aronson-1948",
+        "s1/ci95_upper/aronson-1948",
+        "s5/p_value",
+    } <= set(got)
     assert all("e" not in v and v.lstrip("-").replace(".", "").isdigit() for v in got.values())
     document = json.loads((tmp_path / "out" / "results.json").read_bytes())
     assert document["library"] == "stats-0.1.0"
@@ -60,8 +66,8 @@ def test_a_row_marked_not_poolable_is_reported_not_pooled(tmp_path):
     assert document["notPooled"] == [{"paperId": "tpt-madras-1980", "reason": "Declined", "rowId": "bcg-08", "step": "s8"}]
     got = values(tmp_path / "out")
     assert (got["s9/studies"], got["s9/not_pooled"]) == ("12", "1")
-    assert "s9/weight/bcg-08" not in got
-    assert "s7/estimate/bcg-08" in got
+    assert "s9/weight/tpt-madras-1980" not in got
+    assert "s7/estimate/tpt-madras-1980" in got
     assert b"not pooled" in (tmp_path / "out" / "bcg-or.svg").read_bytes()
 
 
@@ -99,7 +105,9 @@ def test_a_marked_row_missing_from_its_effect_sizes_fails(tmp_path):
         ("extra,extra-1999,4.5,10,1,10", "line 15 column 'treatment_events': '4.5' is not a count"),
         ("bcg-01,again-1999,1,10,1,10", "line 15: row id 'bcg-01' repeats"),
         ("a/b,slash-1999,1,10,1,10", "row id 'a/b' is not of the form"),
-        ("extra,,1,10,1,10", "line 15: no paper_id"),
+        ("extra,,1,10,1,10", "line 15: paper id '' is not of the form"),
+        ("extra,a/b,1,10,1,10", "line 15: paper id 'a/b' is not of the form"),
+        ("extra,aronson-1948,1,10,1,10", "line 15: paper id 'aronson-1948' repeats"),
         ("extra,extra-1999,11,10,1,10", "events must lie between 0 and a positive total"),
     ],
 )

@@ -1,7 +1,7 @@
 """`results.json`: the library's name, the rows not pooled, and every value the run recorded.
 
 `values` is `metacensus.v1.AnalysisReceipt.values`: `{"ref": "<step>/<name>", "value": "<decimal>"}`,
-or `"<step>/<name>/<rowId>"` for one row's, which findings cite. `notPooled` holds each
+or `"<step>/<name>/<paperId>"` for one study's, which findings cite. `notPooled` holds each
 row a `not_poolable` step marked, with its paper and the reason as
 `AnalysisNotPoolable.Reason` names it. `library` is `AnalysisReceipt.library`.
 
