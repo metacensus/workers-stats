@@ -28,7 +28,7 @@ func TestAfter(t *testing.T) {
 		ends     string // the error that ends the Operant
 	}{
 		{
-			name: "success - the findings post Complete with the receipt, each study estimate by its arm rows",
+			name: "success - the findings post Complete with the receipt, each study estimate by its arm rows, with the arms' count cells as `from`",
 			posted: func(o *mcv1.AnalysisUpdateRequest) {
 				byArm(o.Findings[0].PooledEstimate.Rows[0], "bcg-01")
 				byArm(o.Findings[4].NotPoolable.Studies[0], "bcg-08")
@@ -137,4 +137,8 @@ func TestAfter(t *testing.T) {
 
 func byArm(e *mcv1.AnalysisStudyEstimate, row string) {
 	e.RowId, e.ExposedRowId, e.ComparatorRowId = "", row, row+"-c"
+	e.From = []*mcv1.AnalysisCell{
+		{RowId: row, Field: "n_events"}, {RowId: row, Field: "n_total"},
+		{RowId: row + "-c", Field: "n_events"}, {RowId: row + "-c", Field: "n_total"},
+	}
 }
