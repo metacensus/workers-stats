@@ -85,3 +85,14 @@ def test_a_bad_byte_after_a_bom_is_named_by_its_file_offset(tmp_path):
     path.write_bytes(b"\xef\xbb\xbf[\xff]")
     with pytest.raises(PlanError, match="plan plan.json is not UTF-8: .* at byte 4"):
         plan.load(path)
+
+
+def test_registry_says_what_each_parameter_takes():
+    got = plan.registry()
+    assert got["effect_sizes"] == [
+        {"name": "input", "required": True, "pattern": plan.INPUT_FILE.pattern},
+        {"name": "measure", "required": True, "oneOf": ["odds_ratio", "risk_ratio"]},
+    ]
+    assert got["pool"][0] == {"name": "effect_sizes", "required": True, "step": "an earlier effect_sizes step's key"}
+    assert got["pool"][1] == {"name": "method", "default": "random_effects", "oneOf": ["fixed_effect", "random_effects"]}
+    assert got["not_poolable"][2] == {"name": "row"}
