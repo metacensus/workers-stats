@@ -13,6 +13,7 @@ import csv
 import io
 import math
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -169,14 +170,20 @@ def _read(inputs_dir: Path, name: str) -> list[tuple[str, str, effects.Table]]:
     except UnicodeDecodeError as e:
         offset = e.start + (3 if data.startswith(codecs.BOM_UTF8) else 0)
         raise RunError(f"input {name}: not UTF-8: {e.reason} at byte {offset}") from e
-    reader = csv.DictReader(io.StringIO(text, newline=""))
+    taken = [0]
+
+    def lines() -> Iterator[str]:
+        for taken[0], text_line in enumerate(io.StringIO(text, newline=""), start=1):
+            yield text_line
+
+    reader = csv.DictReader(lines(), strict=True)
     rows = []
     try:
         for row in reader:
             rows.append((reader.line_num, row))
         header = reader.fieldnames or []
     except csv.Error as e:
-        raise RunError(f"input {name} line {reader.line_num + 1}: {e}") from e
+        raise RunError(f"input {name} line {taken[0]}: {e}") from e
     for column in COLUMNS:
         if column not in header:
             raise RunError(f"input {name}: no column {column!r}")

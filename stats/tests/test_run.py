@@ -200,6 +200,24 @@ def test_a_csv_field_over_the_limit_is_refused_naming_its_line(tmp_path, capsys)
     assert "input bcg.csv line 15: " in capsys.readouterr().err
 
 
+def test_a_csv_error_after_blank_lines_is_named_by_its_true_line(tmp_path, capsys):
+    inputs = tmp_path / "inputs"
+    shutil.copytree(INPUTS, inputs)
+    with (inputs / "bcg.csv").open("a") as f:
+        f.write("\n\nextra," + "x" * (csv.field_size_limit() + 1) + ",1,10,1,10\n")
+    assert cli.main([str(PLAN), str(inputs), str(tmp_path / "out")]) == 1
+    assert "input bcg.csv line 17: " in capsys.readouterr().err
+
+
+def test_junk_after_a_closing_quote_is_refused_naming_its_line(tmp_path, capsys):
+    inputs = tmp_path / "inputs"
+    shutil.copytree(INPUTS, inputs)
+    with (inputs / "bcg.csv").open("a") as f:
+        f.write('extra,"x"y,1,10,1,10\n')
+    assert cli.main([str(PLAN), str(inputs), str(tmp_path / "out")]) == 1
+    assert "input bcg.csv line 15: " in capsys.readouterr().err
+
+
 def test_a_utf8_bom_in_the_plan_or_an_input_is_accepted(tmp_path):
     inputs = tmp_path / "inputs"
     shutil.copytree(INPUTS, inputs)

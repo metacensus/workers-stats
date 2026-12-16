@@ -5,6 +5,7 @@ Each step is `{"step": key, "call": name, "params": [{"name": n, "value": v}, â€
 string the parameter parses.
 """
 
+import codecs
 import json
 import re
 from collections.abc import Callable
@@ -99,10 +100,12 @@ class Step:
 
 
 def load(path: Path) -> list[Step]:
+    data = path.read_bytes()
     try:
-        value = json.loads(path.read_bytes().decode("utf-8-sig"), object_pairs_hook=_unique)
+        value = json.loads(data.decode("utf-8-sig"), object_pairs_hook=_unique)
     except UnicodeDecodeError as e:
-        raise PlanError(f"plan {path.name} is not UTF-8: {e.reason} at byte {e.start}") from e
+        offset = e.start + (len(codecs.BOM_UTF8) if data.startswith(codecs.BOM_UTF8) else 0)
+        raise PlanError(f"plan {path.name} is not UTF-8: {e.reason} at byte {offset}") from e
     except json.JSONDecodeError as e:
         raise PlanError(f"plan {path.name} is not JSON: {e}") from e
     return parse(value)

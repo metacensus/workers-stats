@@ -78,3 +78,10 @@ def test_not_json_is_refused(tmp_path):
     path.write_text("[")
     with pytest.raises(PlanError, match="not JSON"):
         plan.load(path)
+
+
+def test_a_bad_byte_after_a_bom_is_named_by_its_file_offset(tmp_path):
+    path = tmp_path / "plan.json"
+    path.write_bytes(b"\xef\xbb\xbf[\xff]")
+    with pytest.raises(PlanError, match="plan plan.json is not UTF-8: .* at byte 4"):
+        plan.load(path)
