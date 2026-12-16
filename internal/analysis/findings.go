@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -96,7 +97,7 @@ func Check(out *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec, results *Re
 				c.fail("%s: measure %s is not the selection's %s", at, p.GetMeasure(), spec.GetSelection().GetMeasure())
 			}
 			c.required(at, p.GetEstimate(), p.GetCi95Lower(), p.GetCi95Upper())
-			c.studies(at, p.GetRows())
+			c.studies(at+".rows", p.GetRows())
 		case mcv1.AnalysisFinding_Heterogeneity:
 			h := f.GetHeterogeneity()
 			c.step(at, h.GetStep())
@@ -112,7 +113,7 @@ func Check(out *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec, results *Re
 			if len(n.GetReasons()) == 0 {
 				c.fail("%s: no reason", at)
 			}
-			c.studies(at, n.GetStudies())
+			c.studies(at+".studies", n.GetStudies())
 			for _, s := range n.GetStudies() {
 				notPoolable = append(notPoolable, s.GetRowId())
 			}
@@ -185,7 +186,13 @@ func (c *checker) optional(at string, refs ...string) {
 
 func (c *checker) studies(at string, rows []*mcv1.AnalysisStudyEstimate) {
 	for j, r := range rows {
-		c.optional(fmt.Sprintf("%s.rows[%d]", at, j), r.GetEstimate(), r.GetCi95Lower(), r.GetCi95Upper(), r.GetWeight())
+		where := fmt.Sprintf("%s[%d]", at, j)
+		for _, ref := range []string{r.GetEstimate(), r.GetCi95Lower(), r.GetCi95Upper(), r.GetWeight()} {
+			c.optional(where, ref)
+			if ref != "" && !strings.HasSuffix(ref, "/"+r.GetPaperId()) {
+				c.fail("%s: %q does not end in /%s", where, ref, r.GetPaperId())
+			}
+		}
 	}
 }
 
