@@ -113,6 +113,7 @@ func TestAfterAnswer(t *testing.T) {
 		// fails reading it.
 		missing      string
 		getErr       error
+		about        *mcv1.AnalysisMessage_About
 		replyErr     error
 		wantText     string
 		wantFeedback string
@@ -158,6 +159,21 @@ func TestAfterAnswer(t *testing.T) {
 			replyErr:     temporal.NewNonRetryableApplicationError("422 invalid_content: text", "invalid_content", nil),
 			wantFeedback: "422 invalid_content: text",
 			wantPosts:    1,
+		},
+		{
+			name:         "error - a 404 of the about's Analysis is feedback",
+			text:         "x",
+			about:        &mcv1.AnalysisMessage_About{AnalysisId: "analysisspec:bcg"},
+			replyErr:     temporal.NewNonRetryableApplicationError("404 not_found: analysis", "not_found", nil),
+			wantFeedback: `about.analysisId "analysisspec:bcg" names no Analysis`,
+			wantPosts:    1,
+		},
+		{
+			name:      "error - a 404 of a reply with no about ends the Operant",
+			text:      "x",
+			replyErr:  temporal.NewNonRetryableApplicationError("404 not_found: spec", "not_found", nil),
+			wantEnds:  "404 not_found: spec",
+			wantPosts: 1,
 		},
 		{
 			name:         "error - a 409 stale_revision of the proposal is feedback",
@@ -213,7 +229,7 @@ func TestAfterAnswer(t *testing.T) {
 			if tt.missing != "" {
 				paths = append(paths, tt.missing)
 			}
-			result := &operant.Result[*mcv1.AnalysisMessageReplyRequest]{Output: &mcv1.AnalysisMessageReplyRequest{TopicId: "other", Text: tt.text}, Artifacts: paths}
+			result := &operant.Result[*mcv1.AnalysisMessageReplyRequest]{Output: &mcv1.AnalysisMessageReplyRequest{TopicId: "other", Text: tt.text, About: tt.about}, Artifacts: paths}
 
 			env.ExecuteWorkflow(func(ctx workflow.Context) error { return afterAnswer(ctx, conversation, result, sandbox) })
 			err := env.GetWorkflowError()
