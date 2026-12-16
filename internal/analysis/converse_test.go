@@ -12,6 +12,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
@@ -50,7 +51,7 @@ func TestConverse(t *testing.T) {
 		},
 		{
 			name:       "error - an answerer the model refused is noted as declined",
-			failErr:    temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil),
+			failErr:    temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil, agent.Refusal{Category: "cyber"}),
 			wantHanded: []string{"answer-2:user:a:why RR?", "answer-4:user:b:and OR?", "answer-4:user:a:thanks"},
 			wantNotes:  []string{RefusedNote},
 		},
@@ -265,6 +266,44 @@ func TestConverse_ContinuedRunAnswersWhatArrivedAsItContinued(t *testing.T) {
 			require.True(t, env.IsWorkflowCompleted())
 			require.Equal(t, tt.wantHanded, handed)
 			require.Empty(t, notes)
+		})
+	}
+}
+
+func TestRefusal(t *testing.T) {
+	tests := []struct {
+		name         string
+		err          error
+		wantCategory string
+		wantOK       bool
+	}{
+		{
+			name:         "success - a refusal through its activity names its category",
+			err:          temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil, agent.Refusal{Category: "cyber"}),
+			wantCategory: "cyber",
+			wantOK:       true,
+		},
+		{
+			name:   "success - a refusal that carries no category is one",
+			err:    temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil),
+			wantOK: true,
+		},
+		{
+			name: "error - another failure is no refusal",
+			err:  temporal.NewNonRetryableApplicationError("sandbox lease timed out", "SandboxLeaseTimeout", nil),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			register(env, "agent.v1.CallModel", func(context.Context) error { return tt.err })
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				opts := workflow.ActivityOptions{StartToCloseTimeout: time.Minute}
+				return workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, opts), "agent.v1.CallModel").Get(ctx, nil)
+			})
+			category, ok := refusal(env.GetWorkflowError())
+			require.Equal(t, tt.wantOK, ok)
+			require.Equal(t, tt.wantCategory, category)
 		})
 	}
 }

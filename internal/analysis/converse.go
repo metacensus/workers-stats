@@ -13,6 +13,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
@@ -196,16 +197,28 @@ func (s *session) ended(ctx workflow.Context, err error) {
 // note logs what went wrong and replies with the member's view of it, at
 // most once; the conversation goes on regardless.
 func (s *session) note(ctx workflow.Context, what string, err error) {
-	workflow.GetLogger(ctx).Error(what, "error", err)
-	text := Note
-	var app *temporal.ApplicationError
-	if errors.As(err, &app) && app.Type() == "Refusal" {
-		text = RefusedNote
+	text, category := Note, ""
+	if c, ok := refusal(err); ok {
+		text, category = RefusedNote, c
 	}
+	workflow.GetLogger(ctx).Error(what, "error", err, "refusalCategory", category)
 	reply := &mcv1.AnalysisMessageReplyRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), Text: text}
 	if err := workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil); err != nil {
 		workflow.GetLogger(ctx).Error("failure note not posted", "error", err)
 	}
+}
+
+// refusal reports whether err is the model's refusal, and its category:
+// empty when the response names none or the refusal predates the library
+// carrying it.
+func refusal(err error) (string, bool) {
+	var app *temporal.ApplicationError
+	if !errors.As(err, &app) || app.Type() != "Refusal" {
+		return "", false
+	}
+	var r agent.Refusal
+	_ = app.Details(&r)
+	return r.Category, true
 }
 
 // drained reports whether the run may continue as new: the answerer has
