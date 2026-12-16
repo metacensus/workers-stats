@@ -41,6 +41,7 @@ def choice(*values: str) -> Callable[[str], str]:
             raise ValueError(f"want one of {', '.join(values)}")
         return value
 
+    parse.values = values  # type: ignore[attr-defined]
     return parse
 
 
@@ -50,6 +51,7 @@ def pattern(regex: re.Pattern[str]) -> Callable[[str], str]:
             raise ValueError(f"want a value of the form {regex.pattern}")
         return value
 
+    parse.regex = regex  # type: ignore[attr-defined]
     return parse
 
 
@@ -89,6 +91,27 @@ CALLS: dict[str, tuple[Param, ...]] = {
         Param("file", pattern(PLOT_FILE)),
     ),
 }
+
+
+def registry() -> dict[str, list[dict[str, object]]]:
+    """CALLS as `stats-run --calls` prints it."""
+    out: dict[str, list[dict[str, object]]] = {}
+    for call, params in CALLS.items():
+        out[call] = []
+        for p in params:
+            entry: dict[str, object] = {"name": p.name}
+            if p.default is None:
+                entry["required"] = True
+            elif p.default:
+                entry["default"] = p.default
+            if p.refers:
+                entry["step"] = f"an earlier {p.refers} step's key"
+            elif hasattr(p.parse, "values"):
+                entry["oneOf"] = list(p.parse.values)
+            elif hasattr(p.parse, "regex"):
+                entry["pattern"] = p.parse.regex.pattern
+            out[call].append(entry)
+    return out
 
 
 @dataclass(frozen=True)

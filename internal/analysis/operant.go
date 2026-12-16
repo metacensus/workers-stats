@@ -27,13 +27,16 @@ const (
 	rowsGate  = "cd /workspace && sha256sum -c " + ChecksumsFile
 )
 
+// RunnerSandbox is the sandbox that holds stats-run.
+const RunnerSandbox = "stats-python"
+
 func Operant() operant.Operant[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateRequest] {
 	return operant.Operant[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateRequest]{
 		Name: Name,
 		Agent: agent.Def{
 			Provider: "anthropic",
 			Model:    "claude-opus-5-5",
-			Sandbox:  "stats-python",
+			Sandbox:  RunnerSandbox,
 			Tools:    []agent.Toolset{agent.Command, agent.Filesystem},
 			Prompt: agent.Prompt{
 				Fixed:   prompt,

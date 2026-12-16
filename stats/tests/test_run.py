@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from stats import cli, results
+from stats import cli, plan, results
 from stats.run import RunError, run
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "bcg"
@@ -227,3 +227,19 @@ def test_a_utf8_bom_in_the_plan_or_an_input_is_accepted(tmp_path):
     plan.write_bytes(b"\xef\xbb\xbf" + PLAN.read_bytes())
     run(plan, inputs, tmp_path / "out")
     assert values(tmp_path / "out") == values(FIXTURE)
+
+
+def test_cli_prints_the_registry(capsys):
+    assert cli.main(["--calls"]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed == plan.registry()
+    assert list(printed) == list(plan.CALLS)
+
+
+def test_cli_checks_a_plan_alone(tmp_path, capsys):
+    assert cli.main(["--check", str(PLAN)]) == 0
+    bad = tmp_path / "plan.json"
+    bad.write_text(json.dumps([{"step": "s1", "call": "effect_sizes", "params": [{"name": "input", "value": "rows.csv"}, {"name": "measure", "value": "hazard_ratio"}]}]))
+    assert cli.main(["--check", str(bad)]) == 1
+    assert "param 'measure'" in capsys.readouterr().err
+    assert cli.main(["--check"]) == 2
