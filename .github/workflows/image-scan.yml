@@ -1,0 +1,30 @@
+name: Image scan
+
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  image-scan:
+    name: Scan ${{ matrix.repository }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - repository: sandbox-stats-python
+            role_arn: ${{ vars.SANDBOX_PYTHON_IMAGE_ROLE_ARN }}
+          - repository: sandbox-stats-r
+            role_arn: ${{ vars.SANDBOX_R_IMAGE_ROLE_ARN }}
+          - repository: worker-agents-stats-operant
+            role_arn: ${{ vars.MAIN_IMAGE_ROLE_ARN }}
+    permissions:
+      packages: read
+      id-token: write
+    uses: metacensus/skills/.github/workflows/image-scan.yml@bb1bba97c21907cb18a7427f906100eaaa8995c0 # main
+    with:
+      image: metacensus/${{ matrix.repository }}:main
+      aws-role-arn: ${{ matrix.role_arn }}
+      aws-region: us-east-2

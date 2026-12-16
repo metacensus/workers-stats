@@ -15,6 +15,12 @@ Each is `FROM ${BASE}`, [metacensus/library-agents](https://github.com/metacensu
 
 Every package is installed at build time from pinned artifacts, so a sandbox with no network has all it needs. Python packages are hashed wheels from [`stats/uv.lock`](stats/uv.lock), the library's dependencies and its `sandbox` group; statsmodels and matplotlib publish no musllinux aarch64 wheel, so their hashed sdists compile in a build stage that the image does not keep. R's packages come from a dated CRAN snapshot (`CRAN` in the Dockerfile).
 
+## Supply chain
+
+The Alpine packages (uv, R and the compilers and libraries) are pinned to the Alpine release their base carries, not to package versions: Alpine's mirror keeps only a release's latest build of a package, so a version pin fails the build once the mirror moves on. R's packages are pinned to the dated CRAN snapshot, whose URL serves the same files for good; no checksum of what it served is recorded.
+
+The nightly scan of the published `:main` images and the weekly no-cache rebuild of `main`'s head keep `:main` current and scanned. A fix reaches what runs only through a new commit's `sha-` image and a bump of the version that deployment pins.
+
 ## The stats library
 
 [`stats/`](stats) is the library a plan calls and `stats-run`, which runs one: each call and its parameters are in [`plan.py`](stats/src/stats/plan.py), what a run reads and records in [`run.py`](stats/src/stats/run.py). The same plan and inputs give the same `results.json`, byte for byte.
