@@ -125,7 +125,7 @@ func Check(out *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec, results *Re
 	slices.Sort(marked)
 	slices.Sort(notPoolable)
 	if !slices.Equal(slices.Compact(marked), slices.Compact(notPoolable)) {
-		c.fail("the not-poolable findings' rows %v are not the rows the plan marked: %v", notPoolable, marked)
+		c.fail("the not-poolable findings' rows %q are not the rows the plan marked: %q", notPoolable, marked)
 	}
 	return errors.Join(c.problems...)
 }
