@@ -88,6 +88,13 @@ func TestCheck(t *testing.T) {
 			error:  "a Label column holds text",
 		},
 		{
+			name: "error - a study estimate citing another paper's value",
+			change: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings[0].PooledEstimate.Rows[0].Estimate = "s1/estimate/tpt-madras-1980"
+			},
+			error: `"s1/estimate/tpt-madras-1980" is not paper "aronson-1948"'s value`,
+		},
+		{
 			name:   "error - a row the plan did not mark",
 			change: func(o *mcv1.AnalysisUpdateRequest) { o.Findings = o.Findings[:4] },
 			error:  `are not the rows the plan marked: ["bcg-08"]`,

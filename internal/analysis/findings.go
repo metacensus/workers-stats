@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -183,9 +184,17 @@ func (c *checker) optional(at string, refs ...string) {
 	}
 }
 
+// studies holds each row's refs to its own paper's values, which end in its paperId.
 func (c *checker) studies(at string, rows []*mcv1.AnalysisStudyEstimate) {
 	for j, r := range rows {
-		c.optional(fmt.Sprintf("%s.rows[%d]", at, j), r.GetEstimate(), r.GetCi95Lower(), r.GetCi95Upper(), r.GetWeight())
+		where := fmt.Sprintf("%s.rows[%d]", at, j)
+		refs := []string{r.GetEstimate(), r.GetCi95Lower(), r.GetCi95Upper(), r.GetWeight()}
+		c.optional(where, refs...)
+		for _, ref := range refs {
+			if ref != "" && !strings.HasSuffix(ref, "/"+r.GetPaperId()) {
+				c.fail("%s: %q is not paper %q's value; a row cites only refs ending in /%s", where, ref, r.GetPaperId(), r.GetPaperId())
+			}
+		}
 	}
 }
 
