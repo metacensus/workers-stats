@@ -15,4 +15,4 @@ Work lands through a branch and a pull request, with CI green before it merges. 
 
 ## The gate
 
-`make check` is what CI's check job runs, `make secrets` its secrets job; `make build test-image KIND=python|r|operant` is its image job, which `main.yml` repeats over the pushed digest. Run them before a push; `make secrets` needs a full clone, not a worktree.
+`make check` is what CI's check job runs, `make secrets` its secrets job; `make build test-image KIND=python|r|operant` is its image job, which `main.yml` repeats over the pushed digest. Run them before a push.

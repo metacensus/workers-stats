@@ -22,13 +22,15 @@ test:
 	uv run --directory stats --frozen pytest
 	go test ./...
 
-# The gitleaks image is pinned by digest; gitleaks-action needs a license key in an organization's repository.
 GITLEAKS := ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
 
-## secrets — scan the whole git history for secrets with gitleaks (needs Docker and a full clone, not a worktree)
+## secrets — scan the whole git history for secrets with gitleaks, from a clone or a worktree (needs Docker)
 secrets:
-	test -d .git || { echo "secrets: run from a full clone; a worktree's .git is a file the container cannot follow" >&2; exit 1; }
-	docker run --rm -v "$$PWD:/repo:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo $(GITLEAKS) git --no-banner --redact --verbose /repo
+	common=$$(git rev-parse --path-format=absolute --git-common-dir); \
+	gitdir=$$(git rev-parse --path-format=absolute --git-dir); \
+	docker run --rm -v "$$PWD:/repo:ro" -v "$$common:/git:ro" -e GIT_DIR="/git$${gitdir#$$common}" \
+	  -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+	  $(GITLEAKS) git --no-banner --redact --verbose /repo
 
 # python or r: a sandbox's Dockerfile target and image; operant: the worker's image.
 KIND ?= python

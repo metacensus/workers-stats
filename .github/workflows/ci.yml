@@ -28,7 +28,6 @@ jobs:
           cache: false
       - run: make check
 
-  # The whole history, so a secret in an earlier commit fails the pull request that is merged over it.
   secrets:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10

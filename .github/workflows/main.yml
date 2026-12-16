@@ -24,9 +24,9 @@ env:
 # make test-image. `main` moves only while the commit is main's head.
 #
 # The weekly run rebuilds main's head with no cache, so the images take the
-# Alpine packages' and the CRAN snapshot's current files, tests it as a push
-# does and moves `main` alone: the head's sha- image stays what its own run
-# published.
+# Alpine packages' current builds, tests the result as a push does and moves
+# `main` to it. A sha- image already in ECR is never retagged; a head with none
+# (its push run was replaced while pending) gets the rebuild as its sha- image.
 jobs:
   check:
     runs-on: ubuntu-24.04-arm
@@ -111,7 +111,6 @@ jobs:
       # a commit already in ECR reuses its image rather than pushing another.
       - name: Look for this commit's image
         id: existing
-        if: github.event_name == 'push'
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
         run: |
@@ -126,7 +125,7 @@ jobs:
       # manifest rather than an index, so the repository's untagged-image expiry
       # cannot remove a platform an index still references.
       - name: Build and push by digest
-        if: steps.existing.outputs.digest == ''
+        if: steps.existing.outputs.digest == '' || github.event_name == 'schedule'
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -139,7 +138,7 @@ jobs:
           outputs: type=image,name=${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }},push-by-digest=true,name-canonical=true,push=true
 
       - name: Test the pushed digest
-        if: steps.existing.outputs.digest == ''
+        if: steps.build.outcome == 'success'
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -149,15 +148,14 @@ jobs:
           make test-image IMAGE="$REGISTRY/$ECR_REPOSITORY@$DIGEST" KIND="$KIND"
 
       - name: Tag sha-<7>, and main while this commit is main's head
-        if: steps.existing.outputs.digest == '' || steps.head.outputs.current == 'true'
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
-          DIGEST: ${{ steps.existing.outputs.digest || steps.build.outputs.digest }}
+          DIGEST: ${{ steps.build.outputs.digest || steps.existing.outputs.digest }}
           EXISTING: ${{ steps.existing.outputs.digest }}
           CURRENT: ${{ steps.head.outputs.current }}
         run: |
           tags=()
-          if [ -z "$EXISTING" ] && [ "$GITHUB_EVENT_NAME" = push ]; then tags+=(--tag "$REGISTRY/$ECR_REPOSITORY:sha-${GITHUB_SHA::7}"); fi
+          if [ -z "$EXISTING" ]; then tags+=(--tag "$REGISTRY/$ECR_REPOSITORY:sha-${GITHUB_SHA::7}"); fi
           if [ "$CURRENT" = true ]; then tags+=(--tag "$REGISTRY/$ECR_REPOSITORY:main"); fi
           [ "${#tags[@]}" -gt 0 ] || exit 0
           docker buildx imagetools create --prefer-index=false "${tags[@]}" "$REGISTRY/$ECR_REPOSITORY@$DIGEST"
@@ -165,5 +163,5 @@ jobs:
       - name: Print the image's digest reference
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
-          DIGEST: ${{ steps.existing.outputs.digest || steps.build.outputs.digest }}
+          DIGEST: ${{ steps.build.outputs.digest || steps.existing.outputs.digest }}
         run: echo "::notice title=Image::$REGISTRY/$ECR_REPOSITORY@$DIGEST"
