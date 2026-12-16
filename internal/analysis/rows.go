@@ -22,10 +22,10 @@ type ResultRows struct {
 }
 
 // readingRows is ReadRows' options: it reads every study paper's results,
-// heartbeating on each.
+// heartbeating after each call, which may take the API client's whole minute.
 func readingRows(ctx workflow.Context) workflow.Context {
 	opts := workflow.GetActivityOptions(ctx)
-	opts.StartToCloseTimeout, opts.HeartbeatTimeout, opts.RetryPolicy = 5*time.Minute, time.Minute, bounded
+	opts.StartToCloseTimeout, opts.HeartbeatTimeout, opts.RetryPolicy = 5*time.Minute, 2*time.Minute, bounded
 	return workflow.WithActivityOptions(ctx, opts)
 }
 
@@ -38,6 +38,7 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 	if err := r.API.Call(ctx, "ListResults", &mcv1.ResultListRequest{TopicId: spec.GetTopicId(), RunId: sel.GetRunId()}, list); err != nil {
 		return nil, refused(err)
 	}
+	activity.RecordHeartbeat(ctx)
 	results := map[string][]string{}
 	for _, s := range list.GetItems() {
 		if s.GetSchemaVersion() == sel.GetSchemaVersion() {
@@ -95,7 +96,9 @@ func arm(byKey map[string][]*mcv1.ResultRow, label, key, paper string, sel *mcv1
 }
 
 // integer is a row's field as one Number, or one Quantity of scale count
-// printed as its value; without derived, one the paper reports.
+// printed as its value; without derived, one the paper reports, read from
+// ResultCell.evidence_keys, empty for a computed value: the one signal of
+// derivation a worker bound to an Analysis can read.
 func integer(row *mcv1.ResultRow, field, paper string, derived bool) (uint64, error) {
 	refuse := func(why string) (uint64, error) {
 		return 0, notStudies("row %s of %s: field %s %s", row.GetKey(), paper, field, why)

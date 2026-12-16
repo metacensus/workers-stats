@@ -10,264 +10,264 @@
   ],
   "values": [
     {
-      "ref": "s1/ci95_lower/bcg-01",
+      "ref": "s1/ci95_lower/aronson-1948",
       "value": "0.134301570833"
     },
     {
-      "ref": "s1/ci95_lower/bcg-02",
-      "value": "0.0862974496336"
-    },
-    {
-      "ref": "s1/ci95_lower/bcg-03",
-      "value": "0.0734425906881"
-    },
-    {
-      "ref": "s1/ci95_lower/bcg-04",
-      "value": "0.179280894081"
-    },
-    {
-      "ref": "s1/ci95_lower/bcg-05",
-      "value": "0.516293127127"
-    },
-    {
-      "ref": "s1/ci95_lower/bcg-06",
-      "value": "0.387132335328"
-    },
-    {
-      "ref": "s1/ci95_lower/bcg-07",
-      "value": "0.0783565766814"
-    },
-    {
-      "ref": "s1/ci95_lower/bcg-08",
-      "value": "0.89457197755"
-    },
-    {
-      "ref": "s1/ci95_lower/bcg-09",
+      "ref": "s1/ci95_lower/coetzee-berjak-1968",
       "value": "0.392576266"
     },
     {
-      "ref": "s1/ci95_lower/bcg-10",
-      "value": "0.149420943522"
-    },
-    {
-      "ref": "s1/ci95_lower/bcg-11",
+      "ref": "s1/ci95_lower/comstock-1974",
       "value": "0.572513682986"
     },
     {
-      "ref": "s1/ci95_lower/bcg-12",
-      "value": "0.373689111222"
-    },
-    {
-      "ref": "s1/ci95_lower/bcg-13",
+      "ref": "s1/ci95_lower/comstock-1976",
       "value": "0.582137461534"
     },
     {
-      "ref": "s1/ci95_upper/bcg-01",
+      "ref": "s1/ci95_lower/comstock-webster-1969",
+      "value": "0.373689111222"
+    },
+    {
+      "ref": "s1/ci95_lower/ferguson-simes-1949",
+      "value": "0.0862974496336"
+    },
+    {
+      "ref": "s1/ci95_lower/frimodt-moller-1973",
+      "value": "0.516293127127"
+    },
+    {
+      "ref": "s1/ci95_lower/hart-sutherland-1977",
+      "value": "0.179280894081"
+    },
+    {
+      "ref": "s1/ci95_lower/rosenthal-1960",
+      "value": "0.0734425906881"
+    },
+    {
+      "ref": "s1/ci95_lower/rosenthal-1961",
+      "value": "0.149420943522"
+    },
+    {
+      "ref": "s1/ci95_lower/stein-aronson-1953",
+      "value": "0.387132335328"
+    },
+    {
+      "ref": "s1/ci95_lower/tpt-madras-1980",
+      "value": "0.89457197755"
+    },
+    {
+      "ref": "s1/ci95_lower/vandiviere-1973",
+      "value": "0.0783565766814"
+    },
+    {
+      "ref": "s1/ci95_upper/aronson-1948",
       "value": "1.25739838332"
     },
     {
-      "ref": "s1/ci95_upper/bcg-02",
-      "value": "0.486352270738"
-    },
-    {
-      "ref": "s1/ci95_upper/bcg-03",
-      "value": "0.918608696914"
-    },
-    {
-      "ref": "s1/ci95_upper/bcg-04",
-      "value": "0.312140797912"
-    },
-    {
-      "ref": "s1/ci95_upper/bcg-05",
-      "value": "1.25355805836"
-    },
-    {
-      "ref": "s1/ci95_upper/bcg-06",
-      "value": "0.536202988892"
-    },
-    {
-      "ref": "s1/ci95_upper/bcg-07",
-      "value": "0.498919223409"
-    },
-    {
-      "ref": "s1/ci95_upper/bcg-08",
-      "value": "1.14489688882"
-    },
-    {
-      "ref": "s1/ci95_upper/bcg-09",
+      "ref": "s1/ci95_upper/coetzee-berjak-1968",
       "value": "0.996196406932"
     },
     {
-      "ref": "s1/ci95_upper/bcg-10",
-      "value": "0.430976474001"
-    },
-    {
-      "ref": "s1/ci95_upper/bcg-11",
+      "ref": "s1/ci95_upper/comstock-1974",
       "value": "0.886034833887"
     },
     {
-      "ref": "s1/ci95_upper/bcg-12",
-      "value": "6.52837383107"
-    },
-    {
-      "ref": "s1/ci95_upper/bcg-13",
+      "ref": "s1/ci95_upper/comstock-1976",
       "value": "1.65934139643"
     },
     {
-      "ref": "s1/estimate/bcg-01",
+      "ref": "s1/ci95_upper/comstock-webster-1969",
+      "value": "6.52837383107"
+    },
+    {
+      "ref": "s1/ci95_upper/ferguson-simes-1949",
+      "value": "0.486352270738"
+    },
+    {
+      "ref": "s1/ci95_upper/frimodt-moller-1973",
+      "value": "1.25355805836"
+    },
+    {
+      "ref": "s1/ci95_upper/hart-sutherland-1977",
+      "value": "0.312140797912"
+    },
+    {
+      "ref": "s1/ci95_upper/rosenthal-1960",
+      "value": "0.918608696914"
+    },
+    {
+      "ref": "s1/ci95_upper/rosenthal-1961",
+      "value": "0.430976474001"
+    },
+    {
+      "ref": "s1/ci95_upper/stein-aronson-1953",
+      "value": "0.536202988892"
+    },
+    {
+      "ref": "s1/ci95_upper/tpt-madras-1980",
+      "value": "1.14489688882"
+    },
+    {
+      "ref": "s1/ci95_upper/vandiviere-1973",
+      "value": "0.498919223409"
+    },
+    {
+      "ref": "s1/estimate/aronson-1948",
       "value": "0.410938654841"
     },
     {
-      "ref": "s1/estimate/bcg-02",
-      "value": "0.204868154158"
-    },
-    {
-      "ref": "s1/estimate/bcg-03",
-      "value": "0.25974025974"
-    },
-    {
-      "ref": "s1/estimate/bcg-04",
-      "value": "0.236560523606"
-    },
-    {
-      "ref": "s1/estimate/bcg-05",
-      "value": "0.804489533795"
-    },
-    {
-      "ref": "s1/estimate/bcg-06",
-      "value": "0.455611144837"
-    },
-    {
-      "ref": "s1/estimate/bcg-07",
-      "value": "0.197721021611"
-    },
-    {
-      "ref": "s1/estimate/bcg-08",
-      "value": "1.0120240481"
-    },
-    {
-      "ref": "s1/estimate/bcg-09",
+      "ref": "s1/estimate/coetzee-berjak-1968",
       "value": "0.625366345142"
     },
     {
-      "ref": "s1/estimate/bcg-10",
-      "value": "0.253765465304"
-    },
-    {
-      "ref": "s1/estimate/bcg-11",
+      "ref": "s1/estimate/comstock-1974",
       "value": "0.712226836059"
     },
     {
-      "ref": "s1/estimate/bcg-12",
-      "value": "1.56191619963"
-    },
-    {
-      "ref": "s1/estimate/bcg-13",
+      "ref": "s1/estimate/comstock-1976",
       "value": "0.982835076874"
     },
     {
-      "ref": "s1/log_estimate/bcg-01",
+      "ref": "s1/estimate/comstock-webster-1969",
+      "value": "1.56191619963"
+    },
+    {
+      "ref": "s1/estimate/ferguson-simes-1949",
+      "value": "0.204868154158"
+    },
+    {
+      "ref": "s1/estimate/frimodt-moller-1973",
+      "value": "0.804489533795"
+    },
+    {
+      "ref": "s1/estimate/hart-sutherland-1977",
+      "value": "0.236560523606"
+    },
+    {
+      "ref": "s1/estimate/rosenthal-1960",
+      "value": "0.25974025974"
+    },
+    {
+      "ref": "s1/estimate/rosenthal-1961",
+      "value": "0.253765465304"
+    },
+    {
+      "ref": "s1/estimate/stein-aronson-1953",
+      "value": "0.455611144837"
+    },
+    {
+      "ref": "s1/estimate/tpt-madras-1980",
+      "value": "1.0120240481"
+    },
+    {
+      "ref": "s1/estimate/vandiviere-1973",
+      "value": "0.197721021611"
+    },
+    {
+      "ref": "s1/log_estimate/aronson-1948",
       "value": "-0.88931133392"
     },
     {
-      "ref": "s1/log_estimate/bcg-02",
-      "value": "-1.5853886572"
-    },
-    {
-      "ref": "s1/log_estimate/bcg-03",
-      "value": "-1.3480731483"
-    },
-    {
-      "ref": "s1/log_estimate/bcg-04",
-      "value": "-1.44155119002"
-    },
-    {
-      "ref": "s1/log_estimate/bcg-05",
-      "value": "-0.217547322211"
-    },
-    {
-      "ref": "s1/log_estimate/bcg-06",
-      "value": "-0.786115585819"
-    },
-    {
-      "ref": "s1/log_estimate/bcg-07",
-      "value": "-1.6208982236"
-    },
-    {
-      "ref": "s1/log_estimate/bcg-08",
-      "value": "0.0119523335238"
-    },
-    {
-      "ref": "s1/log_estimate/bcg-09",
+      "ref": "s1/log_estimate/coetzee-berjak-1968",
       "value": "-0.469417648738"
     },
     {
-      "ref": "s1/log_estimate/bcg-10",
-      "value": "-1.37134480347"
-    },
-    {
-      "ref": "s1/log_estimate/bcg-11",
+      "ref": "s1/log_estimate/comstock-1974",
       "value": "-0.339358828338"
     },
     {
-      "ref": "s1/log_estimate/bcg-12",
-      "value": "0.445913400571"
-    },
-    {
-      "ref": "s1/log_estimate/bcg-13",
+      "ref": "s1/log_estimate/comstock-1976",
       "value": "-0.0173139482169"
     },
     {
-      "ref": "s1/log_variance/bcg-01",
+      "ref": "s1/log_estimate/comstock-webster-1969",
+      "value": "0.445913400571"
+    },
+    {
+      "ref": "s1/log_estimate/ferguson-simes-1949",
+      "value": "-1.5853886572"
+    },
+    {
+      "ref": "s1/log_estimate/frimodt-moller-1973",
+      "value": "-0.217547322211"
+    },
+    {
+      "ref": "s1/log_estimate/hart-sutherland-1977",
+      "value": "-1.44155119002"
+    },
+    {
+      "ref": "s1/log_estimate/rosenthal-1960",
+      "value": "-1.3480731483"
+    },
+    {
+      "ref": "s1/log_estimate/rosenthal-1961",
+      "value": "-1.37134480347"
+    },
+    {
+      "ref": "s1/log_estimate/stein-aronson-1953",
+      "value": "-0.786115585819"
+    },
+    {
+      "ref": "s1/log_estimate/tpt-madras-1980",
+      "value": "0.0119523335238"
+    },
+    {
+      "ref": "s1/log_estimate/vandiviere-1973",
+      "value": "-1.6208982236"
+    },
+    {
+      "ref": "s1/log_variance/aronson-1948",
       "value": "0.325584765004"
     },
     {
-      "ref": "s1/log_variance/bcg-02",
-      "value": "0.194581121398"
-    },
-    {
-      "ref": "s1/log_variance/bcg-03",
-      "value": "0.415367965368"
-    },
-    {
-      "ref": "s1/log_variance/bcg-04",
-      "value": "0.0200100319022"
-    },
-    {
-      "ref": "s1/log_variance/bcg-05",
-      "value": "0.0512101721696"
-    },
-    {
-      "ref": "s1/log_variance/bcg-06",
-      "value": "0.00690561845591"
-    },
-    {
-      "ref": "s1/log_variance/bcg-07",
-      "value": "0.223017247572"
-    },
-    {
-      "ref": "s1/log_variance/bcg-08",
-      "value": "0.00396157929782"
-    },
-    {
-      "ref": "s1/log_variance/bcg-09",
+      "ref": "s1/log_variance/coetzee-berjak-1968",
       "value": "0.0564342104632"
     },
     {
-      "ref": "s1/log_variance/bcg-10",
-      "value": "0.073024793613"
-    },
-    {
-      "ref": "s1/log_variance/bcg-11",
+      "ref": "s1/log_variance/comstock-1974",
       "value": "0.0124122139716"
     },
     {
-      "ref": "s1/log_variance/bcg-12",
+      "ref": "s1/log_variance/comstock-1976",
+      "value": "0.071404659684"
+    },
+    {
+      "ref": "s1/log_variance/comstock-webster-1969",
       "value": "0.5325058452"
     },
     {
-      "ref": "s1/log_variance/bcg-13",
-      "value": "0.071404659684"
+      "ref": "s1/log_variance/ferguson-simes-1949",
+      "value": "0.194581121398"
+    },
+    {
+      "ref": "s1/log_variance/frimodt-moller-1973",
+      "value": "0.0512101721696"
+    },
+    {
+      "ref": "s1/log_variance/hart-sutherland-1977",
+      "value": "0.0200100319022"
+    },
+    {
+      "ref": "s1/log_variance/rosenthal-1960",
+      "value": "0.415367965368"
+    },
+    {
+      "ref": "s1/log_variance/rosenthal-1961",
+      "value": "0.073024793613"
+    },
+    {
+      "ref": "s1/log_variance/stein-aronson-1953",
+      "value": "0.00690561845591"
+    },
+    {
+      "ref": "s1/log_variance/tpt-madras-1980",
+      "value": "0.00396157929782"
+    },
+    {
+      "ref": "s1/log_variance/vandiviere-1973",
+      "value": "0.223017247572"
     },
     {
       "ref": "s1/rows",
@@ -334,56 +334,56 @@
       "value": "13"
     },
     {
-      "ref": "s2/weight/bcg-01",
+      "ref": "s2/weight/aronson-1948",
       "value": "0.503754802568"
     },
     {
-      "ref": "s2/weight/bcg-02",
-      "value": "0.842912651727"
-    },
-    {
-      "ref": "s2/weight/bcg-03",
-      "value": "0.394866486318"
-    },
-    {
-      "ref": "s2/weight/bcg-04",
-      "value": "8.19663305961"
-    },
-    {
-      "ref": "s2/weight/bcg-05",
-      "value": "3.20277948823"
-    },
-    {
-      "ref": "s2/weight/bcg-06",
-      "value": "23.7509341214"
-    },
-    {
-      "ref": "s2/weight/bcg-07",
-      "value": "0.735435894754"
-    },
-    {
-      "ref": "s2/weight/bcg-08",
-      "value": "41.401389871"
-    },
-    {
-      "ref": "s2/weight/bcg-09",
+      "ref": "s2/weight/coetzee-berjak-1968",
       "value": "2.90630253648"
     },
     {
-      "ref": "s2/weight/bcg-10",
-      "value": "2.24601646782"
-    },
-    {
-      "ref": "s2/weight/bcg-11",
+      "ref": "s2/weight/comstock-1974",
       "value": "13.2139914273"
     },
     {
-      "ref": "s2/weight/bcg-12",
+      "ref": "s2/weight/comstock-1976",
+      "value": "2.29697739251"
+    },
+    {
+      "ref": "s2/weight/comstock-webster-1969",
       "value": "0.308005800297"
     },
     {
-      "ref": "s2/weight/bcg-13",
-      "value": "2.29697739251"
+      "ref": "s2/weight/ferguson-simes-1949",
+      "value": "0.842912651727"
+    },
+    {
+      "ref": "s2/weight/frimodt-moller-1973",
+      "value": "3.20277948823"
+    },
+    {
+      "ref": "s2/weight/hart-sutherland-1977",
+      "value": "8.19663305961"
+    },
+    {
+      "ref": "s2/weight/rosenthal-1960",
+      "value": "0.394866486318"
+    },
+    {
+      "ref": "s2/weight/rosenthal-1961",
+      "value": "2.24601646782"
+    },
+    {
+      "ref": "s2/weight/stein-aronson-1953",
+      "value": "23.7509341214"
+    },
+    {
+      "ref": "s2/weight/tpt-madras-1980",
+      "value": "41.401389871"
+    },
+    {
+      "ref": "s2/weight/vandiviere-1973",
+      "value": "0.735435894754"
     },
     {
       "ref": "s2/z",
@@ -422,56 +422,56 @@
       "value": "13"
     },
     {
-      "ref": "s3/weight/bcg-01",
+      "ref": "s3/weight/aronson-1948",
       "value": "5.03649168323"
     },
     {
-      "ref": "s3/weight/bcg-02",
-      "value": "6.34732918264"
-    },
-    {
-      "ref": "s3/weight/bcg-03",
-      "value": "4.41202722473"
-    },
-    {
-      "ref": "s3/weight/bcg-04",
-      "value": "9.71764635681"
-    },
-    {
-      "ref": "s3/weight/bcg-05",
-      "value": "8.87537738166"
-    },
-    {
-      "ref": "s3/weight/bcg-06",
-      "value": "10.1210604193"
-    },
-    {
-      "ref": "s3/weight/bcg-07",
-      "value": "6.00791382572"
-    },
-    {
-      "ref": "s3/weight/bcg-08",
-      "value": "10.2163425333"
-    },
-    {
-      "ref": "s3/weight/bcg-09",
+      "ref": "s3/weight/coetzee-berjak-1968",
       "value": "8.74841677656"
     },
     {
-      "ref": "s3/weight/bcg-10",
-      "value": "8.36825172426"
-    },
-    {
-      "ref": "s3/weight/bcg-11",
+      "ref": "s3/weight/comstock-1974",
       "value": "9.94753189514"
     },
     {
-      "ref": "s3/weight/bcg-12",
+      "ref": "s3/weight/comstock-1976",
+      "value": "8.40391437418"
+    },
+    {
+      "ref": "s3/weight/comstock-webster-1969",
       "value": "3.79769662242"
     },
     {
-      "ref": "s3/weight/bcg-13",
-      "value": "8.40391437418"
+      "ref": "s3/weight/ferguson-simes-1949",
+      "value": "6.34732918264"
+    },
+    {
+      "ref": "s3/weight/frimodt-moller-1973",
+      "value": "8.87537738166"
+    },
+    {
+      "ref": "s3/weight/hart-sutherland-1977",
+      "value": "9.71764635681"
+    },
+    {
+      "ref": "s3/weight/rosenthal-1960",
+      "value": "4.41202722473"
+    },
+    {
+      "ref": "s3/weight/rosenthal-1961",
+      "value": "8.36825172426"
+    },
+    {
+      "ref": "s3/weight/stein-aronson-1953",
+      "value": "10.1210604193"
+    },
+    {
+      "ref": "s3/weight/tpt-madras-1980",
+      "value": "10.2163425333"
+    },
+    {
+      "ref": "s3/weight/vandiviere-1973",
+      "value": "6.00791382572"
     },
     {
       "ref": "s3/z",
@@ -510,56 +510,56 @@
       "value": "13"
     },
     {
-      "ref": "s4/weight/bcg-01",
+      "ref": "s4/weight/aronson-1948",
       "value": "5.05948273437"
     },
     {
-      "ref": "s4/weight/bcg-02",
-      "value": "6.36467937256"
-    },
-    {
-      "ref": "s4/weight/bcg-03",
-      "value": "4.4360274026"
-    },
-    {
-      "ref": "s4/weight/bcg-04",
-      "value": "9.69874701892"
-    },
-    {
-      "ref": "s4/weight/bcg-05",
-      "value": "8.86845639124"
-    },
-    {
-      "ref": "s4/weight/bcg-06",
-      "value": "10.0957385442"
-    },
-    {
-      "ref": "s4/weight/bcg-07",
-      "value": "6.02718141444"
-    },
-    {
-      "ref": "s4/weight/bcg-08",
-      "value": "10.1894390371"
-    },
-    {
-      "ref": "s4/weight/bcg-09",
+      "ref": "s4/weight/coetzee-berjak-1968",
       "value": "8.74313321164"
     },
     {
-      "ref": "s4/weight/bcg-10",
-      "value": "8.36760725789"
-    },
-    {
-      "ref": "s4/weight/bcg-11",
+      "ref": "s4/weight/comstock-1974",
       "value": "9.92502699981"
     },
     {
-      "ref": "s4/weight/bcg-12",
+      "ref": "s4/weight/comstock-1976",
+      "value": "8.4028515522"
+    },
+    {
+      "ref": "s4/weight/comstock-webster-1969",
       "value": "3.82162906299"
     },
     {
-      "ref": "s4/weight/bcg-13",
-      "value": "8.4028515522"
+      "ref": "s4/weight/ferguson-simes-1949",
+      "value": "6.36467937256"
+    },
+    {
+      "ref": "s4/weight/frimodt-moller-1973",
+      "value": "8.86845639124"
+    },
+    {
+      "ref": "s4/weight/hart-sutherland-1977",
+      "value": "9.69874701892"
+    },
+    {
+      "ref": "s4/weight/rosenthal-1960",
+      "value": "4.4360274026"
+    },
+    {
+      "ref": "s4/weight/rosenthal-1961",
+      "value": "8.36760725789"
+    },
+    {
+      "ref": "s4/weight/stein-aronson-1953",
+      "value": "10.0957385442"
+    },
+    {
+      "ref": "s4/weight/tpt-madras-1980",
+      "value": "10.1894390371"
+    },
+    {
+      "ref": "s4/weight/vandiviere-1973",
+      "value": "6.02718141444"
     },
     {
       "ref": "s4/z",
@@ -590,264 +590,264 @@
       "value": "0.313243258136"
     },
     {
-      "ref": "s7/ci95_lower/bcg-01",
+      "ref": "s7/ci95_lower/aronson-1948",
       "value": "0.121241931775"
     },
     {
-      "ref": "s7/ci95_lower/bcg-02",
-      "value": "0.0772772037805"
-    },
-    {
-      "ref": "s7/ci95_lower/bcg-03",
-      "value": "0.0687953366827"
-    },
-    {
-      "ref": "s7/ci95_lower/bcg-04",
-      "value": "0.176260097389"
-    },
-    {
-      "ref": "s7/ci95_lower/bcg-05",
-      "value": "0.513824066999"
-    },
-    {
-      "ref": "s7/ci95_lower/bcg-06",
-      "value": "0.315628986316"
-    },
-    {
-      "ref": "s7/ci95_lower/bcg-07",
-      "value": "0.0767185987999"
-    },
-    {
-      "ref": "s7/ci95_lower/bcg-08",
-      "value": "0.894002923551"
-    },
-    {
-      "ref": "s7/ci95_lower/bcg-09",
+      "ref": "s7/ci95_lower/coetzee-berjak-1968",
       "value": "0.390789152962"
     },
     {
-      "ref": "s7/ci95_lower/bcg-10",
-      "value": "0.143779361331"
-    },
-    {
-      "ref": "s7/ci95_lower/bcg-11",
+      "ref": "s7/ci95_lower/comstock-1974",
       "value": "0.571094562487"
     },
     {
-      "ref": "s7/ci95_lower/bcg-12",
-      "value": "0.3731284993"
-    },
-    {
-      "ref": "s7/ci95_lower/bcg-13",
+      "ref": "s7/ci95_lower/comstock-1976",
       "value": "0.58162981559"
     },
     {
-      "ref": "s7/ci95_upper/bcg-01",
+      "ref": "s7/ci95_lower/comstock-webster-1969",
+      "value": "0.3731284993"
+    },
+    {
+      "ref": "s7/ci95_lower/ferguson-simes-1949",
+      "value": "0.0772772037805"
+    },
+    {
+      "ref": "s7/ci95_lower/frimodt-moller-1973",
+      "value": "0.513824066999"
+    },
+    {
+      "ref": "s7/ci95_lower/hart-sutherland-1977",
+      "value": "0.176260097389"
+    },
+    {
+      "ref": "s7/ci95_lower/rosenthal-1960",
+      "value": "0.0687953366827"
+    },
+    {
+      "ref": "s7/ci95_lower/rosenthal-1961",
+      "value": "0.143779361331"
+    },
+    {
+      "ref": "s7/ci95_lower/stein-aronson-1953",
+      "value": "0.315628986316"
+    },
+    {
+      "ref": "s7/ci95_lower/tpt-madras-1980",
+      "value": "0.894002923551"
+    },
+    {
+      "ref": "s7/ci95_lower/vandiviere-1973",
+      "value": "0.0767185987999"
+    },
+    {
+      "ref": "s7/ci95_upper/aronson-1948",
       "value": "1.26185014334"
     },
     {
-      "ref": "s7/ci95_upper/bcg-02",
-      "value": "0.46207632988"
-    },
-    {
-      "ref": "s7/ci95_upper/bcg-03",
-      "value": "0.908491810837"
-    },
-    {
-      "ref": "s7/ci95_upper/bcg-04",
-      "value": "0.308173436231"
-    },
-    {
-      "ref": "s7/ci95_upper/bcg-05",
-      "value": "1.25557317676"
-    },
-    {
-      "ref": "s7/ci95_upper/bcg-06",
-      "value": "0.466239311618"
-    },
-    {
-      "ref": "s7/ci95_upper/bcg-07",
-      "value": "0.49661481968"
-    },
-    {
-      "ref": "s7/ci95_upper/bcg-08",
-      "value": "1.14578207242"
-    },
-    {
-      "ref": "s7/ci95_upper/bcg-09",
+      "ref": "s7/ci95_upper/coetzee-berjak-1968",
       "value": "0.996102657932"
     },
     {
-      "ref": "s7/ci95_upper/bcg-10",
-      "value": "0.421917740723"
-    },
-    {
-      "ref": "s7/ci95_upper/bcg-11",
+      "ref": "s7/ci95_upper/comstock-1974",
       "value": "0.885592099894"
     },
     {
-      "ref": "s7/ci95_upper/bcg-12",
-      "value": "6.54762102296"
-    },
-    {
-      "ref": "s7/ci95_upper/bcg-13",
+      "ref": "s7/ci95_upper/comstock-1976",
       "value": "1.66069691312"
     },
     {
-      "ref": "s7/estimate/bcg-01",
+      "ref": "s7/ci95_upper/comstock-webster-1969",
+      "value": "6.54762102296"
+    },
+    {
+      "ref": "s7/ci95_upper/ferguson-simes-1949",
+      "value": "0.46207632988"
+    },
+    {
+      "ref": "s7/ci95_upper/frimodt-moller-1973",
+      "value": "1.25557317676"
+    },
+    {
+      "ref": "s7/ci95_upper/hart-sutherland-1977",
+      "value": "0.308173436231"
+    },
+    {
+      "ref": "s7/ci95_upper/rosenthal-1960",
+      "value": "0.908491810837"
+    },
+    {
+      "ref": "s7/ci95_upper/rosenthal-1961",
+      "value": "0.421917740723"
+    },
+    {
+      "ref": "s7/ci95_upper/stein-aronson-1953",
+      "value": "0.466239311618"
+    },
+    {
+      "ref": "s7/ci95_upper/tpt-madras-1980",
+      "value": "1.14578207242"
+    },
+    {
+      "ref": "s7/ci95_upper/vandiviere-1973",
+      "value": "0.49661481968"
+    },
+    {
+      "ref": "s7/estimate/aronson-1948",
       "value": "0.391138273491"
     },
     {
-      "ref": "s7/estimate/bcg-02",
-      "value": "0.188965517241"
-    },
-    {
-      "ref": "s7/estimate/bcg-03",
-      "value": "0.25"
-    },
-    {
-      "ref": "s7/estimate/bcg-04",
-      "value": "0.233063682033"
-    },
-    {
-      "ref": "s7/estimate/bcg-05",
-      "value": "0.803208388961"
-    },
-    {
-      "ref": "s7/estimate/bcg-06",
-      "value": "0.383612618805"
-    },
-    {
-      "ref": "s7/estimate/bcg-07",
-      "value": "0.195191170674"
-    },
-    {
-      "ref": "s7/estimate/bcg-08",
-      "value": "1.01209313924"
-    },
-    {
-      "ref": "s7/estimate/bcg-09",
+      "ref": "s7/estimate/coetzee-berjak-1968",
       "value": "0.623911944073"
     },
     {
-      "ref": "s7/estimate/bcg-10",
-      "value": "0.246298727758"
-    },
-    {
-      "ref": "s7/estimate/bcg-11",
+      "ref": "s7/estimate/comstock-1974",
       "value": "0.711165826535"
     },
     {
-      "ref": "s7/estimate/bcg-12",
-      "value": "1.56304318759"
-    },
-    {
-      "ref": "s7/estimate/bcg-13",
+      "ref": "s7/estimate/comstock-1976",
       "value": "0.982807630888"
     },
     {
-      "ref": "s7/log_estimate/bcg-01",
+      "ref": "s7/estimate/comstock-webster-1969",
+      "value": "1.56304318759"
+    },
+    {
+      "ref": "s7/estimate/ferguson-simes-1949",
+      "value": "0.188965517241"
+    },
+    {
+      "ref": "s7/estimate/frimodt-moller-1973",
+      "value": "0.803208388961"
+    },
+    {
+      "ref": "s7/estimate/hart-sutherland-1977",
+      "value": "0.233063682033"
+    },
+    {
+      "ref": "s7/estimate/rosenthal-1960",
+      "value": "0.25"
+    },
+    {
+      "ref": "s7/estimate/rosenthal-1961",
+      "value": "0.246298727758"
+    },
+    {
+      "ref": "s7/estimate/stein-aronson-1953",
+      "value": "0.383612618805"
+    },
+    {
+      "ref": "s7/estimate/tpt-madras-1980",
+      "value": "1.01209313924"
+    },
+    {
+      "ref": "s7/estimate/vandiviere-1973",
+      "value": "0.195191170674"
+    },
+    {
+      "ref": "s7/log_estimate/aronson-1948",
       "value": "-0.93869414087"
     },
     {
-      "ref": "s7/log_estimate/bcg-02",
-      "value": "-1.66619072903"
-    },
-    {
-      "ref": "s7/log_estimate/bcg-03",
-      "value": "-1.38629436112"
-    },
-    {
-      "ref": "s7/log_estimate/bcg-04",
-      "value": "-1.45644354931"
-    },
-    {
-      "ref": "s7/log_estimate/bcg-05",
-      "value": "-0.219141085675"
-    },
-    {
-      "ref": "s7/log_estimate/bcg-06",
-      "value": "-0.958122040776"
-    },
-    {
-      "ref": "s7/log_estimate/bcg-07",
-      "value": "-1.63377583823"
-    },
-    {
-      "ref": "s7/log_estimate/bcg-08",
-      "value": "0.0120206014527"
-    },
-    {
-      "ref": "s7/log_estimate/bcg-09",
+      "ref": "s7/log_estimate/coetzee-berjak-1968",
       "value": "-0.471746035839"
     },
     {
-      "ref": "s7/log_estimate/bcg-10",
-      "value": "-1.40121013928"
-    },
-    {
-      "ref": "s7/log_estimate/bcg-11",
+      "ref": "s7/log_estimate/comstock-1974",
       "value": "-0.340849646366"
     },
     {
-      "ref": "s7/log_estimate/bcg-12",
-      "value": "0.446634682274"
-    },
-    {
-      "ref": "s7/log_estimate/bcg-13",
+      "ref": "s7/log_estimate/comstock-1976",
       "value": "-0.0173418739291"
     },
     {
-      "ref": "s7/log_variance/bcg-01",
+      "ref": "s7/log_estimate/comstock-webster-1969",
+      "value": "0.446634682274"
+    },
+    {
+      "ref": "s7/log_estimate/ferguson-simes-1949",
+      "value": "-1.66619072903"
+    },
+    {
+      "ref": "s7/log_estimate/frimodt-moller-1973",
+      "value": "-0.219141085675"
+    },
+    {
+      "ref": "s7/log_estimate/hart-sutherland-1977",
+      "value": "-1.45644354931"
+    },
+    {
+      "ref": "s7/log_estimate/rosenthal-1960",
+      "value": "-1.38629436112"
+    },
+    {
+      "ref": "s7/log_estimate/rosenthal-1961",
+      "value": "-1.40121013928"
+    },
+    {
+      "ref": "s7/log_estimate/stein-aronson-1953",
+      "value": "-0.958122040776"
+    },
+    {
+      "ref": "s7/log_estimate/tpt-madras-1980",
+      "value": "0.0120206014527"
+    },
+    {
+      "ref": "s7/log_estimate/vandiviere-1973",
+      "value": "-1.63377583823"
+    },
+    {
+      "ref": "s7/log_variance/aronson-1948",
       "value": "0.357124952254"
     },
     {
-      "ref": "s7/log_variance/bcg-02",
-      "value": "0.208132393657"
-    },
-    {
-      "ref": "s7/log_variance/bcg-03",
-      "value": "0.43341307815"
-    },
-    {
-      "ref": "s7/log_variance/bcg-04",
-      "value": "0.0203144129732"
-    },
-    {
-      "ref": "s7/log_variance/bcg-05",
-      "value": "0.0519517773171"
-    },
-    {
-      "ref": "s7/log_variance/bcg-06",
-      "value": "0.00990526551534"
-    },
-    {
-      "ref": "s7/log_variance/bcg-07",
-      "value": "0.227009675223"
-    },
-    {
-      "ref": "s7/log_variance/bcg-08",
-      "value": "0.00400696201215"
-    },
-    {
-      "ref": "s7/log_variance/bcg-09",
+      "ref": "s7/log_variance/coetzee-berjak-1968",
       "value": "0.0569771239878"
     },
     {
-      "ref": "s7/log_variance/bcg-10",
-      "value": "0.0754217263149"
-    },
-    {
-      "ref": "s7/log_variance/bcg-11",
+      "ref": "s7/log_variance/comstock-1974",
       "value": "0.0125251338202"
     },
     {
-      "ref": "s7/log_variance/bcg-12",
+      "ref": "s7/log_variance/comstock-1976",
+      "value": "0.0716351172957"
+    },
+    {
+      "ref": "s7/log_variance/comstock-webster-1969",
       "value": "0.534162172475"
     },
     {
-      "ref": "s7/log_variance/bcg-13",
-      "value": "0.0716351172957"
+      "ref": "s7/log_variance/ferguson-simes-1949",
+      "value": "0.208132393657"
+    },
+    {
+      "ref": "s7/log_variance/frimodt-moller-1973",
+      "value": "0.0519517773171"
+    },
+    {
+      "ref": "s7/log_variance/hart-sutherland-1977",
+      "value": "0.0203144129732"
+    },
+    {
+      "ref": "s7/log_variance/rosenthal-1960",
+      "value": "0.43341307815"
+    },
+    {
+      "ref": "s7/log_variance/rosenthal-1961",
+      "value": "0.0754217263149"
+    },
+    {
+      "ref": "s7/log_variance/stein-aronson-1953",
+      "value": "0.00990526551534"
+    },
+    {
+      "ref": "s7/log_variance/tpt-madras-1980",
+      "value": "0.00400696201215"
+    },
+    {
+      "ref": "s7/log_variance/vandiviere-1973",
+      "value": "0.227009675223"
     },
     {
       "ref": "s7/rows",
@@ -894,52 +894,52 @@
       "value": "12"
     },
     {
-      "ref": "s9/weight/bcg-01",
+      "ref": "s9/weight/aronson-1948",
       "value": "5.30707443815"
     },
     {
-      "ref": "s9/weight/bcg-02",
-      "value": "6.88117999216"
-    },
-    {
-      "ref": "s9/weight/bcg-03",
-      "value": "4.75063836975"
-    },
-    {
-      "ref": "s9/weight/bcg-04",
-      "value": "10.9904810902"
-    },
-    {
-      "ref": "s9/weight/bcg-05",
-      "value": "9.98596223161"
-    },
-    {
-      "ref": "s9/weight/bcg-06",
-      "value": "11.3666792306"
-    },
-    {
-      "ref": "s9/weight/bcg-07",
-      "value": "6.63195304915"
-    },
-    {
-      "ref": "s9/weight/bcg-09",
+      "ref": "s9/weight/coetzee-berjak-1968",
       "value": "9.84306056975"
     },
     {
-      "ref": "s9/weight/bcg-10",
-      "value": "9.35187099888"
-    },
-    {
-      "ref": "s9/weight/bcg-11",
+      "ref": "s9/weight/comstock-1974",
       "value": "11.2695897124"
     },
     {
-      "ref": "s9/weight/bcg-12",
+      "ref": "s9/weight/comstock-1976",
+      "value": "9.44866998963"
+    },
+    {
+      "ref": "s9/weight/comstock-webster-1969",
       "value": "4.17284032778"
     },
     {
-      "ref": "s9/weight/bcg-13",
-      "value": "9.44866998963"
+      "ref": "s9/weight/ferguson-simes-1949",
+      "value": "6.88117999216"
+    },
+    {
+      "ref": "s9/weight/frimodt-moller-1973",
+      "value": "9.98596223161"
+    },
+    {
+      "ref": "s9/weight/hart-sutherland-1977",
+      "value": "10.9904810902"
+    },
+    {
+      "ref": "s9/weight/rosenthal-1960",
+      "value": "4.75063836975"
+    },
+    {
+      "ref": "s9/weight/rosenthal-1961",
+      "value": "9.35187099888"
+    },
+    {
+      "ref": "s9/weight/stein-aronson-1953",
+      "value": "11.3666792306"
+    },
+    {
+      "ref": "s9/weight/vandiviere-1973",
+      "value": "6.63195304915"
     },
     {
       "ref": "s9/z",

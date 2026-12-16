@@ -1,7 +1,8 @@
 """A run: a plan's steps over its inputs, written as `results.json` and the plan's plots.
 
-An input is a CSV with the columns `COLUMNS`: one row per study, keyed by its row id
-and carrying its paper id, with each arm's events and total.
+An input is a CSV with the columns `COLUMNS`: one row per study, keyed by its row id,
+which a plan's `row` names, and by its paper id, which a study's values are recorded
+under, with each arm's events and total.
 
 The run writes only into the output directory, which it creates or which must be empty,
 and only once every output is within `MAX_FILE_BYTES`; one over it fails the run, naming it.
@@ -61,8 +62,8 @@ class _Run:
         self.marked: dict[str, dict[str, str]] = {}
         self.pools: dict[str, _Pool] = {}
 
-    def record(self, step: str, name: str, value: float | int, row: str = "") -> None:
-        self.values[f"{step}/{name}/{row}" if row else f"{step}/{name}"] = results.decimal(value)
+    def record(self, step: str, name: str, value: float | int, paper: str = "") -> None:
+        self.values[f"{step}/{name}/{paper}" if paper else f"{step}/{name}"] = results.decimal(value)
 
     def effect_sizes(self, s: plan.Step) -> None:
         measure = s.params["measure"]
@@ -75,11 +76,11 @@ class _Run:
                 raise RunError(f"step {s.step!r}: row {row_id!r}: {e}") from e
             rows[row_id] = _Row(paper_id, effect, table.has_zero())
             half = pooling.Z * math.sqrt(effect.variance)
-            self.record(s.step, "estimate", math.exp(effect.effect), row_id)
-            self.record(s.step, "ci95_lower", math.exp(effect.effect - half), row_id)
-            self.record(s.step, "ci95_upper", math.exp(effect.effect + half), row_id)
-            self.record(s.step, "log_estimate", effect.effect, row_id)
-            self.record(s.step, "log_variance", effect.variance, row_id)
+            self.record(s.step, "estimate", math.exp(effect.effect), paper_id)
+            self.record(s.step, "ci95_lower", math.exp(effect.effect - half), paper_id)
+            self.record(s.step, "ci95_upper", math.exp(effect.effect + half), paper_id)
+            self.record(s.step, "log_estimate", effect.effect, paper_id)
+            self.record(s.step, "log_variance", effect.variance, paper_id)
         self.record(s.step, "rows", len(rows))
         self.record(s.step, "zero_cells_repaired", sum(r.repaired for r in rows.values()))
         self.tables[s.step] = (measure, rows)
@@ -123,7 +124,7 @@ class _Run:
         self.record(s.step, "studies", len(included))
         self.record(s.step, "not_pooled", len(rows) - len(included))
         for row_id, weight in weights.items():
-            self.record(s.step, "weight", weight, row_id)
+            self.record(s.step, "weight", weight, rows[row_id].paper_id)
 
     def heterogeneity(self, s: plan.Step) -> None:
         h = self.pools[s.params["pool"]].pooled.heterogeneity
@@ -171,6 +172,7 @@ def _read(inputs_dir: Path, name: str) -> list[tuple[str, str, effects.Table]]:
         raise RunError(f"input {name}: no rows")
     out = []
     seen: set[str] = set()
+    papers: set[str] = set()
     for line, row in enumerate(rows, start=2):
         where = f"input {name} line {line}"
         row_id = row["row_id"]
@@ -179,12 +181,16 @@ def _read(inputs_dir: Path, name: str) -> list[tuple[str, str, effects.Table]]:
         if row_id in seen:
             raise RunError(f"{where}: row id {row_id!r} repeats")
         seen.add(row_id)
-        if not row["paper_id"]:
-            raise RunError(f"{where}: no paper_id")
+        paper_id = row["paper_id"]
+        if not plan.ROW.fullmatch(paper_id):
+            raise RunError(f"{where}: paper id {paper_id!r} is not of the form {plan.ROW.pattern}")
+        if paper_id in papers:
+            raise RunError(f"{where}: paper id {paper_id!r} repeats; a study is one paper's row")
+        papers.add(paper_id)
         e1, n1, e2, n2 = (_count(row[c], f"{where} column {c!r}") for c in COLUMNS[2:])
         if not (0 <= e1 <= n1 and 0 <= e2 <= n2 and n1 > 0 and n2 > 0):
             raise RunError(f"{where}: events must lie between 0 and a positive total")
-        out.append((row_id, row["paper_id"], effects.Table(e1, n1 - e1, e2, n2 - e2)))
+        out.append((row_id, paper_id, effects.Table(e1, n1 - e1, e2, n2 - e2)))
     return out
 
 

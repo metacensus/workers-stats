@@ -8,11 +8,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
@@ -247,7 +249,7 @@ func TestResultRows_Rows(t *testing.T) {
 					return
 				}
 				var answer proto.Message
-				if r.URL.Path == results && r.URL.RawQuery == "" {
+				if r.Method == http.MethodGet && r.URL.Path == results && r.URL.RawQuery == "" {
 					lists++
 					list := &mcv1.ResultList{}
 					for _, paper := range served {
@@ -256,7 +258,7 @@ func TestResultRows_Rows(t *testing.T) {
 						}
 					}
 					answer = list
-				} else if id, ok := strings.CutPrefix(r.URL.Path, results+"/"); ok {
+				} else if id, ok := strings.CutPrefix(r.URL.Path, results+"/"); ok && r.Method == http.MethodGet {
 					gets = append(gets, id)
 					for _, paper := range served {
 						for _, res := range paper {
@@ -267,12 +269,16 @@ func TestResultRows_Rows(t *testing.T) {
 					}
 				}
 				if answer == nil {
-					t.Errorf("unexpected %s", r.URL)
+					t.Errorf("unexpected %s %s", r.Method, r.URL)
 					w.WriteHeader(http.StatusNotFound)
 					return
 				}
 				data, err := protojson.Marshal(answer)
-				require.NoError(t, err)
+				if err != nil {
+					t.Errorf("marshal %s: %v", r.URL, err)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
 				_, _ = w.Write(data)
 			}))
 			defer s.Close()
@@ -306,4 +312,21 @@ func TestResultRows_Rows(t *testing.T) {
 			require.Equal(t, tt.kind, app.Type())
 		})
 	}
+}
+
+func TestReadingRows_HeartbeatOutlastsACall(t *testing.T) {
+	t.Setenv("METACENSUS_API_URL", "http://api")
+	t.Setenv("METACENSUS_API_TOKEN_FILE", "token")
+	client, err := clientFromEnv()
+	require.NoError(t, err)
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+
+	var heartbeat time.Duration
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		heartbeat = workflow.GetActivityOptions(readingRows(ctx)).HeartbeatTimeout
+		return nil
+	})
+
+	require.NoError(t, env.GetWorkflowError())
+	require.Greater(t, heartbeat, client.HTTP.Timeout)
 }
