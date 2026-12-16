@@ -56,14 +56,6 @@ func TestReadRows(t *testing.T) {
 	}
 }
 
-func TestUnservedRows(t *testing.T) {
-	_, err := unserved{}.Rows(context.Background(), nil)
-	var app *temporal.ApplicationError
-	require.ErrorAs(t, err, &app)
-	require.True(t, app.NonRetryable())
-	require.Equal(t, "RowsUnserved", app.Type())
-}
-
 func TestPostAnalysis(t *testing.T) {
 	tests := []struct {
 		name      string

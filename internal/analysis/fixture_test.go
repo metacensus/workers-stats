@@ -25,15 +25,18 @@ func read(t *testing.T, name string) []byte {
 	return data
 }
 
-// fixtureSpec is a risk-ratio spec over the fixture's rows and plan, its
-// plan reading the staged rows.
+// fixtureSpec is a risk-ratio spec pooled from counts, over the fixture's
+// rows and plan, its plan reading the staged rows.
 func fixtureSpec(t *testing.T) *mcv1.AnalysisSpec {
 	t.Helper()
 	var steps []json.RawMessage
 	require.NoError(t, json.Unmarshal(read(t, "plan.json"), &steps))
 	spec := &mcv1.AnalysisSpec{
 		TopicId: "topic:bcg", Id: "analysisspec:bcg", Revision: 2,
-		Selection:     &mcv1.AnalysisSelection{Measure: mcv1.AnalysisMeasure_RiskRatio},
+		Selection: &mcv1.AnalysisSelection{
+			Measure: mcv1.AnalysisMeasure_RiskRatio,
+			Counts:  &mcv1.AnalysisCounts{Events: "n_events", Total: "n_total"},
+		},
 		Comparability: &mcv1.AnalysisComparability{},
 	}
 	for _, raw := range steps {
@@ -47,7 +50,7 @@ func fixtureSpec(t *testing.T) *mcv1.AnalysisSpec {
 		spec.Plan = append(spec.Plan, step)
 	}
 	for _, r := range fixtureRows(t) {
-		spec.Comparability.Studies = append(spec.Comparability.Studies, &mcv1.AnalysisComparability_Study{PaperId: r.PaperID, RowId: r.RowID})
+		spec.Comparability.Studies = append(spec.Comparability.Studies, &mcv1.AnalysisComparability_Study{PaperId: r.PaperID, ExposedRowId: r.RowID, ComparatorRowId: r.RowID + "-c"})
 	}
 	return spec
 }

@@ -23,10 +23,25 @@ func TestAfter(t *testing.T) {
 		sandbox  func(files map[string][]byte)
 		output   func(*mcv1.AnalysisUpdateRequest)
 		postErr  error
+		posted   func(*mcv1.AnalysisUpdateRequest)
 		feedback string // the refusal the agent reads
 		ends     string // the error that ends the Operant
 	}{
-		{name: "success - the findings post Complete with the receipt"},
+		{
+			name: "success - the findings post Complete with the receipt, each study estimate by its arm rows",
+			posted: func(o *mcv1.AnalysisUpdateRequest) {
+				byArm(o.Findings[0].PooledEstimate.Rows[0], "bcg-01")
+				byArm(o.Findings[4].NotPoolable.Studies[0], "bcg-08")
+			},
+		},
+		{
+			name:   "success - an estimate naming no study's row posts as the agent wrote it",
+			output: func(o *mcv1.AnalysisUpdateRequest) { o.Findings[0].PooledEstimate.Rows[0].RowId = "bcg-99" },
+			posted: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings[0].PooledEstimate.Rows[0].RowId = "bcg-99"
+				byArm(o.Findings[4].NotPoolable.Studies[0], "bcg-08")
+			},
+		},
 		{
 			name:     "error - rows rewritten in the sandbox are feedback",
 			sandbox:  func(f map[string][]byte) { f[RowsFile] = []byte("row_id\n") },
@@ -110,11 +125,16 @@ func TestAfter(t *testing.T) {
 			default:
 				require.NoError(t, err)
 				require.Len(t, posted, 1)
-				want := proto.Clone(findings()).(*mcv1.AnalysisUpdateRequest)
+				want := findings()
+				tt.posted(want)
 				want.TopicId, want.AnalysisId, want.Status = "topic:bcg", "analysis:1", mcv1.Analysis_Complete
 				want.Receipt = Receipt(rows, fixtureResults(t), spec.GetRevision(), now)
 				require.True(t, proto.Equal(want, posted[0]), "posted %v", posted[0])
 			}
 		})
 	}
+}
+
+func byArm(e *mcv1.AnalysisStudyEstimate, row string) {
+	e.RowId, e.ExposedRowId, e.ComparatorRowId = "", row, row+"-c"
 }

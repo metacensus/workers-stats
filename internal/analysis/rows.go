@@ -1,0 +1,134 @@
+package analysis
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
+
+	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
+	"github.com/metacensus/workers-stats/internal/api"
+)
+
+// ResultRows reads the rows from the selection's run's results, at its
+// schema version.
+type ResultRows struct {
+	API *api.Client
+}
+
+// readingRows is ReadRows' options: it reads every study paper's results,
+// heartbeating on each.
+func readingRows(ctx workflow.Context) workflow.Context {
+	opts := workflow.GetActivityOptions(ctx)
+	opts.StartToCloseTimeout, opts.HeartbeatTimeout, opts.RetryPolicy = 5*time.Minute, time.Minute, bounded
+	return workflow.WithActivityOptions(ctx, opts)
+}
+
+func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, error) {
+	sel := spec.GetSelection()
+	if sel.GetCounts() == nil {
+		return nil, temporal.NewNonRetryableApplicationError("stats-run pools from counts; the selection sets none", "RowsNotCounts", nil)
+	}
+	list := &mcv1.ResultList{}
+	if err := r.API.Call(ctx, "ListResults", &mcv1.ResultListRequest{TopicId: spec.GetTopicId(), RunId: sel.GetRunId()}, list); err != nil {
+		return nil, refused(err)
+	}
+	results := map[string][]string{}
+	for _, s := range list.GetItems() {
+		if s.GetSchemaVersion() == sel.GetSchemaVersion() {
+			results[s.GetPaperId()] = append(results[s.GetPaperId()], s.GetId())
+		}
+	}
+	papers := map[string]map[string][]*mcv1.ResultRow{}
+	studies := spec.GetComparability().GetStudies()
+	rows := make([]Row, 0, len(studies))
+	for _, s := range studies {
+		byKey, read := papers[s.GetPaperId()]
+		if !read {
+			byKey = map[string][]*mcv1.ResultRow{}
+			for _, id := range results[s.GetPaperId()] {
+				result := &mcv1.Result{}
+				if err := r.API.Call(ctx, "GetResult", &mcv1.ResultGetRequest{TopicId: spec.GetTopicId(), RunId: sel.GetRunId(), ResultId: id}, result); err != nil {
+					return nil, refused(err)
+				}
+				activity.RecordHeartbeat(ctx)
+				for _, row := range result.GetRows() {
+					byKey[row.GetKey()] = append(byKey[row.GetKey()], row)
+				}
+			}
+			papers[s.GetPaperId()] = byKey
+		}
+		row := Row{RowID: s.GetExposedRowId(), PaperID: s.GetPaperId()}
+		var err error
+		if row.TreatmentEvents, row.TreatmentTotal, err = arm(byKey, "exposed", s.GetExposedRowId(), s.GetPaperId(), sel); err != nil {
+			return nil, err
+		}
+		if row.ControlEvents, row.ControlTotal, err = arm(byKey, "comparator", s.GetComparatorRowId(), s.GetPaperId(), sel); err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+func arm(byKey map[string][]*mcv1.ResultRow, label, key, paper string, sel *mcv1.AnalysisSelection) (events, total uint64, err error) {
+	found := byKey[key]
+	if len(found) != 1 {
+		return 0, 0, notStudies("%s arm row %s of %s: %d rows at schema %s, not one", label, key, paper, len(found), sel.GetSchemaVersion())
+	}
+	counts := sel.GetCounts()
+	if events, err = integer(found[0], counts.GetEvents(), paper, sel.GetIncludeDerived()); err != nil {
+		return 0, 0, err
+	}
+	if total, err = integer(found[0], counts.GetTotal(), paper, sel.GetIncludeDerived()); err != nil {
+		return 0, 0, err
+	}
+	if total == 0 || events > total {
+		return 0, 0, notStudies("row %s of %s: %s is not positive and at least %s", key, paper, counts.GetTotal(), counts.GetEvents())
+	}
+	return events, total, nil
+}
+
+// integer is a row's field as one Number, or one Quantity of scale count
+// printed as its value; without derived, one the paper reports.
+func integer(row *mcv1.ResultRow, field, paper string, derived bool) (uint64, error) {
+	refuse := func(why string) (uint64, error) {
+		return 0, notStudies("row %s of %s: field %s %s", row.GetKey(), paper, field, why)
+	}
+	var cells []*mcv1.ResultCell
+	for _, c := range row.GetCells() {
+		if c.GetField() == field {
+			cells = append(cells, c)
+		}
+	}
+	if len(cells) != 1 || len(cells[0].GetValues()) != 1 {
+		return refuse("is not one non-negative integer")
+	}
+	if !derived && len(cells[0].GetEvidenceKeys()) == 0 {
+		return refuse("is derived, and the selection keeps reported values only")
+	}
+	v := cells[0].GetValues()[0]
+	switch v.GetKind() {
+	case mcv1.Value_Number:
+		if n, err := strconv.ParseUint(v.GetNumber(), 10, 64); err == nil {
+			return n, nil
+		}
+	case mcv1.Value_Quantity:
+		q := v.GetQuantity()
+		n, err := strconv.ParseUint(q.GetValue(), 10, 64)
+		printed, perr := strconv.ParseUint(strings.ReplaceAll(strings.TrimSpace(q.GetAsPrinted()), ",", ""), 10, 64)
+		if err == nil && perr == nil && printed == n && q.GetScale() == "count" && q.GetLower() == nil && q.GetUpper() == nil {
+			return n, nil
+		}
+	}
+	return refuse("is not one non-negative integer")
+}
+
+func notStudies(format string, args ...any) error {
+	return temporal.NewNonRetryableApplicationError(fmt.Sprintf(format, args...), "RowsNotStudies", nil)
+}
