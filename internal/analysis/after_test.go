@@ -82,7 +82,7 @@ func TestAfter(t *testing.T) {
 			now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 			env.SetStartTime(now)
 			spec := fixtureSpec(t)
-			plan, err := Plan(spec)
+			plan, err := Plan(spec.GetPlan())
 			require.NoError(t, err)
 			rows := read(t, "inputs/bcg.csv")
 			files := map[string][]byte{PlanFile: plan, RowsFile: rows, ResultsFile: read(t, "results.json")}

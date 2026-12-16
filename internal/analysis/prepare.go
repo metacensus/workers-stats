@@ -48,7 +48,7 @@ func prepare(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, sandbox *sa
 	if spec.GetRevision() != analysis.GetSpecRevision() {
 		return fail(ctx, charter, fmt.Sprintf("read spec revision %d, not the analysis's %d", spec.GetRevision(), analysis.GetSpecRevision()))
 	}
-	plan, err := Plan(spec)
+	plan, err := Plan(spec.GetPlan())
 	if err != nil {
 		return fail(ctx, charter, err.Error())
 	}

@@ -114,6 +114,7 @@ func TestAfterAnswer(t *testing.T) {
 		missing      string
 		getErr       error
 		about        *mcv1.AnalysisMessage_About
+		proposal     *mcv1.AnalysisMessage_Proposal
 		replyErr     error
 		wantText     string
 		wantFeedback string
@@ -145,6 +146,14 @@ func TestAfterAnswer(t *testing.T) {
 			missing:  "/workspace/out/table.txt",
 			getErr:   errors.New("sandbox unreachable"),
 			wantEnds: "sandbox unreachable",
+		},
+		{
+			name: "error - a proposal whose plan reads another input than the staged rows is feedback",
+			text: "x",
+			proposal: &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{
+				Step: "s1", Call: "effect_sizes", Params: []*mcv1.AnalysisStep_Param{{Name: "input", Value: "studies.csv"}},
+			}}},
+			wantFeedback: "step s1 reads studies.csv; the staged rows are " + rowsInput,
 		},
 		{
 			name:         "error - a 400 message_invalid is feedback",
@@ -229,7 +238,7 @@ func TestAfterAnswer(t *testing.T) {
 			if tt.missing != "" {
 				paths = append(paths, tt.missing)
 			}
-			result := &operant.Result[*mcv1.AnalysisMessageReplyRequest]{Output: &mcv1.AnalysisMessageReplyRequest{TopicId: "other", Text: tt.text, About: tt.about}, Artifacts: paths}
+			result := &operant.Result[*mcv1.AnalysisMessageReplyRequest]{Output: &mcv1.AnalysisMessageReplyRequest{TopicId: "other", Text: tt.text, About: tt.about, Proposal: tt.proposal}, Artifacts: paths}
 
 			env.ExecuteWorkflow(func(ctx workflow.Context) error { return afterAnswer(ctx, conversation, result, sandbox) })
 			err := env.GetWorkflowError()
@@ -255,4 +264,9 @@ func TestAfterAnswer(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAnswerPrompt_NamesTheStagedRows(t *testing.T) {
+	require.Contains(t, answerPrompt, "`"+rowsInput+"`")
+	require.NotContains(t, answerPrompt, "{{")
 }
