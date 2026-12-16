@@ -99,12 +99,28 @@ def test_a_marked_row_missing_from_its_effect_sizes_fails(tmp_path):
         run(tmp_path / "plan.json", INPUTS, tmp_path / "out")
 
 
+def test_a_row_id_with_a_slash_runs_and_is_marked(tmp_path):
+    # A run's row keys hold "/"; only a paper id is a segment of a value's ref.
+    inputs = tmp_path / "inputs"
+    shutil.copytree(INPUTS, inputs)
+    csv = inputs / "bcg.csv"
+    csv.write_text(csv.read_text().replace("bcg-08,", "result/bcg 08,"))
+    p = json.loads(PLAN.read_text())
+    p[7]["params"][2]["value"] = "result/bcg 08"
+    (tmp_path / "plan.json").write_text(json.dumps(p))
+    run(tmp_path / "plan.json", inputs, tmp_path / "out")
+    got = json.loads((tmp_path / "out" / "results.json").read_bytes())
+    want = json.loads((FIXTURE / "results.json").read_bytes())
+    assert got["values"] == want["values"]
+    assert [n["rowId"] for n in got["notPooled"]] == ["result/bcg 08"]
+
+
 @pytest.mark.parametrize(
     ("row", "message"),
     [
         ("extra,extra-1999,4.5,10,1,10", "line 15 column 'treatment_events': '4.5' is not a count"),
         ("bcg-01,again-1999,1,10,1,10", "line 15: row id 'bcg-01' repeats"),
-        ("a/b,slash-1999,1,10,1,10", "row id 'a/b' is not of the form"),
+        (",empty-1999,1,10,1,10", "line 15: no row id"),
         ("extra,,1,10,1,10", "line 15: paper id '' is not of the form"),
         ("extra,a/b,1,10,1,10", "line 15: paper id 'a/b' is not of the form"),
         ("extra,aronson-1948,1,10,1,10", "line 15: paper id 'aronson-1948' repeats"),

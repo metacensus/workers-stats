@@ -12,7 +12,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 STEP = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
-ROW = re.compile(r"[^/\s]+")
+# A row id is any non-empty string; a paper id is one segment of a value's ref.
+ROW = re.compile(r".+", re.DOTALL)
+PAPER = re.compile(r"[^/\s]+")
 INPUT_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.csv")
 PLOT_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\.svg")
 
