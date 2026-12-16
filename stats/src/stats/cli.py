@@ -1,7 +1,4 @@
-"""`stats-run`: exits 0 on success, 1 when the run or plan is refused or fails, 2 on usage.
-
-`--calls` prints the calls a plan may make and their parameters; `--check` parses a plan alone.
-"""
+"""`stats-run`: exits 0 on success, 1 when the run or plan is refused or fails, 2 on usage."""
 
 import json
 import sys

@@ -122,8 +122,10 @@ func TestAfterAnswer(t *testing.T) {
 		unchecked bool
 		// runner answers in RunnerSandbox, where stats-run checks a
 		// proposal's plan and exits with checkExit.
-		runner       bool
-		checkExit    int32
+		runner    bool
+		checkExit int32
+		// version replays a run that recorded planProposalChange at it.
+		version      workflow.Version
 		replyErr     error
 		wantText     string
 		wantFeedback string
@@ -182,6 +184,23 @@ func TestAfterAnswer(t *testing.T) {
 			runner:    true,
 			wantText:  "x",
 			wantPosts: 1,
+		},
+		{
+			name:      "success - a run that recorded the Plan check alone posts without stats-run",
+			text:      "x",
+			proposal:  &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "pool"}}},
+			runner:    true,
+			version:   1,
+			wantText:  "x",
+			wantPosts: 1,
+		},
+		{
+			name:      "error - in the runner's sandbox, stats-run failing other than by refusal ends the Operant",
+			text:      "x",
+			proposal:  &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "pool"}}},
+			runner:    true,
+			checkExit: 127,
+			wantEnds:  "stats-run --check",
 		},
 		{
 			name:         "error - in the runner's sandbox, a proposal stats-run refuses is feedback",
@@ -292,7 +311,10 @@ func TestAfterAnswer(t *testing.T) {
 			})
 			commands := sandboxmocks.NewMockCommandsActivities(t)
 			sandboxv1.RegisterCommandsActivities(env, commands)
-			if tt.runner && tt.proposal != nil {
+			if tt.version != 0 {
+				env.OnGetVersion(planProposalChange, workflow.DefaultVersion, 2).Return(tt.version)
+			}
+			if tt.runner && tt.proposal != nil && tt.version == 0 {
 				commands.EXPECT().Run(mock.Anything, mock.MatchedBy(func(in *sandboxv1.RunInput) bool { return in.GetArgs().GetCommand() == checkProposal })).
 					Return(&sandboxv1.RunResult{State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: tt.checkExit}, Output: "stats-run: step 's1': unknown call"}, nil).Once()
 			}
@@ -303,7 +325,7 @@ func TestAfterAnswer(t *testing.T) {
 			err := env.GetWorkflowError()
 
 			require.Len(t, posted, tt.wantPosts)
-			if tt.runner && tt.proposal != nil {
+			if tt.runner && tt.proposal != nil && tt.version == 0 {
 				want, err := Plan(tt.proposal.GetPlan())
 				require.NoError(t, err)
 				require.Equal(t, string(want), string(checked))

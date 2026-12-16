@@ -72,8 +72,6 @@ var answerTemplate string
 
 var answerPrompt = strings.ReplaceAll(answerTemplate, "{{rows}}", rowsInput)
 
-// answerRunnerPrompt is answerPrompt's addition in RunnerSandbox.
-//
 //go:embed answer_python.md
 var answerRunnerPrompt string
 
@@ -163,8 +161,8 @@ func newest(messages *mcv1.AnalysisMessageList) ([]byte, error) {
 
 // afterAnswer posts the agent's reply, each artifact it names appended as
 // text, read here before the sandbox is released. An artifact the sandbox
-// does not hold or a reply cannot carry, and a reply Plan, stats-run (when
-// runner) or the API refuses as invalid, are feedback to the agent. The reply posts at most
+// does not hold or a reply cannot carry, and a reply Plan, stats-run (in
+// RunnerSandbox) or the API refuses as invalid, are feedback to the agent. The reply posts at most
 // once: Reply retries only a failure that proves nothing was written, and any
 // other failure, a retryable artifact read among them, ends the Operant, and
 // the session notes it.
@@ -205,8 +203,13 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 			if err != nil {
 				return ends(err)
 			}
-			if exit.State.GetStatus() != execdv1.Status_STATUS_EXITED || exit.State.GetExit() != 0 {
+			exited := exit.State.GetStatus() == execdv1.Status_STATUS_EXITED
+			switch {
+			case exited && exit.State.GetExit() == 0:
+			case exited && exit.State.GetExit() == 1:
 				return feedback("stats-run refused the proposal's plan:\n" + tail(exit.Output) + "\nstats-run --calls prints the calls and parameters a plan may use")
+			default:
+				return ends(fmt.Errorf("%s: %s", checkProposal, tail(exit.Output)))
 			}
 		}
 	}

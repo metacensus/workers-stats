@@ -94,7 +94,7 @@ CALLS: dict[str, tuple[Param, ...]] = {
 
 
 def registry() -> dict[str, list[dict[str, object]]]:
-    """CALLS as `stats-run --calls` prints it: each call's parameters in order, and what each takes."""
+    """CALLS as `stats-run --calls` prints it."""
     out: dict[str, list[dict[str, object]]] = {}
     for call, params in CALLS.items():
         out[call] = []

@@ -52,7 +52,6 @@ PY'
   fixture=$(cd "$(dirname "$0")/../stats/fixtures/bcg" && pwd)
   run 'stats-run /fixture/plan.json /fixture/inputs /tmp/out && cat /tmp/out/results.json' \
     -v "$fixture:/fixture:ro" | cmp - "$fixture/results.json"
-  # The answerer reads the registry and checks a proposal's plan with these.
   run 'stats-run --calls | grep -q effect_sizes && stats-run --check /fixture/plan.json' -v "$fixture:/fixture:ro" ;;
 r)
   run 'Rscript - <<RS
