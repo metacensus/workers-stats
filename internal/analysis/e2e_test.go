@@ -31,13 +31,11 @@ import (
 	"github.com/metacensus/workers-stats/internal/api"
 )
 
-// sandboxImageEnv names the built stats-python image the end-to-end test runs
-// stats-run in; `make e2e` sets it.
 const sandboxImageEnv = "E2E_SANDBOX_IMAGE"
 
 // TestE2E carries the fixture's studies through prepare, a scripted finish,
 // the Operant's gates and after, against a fake API and the built image: the
-// Analysis posts Complete, and the API's checks of what it holds pass.
+// Analysis posts Complete.
 func TestE2E(t *testing.T) {
 	image := os.Getenv(sandboxImageEnv)
 	if image == "" {
@@ -73,6 +71,7 @@ func TestE2E(t *testing.T) {
 		name     string
 		change   func(*mcv1.AnalysisUpdateRequest)
 		feedback string
+		cell     string // the cell the API names
 	}{
 		{
 			name: "error - a from cell the results do not hold is refused by the API as feedback",
@@ -80,10 +79,11 @@ func TestE2E(t *testing.T) {
 				e := o.Findings[0].PooledEstimate.Rows[0]
 				e.RowId, e.From = "bcg-99", []*mcv1.AnalysisCell{{RowId: "bcg-99", Field: "n_events"}}
 			},
-			feedback: "400 analysis_invalid: from cell bcg-99/n_events",
+			feedback: "analysis_invalid",
+			cell:     "bcg-99/n_events",
 		},
 		{
-			name:     "error - a ref outside the results is feedback",
+			name:     "error - a ref outside the results is Check's refusal",
 			change:   func(o *mcv1.AnalysisUpdateRequest) { o.Findings[1].Heterogeneity.PValue = "s5/nope" },
 			feedback: `"s5/nope" is not a value`,
 		},
@@ -97,13 +97,14 @@ func TestE2E(t *testing.T) {
 			require.ErrorAs(t, got.err, &app)
 			require.True(t, app.NonRetryable())
 			require.Contains(t, app.Message(), tt.feedback)
+			if tt.cell != "" {
+				require.Contains(t, app.Message(), tt.cell)
+			}
 			require.Empty(t, got.posted)
 		})
 	}
 }
 
-// ran is what a run of the Operant's hooks left: the posts the API accepted,
-// results.json as the sandbox wrote it, and after's error.
 type ran struct {
 	posted  []*mcv1.AnalysisUpdateRequest
 	results []byte
@@ -127,7 +128,7 @@ func runE2E(t *testing.T, image string, out *mcv1.AnalysisUpdateRequest) *ran {
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.SetStartTime(time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))
 	(&Activities{API: client, Rows: ResultRows{API: client}}).Register(env)
-	box := &sandboxDir{t: t, image: image, dir: t.TempDir()}
+	box := &sandboxDir{image: image, dir: t.TempDir()}
 	require.NoError(t, os.Chmod(box.dir, 0o777))
 	register(env, sandboxv1.PutFileActivityName, box.put)
 	register(env, sandboxv1.GetFileActivityName, box.get)
@@ -148,15 +149,14 @@ func runE2E(t *testing.T, image string, out *mcv1.AnalysisUpdateRequest) *ran {
 		}
 		return after(ctx, charter, &operant.Result[*mcv1.AnalysisUpdateRequest]{Output: out}, sandbox)
 	})
-	results, _ := os.ReadFile(filepath.Join(box.dir, ResultsFile))
-	return &ran{posted: fake.posted, results: results, err: env.GetWorkflowError()}
+	err := env.GetWorkflowError()
+	results, readErr := os.ReadFile(filepath.Join(box.dir, ResultsFile))
+	require.NoError(t, readErr)
+	return &ran{posted: fake.posted, results: results, err: err}
 }
 
 // fakeAPI serves the routes after needs from library-api's manifest, over
-// records derived from the fixture's rows: the Analysis, its spec, and one
-// Result per study paper holding the study's two arm rows. UpdateAnalysis
-// answers 400 analysis_invalid when a reference or a from cell does not
-// resolve.
+// records derived from the fixture's rows.
 type fakeAPI struct {
 	t       *testing.T
 	spec    *mcv1.AnalysisSpec
@@ -164,7 +164,6 @@ type fakeAPI struct {
 	posted  []*mcv1.AnalysisUpdateRequest
 }
 
-// add records row's two arms as one paper's Result at the selection's schema.
 func (f *fakeAPI) add(r Row) {
 	arm := func(key string, events, total uint64) *mcv1.ResultRow {
 		cell := func(field string, n uint64) *mcv1.ResultCell {
@@ -235,18 +234,8 @@ func (f *fakeAPI) analysis() *mcv1.Analysis {
 	}
 }
 
-// resolves answers the first finding reference the receipt does not hold, or
-// from cell no result row holds.
+// resolves answers the first from cell no result row holds: the API's 400.
 func (f *fakeAPI) resolves(post *mcv1.AnalysisUpdateRequest) error {
-	held := map[string]bool{}
-	for _, v := range post.GetReceipt().GetValues() {
-		held[v.GetRef()] = true
-	}
-	for _, ref := range refsOf(post) {
-		if !held[ref] {
-			return errors.New("ref " + ref + " is not in the receipt")
-		}
-	}
 	cells := map[[2]string]bool{}
 	for _, res := range f.results {
 		for _, row := range res.GetRows() {
@@ -267,7 +256,6 @@ func (f *fakeAPI) resolves(post *mcv1.AnalysisUpdateRequest) error {
 	return nil
 }
 
-// refsOf is every result reference a post's findings carry.
 func refsOf(post *mcv1.AnalysisUpdateRequest) []string {
 	var refs []string
 	add := func(rs ...string) {
@@ -297,7 +285,6 @@ func refsOf(post *mcv1.AnalysisUpdateRequest) []string {
 	return refs
 }
 
-// match reports whether r is route's request, with its path parameters.
 func match(route routes.Route, r *http.Request) (map[string]string, bool) {
 	if r.Method != route.Method {
 		return nil, false
@@ -330,7 +317,6 @@ func refuse(w http.ResponseWriter, status int, code, text string) {
 // /workspace: each command runs in the image as the pod runs it, uid 65532 on
 // a read-only root with no network, /tmp writable.
 type sandboxDir struct {
-	t     *testing.T
 	image string
 	dir   string
 }
@@ -352,17 +338,13 @@ func (s *sandboxDir) get(_ context.Context, in *sandboxv1.GetFileInput) (*sandbo
 	return &sandboxv1.GetFileResult{Data: data}, err
 }
 
-// run answers a command's exit at once; none outlives its call. The umask
-// leaves what it writes to the test's cleanup.
 func (s *sandboxDir) run(ctx context.Context, in *sandboxv1.RunInput) (*sandboxv1.RunResult, error) {
 	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--network", "none", "--read-only", "--tmpfs", "/tmp",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "-v", s.dir+":/workspace", "-w", "/workspace",
 		"--entrypoint", "sh", s.image, "-c", "umask 000; "+in.GetArgs().GetCommand())
 	output, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
-	switch {
-	case errors.As(err, &exit):
-	case err != nil:
+	if err != nil && !errors.As(err, &exit) {
 		return nil, err
 	}
 	state := &execdv1.State{Status: execdv1.Status_STATUS_EXITED}

@@ -35,7 +35,7 @@ The agent's model is Anthropic's, as `MODEL_PROVIDERS=anthropic` with its key in
 
 ## Commands
 
-`make` lists the targets. `make check` is the gate, and needs Docker, uv and Go; `make build test-image KIND=python|r|operant` builds an image and checks it with `--network none`: a sandbox's toolchain, and for Python the fixture plan through `stats-run`, or the worker's refusal to start unconfigured. `make build e2e KIND=python` then drives the Operant's prepare, gates and after over the fixture in the built `sandbox-stats-python`, against a fake API, and asserts the Analysis posts `Complete`.
+`make` lists the targets. `make check` is the gate, and needs Docker, uv and Go; `make build test-image KIND=python|r|operant` builds an image and checks it with `--network none`: a sandbox's toolchain, and for Python the fixture plan through `stats-run`, or the worker's refusal to start unconfigured.
 
 ## License
 
