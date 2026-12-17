@@ -137,7 +137,7 @@ func runE2E(t *testing.T, image string, out *mcv1.AnalysisUpdateRequest) *ran {
 	register(env, sandboxv1.RunActivityName, box.run)
 
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		if err := prepare(ctx, charter, sandbox); err != nil {
+		if err := (analyzer{AnalyzePythonName, PythonSandbox, mcv1.AnalysisSandbox_StatsPython}).prepare(ctx, charter, sandbox); err != nil {
 			return err
 		}
 		for _, gate := range []string{rerunGate, rowsGate} {
