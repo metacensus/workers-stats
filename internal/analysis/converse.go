@@ -1,7 +1,9 @@
 package analysis
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -11,6 +13,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
@@ -45,6 +48,8 @@ const (
 	// noteDroppedChange gates noting the answer continue-as-new cancels, and
 	// a continued run's reading what arrived as it continued.
 	noteDroppedChange = "note-dropped-answer"
+	// explainAboutChange gates appending the finding a message is about.
+	explainAboutChange = "explain-about"
 )
 
 // Conversation is a ConverseSpec workflow, which hands each new member
@@ -160,13 +165,43 @@ func (s *session) hand(ctx workflow.Context, fresh []*mcv1.AnalysisMessage) {
 		}
 	}
 	for _, m := range fresh {
-		in := &operantv1.MessageInput{From: m.GetUserId(), Text: m.GetText()}
+		in := &operantv1.MessageInput{From: m.GetUserId(), Text: m.GetText() + s.explain(ctx, m.GetAbout())}
 		if err := s.answerer.SignalChildWorkflow(ctx, operant.MessageSignalName, in).Get(ctx, nil); err != nil {
 			s.note(ctx, "message not handed on", err)
 			return
 		}
 		s.seen = m.GetSeq()
 	}
+}
+
+// explain is the block of the finding a message is about.
+func (s *session) explain(ctx workflow.Context, about *mcv1.AnalysisMessage_About) string {
+	if about.GetAnalysisId() == "" || workflow.GetVersion(ctx, explainAboutChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		return ""
+	}
+	data, err := protojson.Marshal(about)
+	named := new(bytes.Buffer)
+	if err == nil {
+		// protojson's spacing varies by build; a replay compares what is handed on.
+		err = json.Compact(named, data)
+	}
+	if err != nil {
+		workflow.GetLogger(ctx).Error("about not marshalled", "error", err)
+		return ""
+	}
+	text := "\n\n[about] " + named.String()
+	var analysis *mcv1.Analysis
+	req := &mcv1.AnalysisGetRequest{TopicId: s.spec.GetTopicId(), AnalysisId: about.GetAnalysisId()}
+	if err := workflow.ExecuteActivity(ctx, ReadAnalysisName, req).Get(ctx, &analysis); err != nil {
+		workflow.GetLogger(ctx).Error("analysis not read for a message about it", "error", err)
+		return text
+	}
+	block, err := explainBlock(analysis, about)
+	if err != nil {
+		workflow.GetLogger(ctx).Error("finding not staged for a message about it", "error", err)
+		return text
+	}
+	return text + block
 }
 
 // start runs a new answerer, named for the first seq it answers. Continuing

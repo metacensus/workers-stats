@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -296,6 +297,93 @@ func TestRefusal(t *testing.T) {
 			category, ok := refusal(env.GetWorkflowError())
 			require.Equal(t, tt.wantOK, ok)
 			require.Equal(t, tt.wantCategory, category)
+		})
+	}
+}
+
+func TestConverse_MessageAboutAFinding(t *testing.T) {
+	const topic, analysisID = "topic:bcg", "analysis:1"
+	spec := &mcv1.AnalysisMessageListRequest{TopicId: topic, AnalysisSpecId: "analysisspec:bcg"}
+	analysis := &mcv1.Analysis{
+		Id:       analysisID,
+		Findings: []*mcv1.AnalysisFinding{{PooledEstimate: &mcv1.AnalysisPooledEstimate{Step: "pool", Estimate: "pool/estimate"}}},
+		Receipt:  &mcv1.AnalysisReceipt{Values: []*mcv1.AnalysisReceipt_Value{{Ref: "pool/estimate", Value: "1.25"}}},
+	}
+	about := &mcv1.AnalysisMessage_About{AnalysisId: analysisID, Step: "pool"}
+	tests := []struct {
+		name    string
+		about   *mcv1.AnalysisMessage_About
+		readErr error
+		// want is checked as the handed text's prefix and, when contains is
+		// set, as what it holds.
+		wantText     string
+		wantContains []string
+		wantRead     int
+	}{
+		{name: "success - a message about a finding hands on its finding and values", about: about, wantText: "explain this", wantContains: []string{`"pool/estimate"`, `"1.25"`}, wantRead: 1},
+		{name: "success - a message about nothing hands on its text alone", wantText: "explain this"},
+		{name: "error - a read that fails hands the text on without the block", about: about, readErr: temporal.NewNonRetryableApplicationError("503 unavailable: down", "unavailable", nil), wantText: "explain this", wantRead: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			messages := []*mcv1.AnalysisMessage{}
+			var handed []string
+			reads := 0
+			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
+				out := &mcv1.AnalysisMessageList{}
+				for _, m := range messages {
+					if m.GetSeq() > in.GetAfter() {
+						out.Items = append(out.Items, m)
+					}
+				}
+				return out, nil
+			})
+			register(env, ReadAnalysisName, func(_ context.Context, in *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
+				reads++
+				require.Equal(t, topic, in.GetTopicId())
+				require.Equal(t, analysisID, in.GetAnalysisId())
+				return analysis, tt.readErr
+			})
+			register(env, ReplyName, func(context.Context, *mcv1.AnalysisMessageReplyRequest) (*mcv1.AnalysisMessage, error) {
+				return &mcv1.AnalysisMessage{}, nil
+			})
+			env.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ *mcv1.AnalysisMessageListRequest) error {
+				ch := workflow.GetSignalChannel(ctx, operant.MessageSignalName)
+				for {
+					var in *operantv1.MessageInput
+					sel := workflow.NewSelector(ctx)
+					sel.AddReceive(ch, func(c workflow.ReceiveChannel, _ bool) { c.Receive(ctx, &in) })
+					sel.AddReceive(ctx.Done(), func(workflow.ReceiveChannel, bool) {})
+					sel.Select(ctx)
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					handed = append(handed, in.GetText())
+				}
+			}, workflow.RegisterOptions{Name: AnswerPythonName})
+			Conversation{Name: ConversePythonName, Answerer: AnswerPythonName}.Register(env)
+			env.RegisterDelayedCallback(func() {
+				messages = append(messages, &mcv1.AnalysisMessage{Seq: 1, Role: mcv1.AnalysisMessage_Member, UserId: "user:a", Text: "explain this", About: tt.about})
+				env.SignalWorkflow(MessageSignalName, &mcv1.AnalysisMessageListRequest{TopicId: topic, AnalysisSpecId: spec.GetAnalysisSpecId()})
+			}, time.Minute)
+			env.RegisterDelayedCallback(env.CancelWorkflow, 2*time.Minute)
+
+			env.ExecuteWorkflow(ConversePythonName, spec)
+
+			require.True(t, env.IsWorkflowCompleted())
+			require.Len(t, handed, 1)
+			require.True(t, strings.HasPrefix(handed[0], tt.wantText))
+			if tt.about == nil {
+				require.Equal(t, tt.wantText, handed[0])
+			} else {
+				require.Contains(t, handed[0], `"analysisId":"analysis:1"`)
+				require.Contains(t, handed[0], `"step":"pool"`)
+			}
+			for _, w := range tt.wantContains {
+				require.Contains(t, handed[0], w)
+			}
+			require.Equal(t, tt.wantRead, reads)
 		})
 	}
 }
