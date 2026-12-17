@@ -3,7 +3,7 @@ module github.com/metacensus/workers-stats
 go 1.27.5
 
 require (
-	github.com/metacensus/library-agents v0.2.1
+	github.com/metacensus/library-agents v0.2.2
 	github.com/metacensus/library-api v0.41.0
 	github.com/stretchr/testify v1.12.1
 	go.temporal.io/api v1.64.3

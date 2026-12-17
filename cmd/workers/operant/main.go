@@ -17,8 +17,8 @@ func main() {
 }
 
 func register(w worker.WorkflowRegistry) {
-	operant.Register(w, analysis.Analyzer(analysis.AnalyzePythonName, analysis.PythonSandbox, mcv1.AnalysisSandbox_StatsPython))
-	operant.Register(w, analysis.Analyzer(analysis.AnalyzeRName, analysis.RSandbox, mcv1.AnalysisSandbox_StatsR))
+	analysis.RegisterAnalyzer(w, analysis.AnalyzePythonName, analysis.PythonSandbox, mcv1.AnalysisSandbox_StatsPython)
+	analysis.RegisterAnalyzer(w, analysis.AnalyzeRName, analysis.RSandbox, mcv1.AnalysisSandbox_StatsR)
 	operant.Register(w, analysis.Answerer(analysis.AnswerPythonName, analysis.PythonSandbox))
 	operant.Register(w, analysis.Answerer(analysis.AnswerRName, analysis.RSandbox))
 	analysis.Conversation{Name: analysis.ConversePythonName, Answerer: analysis.AnswerPythonName}.Register(w)
