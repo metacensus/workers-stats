@@ -27,14 +27,14 @@ const (
 // its plan and the rows its studies stand for, and runs the plan. A plan or
 // rows the run cannot use, and a plan the runner refuses, post the Analysis
 // Failed and end the Operant.
-func prepare(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, sandbox *sandboxv1.Handle) error {
+func (a analyzer) prepare(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, sandbox *sandboxv1.Handle) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
 	var analysis *mcv1.Analysis
 	if err := workflow.ExecuteActivity(ctx, ReadAnalysisName, charter).Get(ctx, &analysis); err != nil {
 		return err
 	}
-	if analysis.GetSandbox() != mcv1.AnalysisSandbox_StatsPython {
-		return fail(ctx, charter, fmt.Sprintf("%s runs in stats-python, not %s", Name, analysis.GetSandbox()))
+	if analysis.GetSandbox() != a.kind {
+		return fail(ctx, charter, fmt.Sprintf("%s runs in %s, not %s", a.name, a.sandbox, analysis.GetSandbox()))
 	}
 	// Revision 0 reads the latest, which no member confirmed.
 	if analysis.GetSpecRevision() == 0 {

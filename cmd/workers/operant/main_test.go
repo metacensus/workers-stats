@@ -3,11 +3,33 @@ package main
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
 )
+
+// recording registers each workflow and keeps its name.
+type recording struct {
+	worker.WorkflowRegistry
+	names []string
+}
+
+func (r *recording) RegisterWorkflowWithOptions(w any, options workflow.RegisterOptions) {
+	r.names = append(r.names, options.Name)
+	r.WorkflowRegistry.RegisterWorkflowWithOptions(w, options)
+}
 
 // register panics on a template mistake; the test fails on the panic.
 func TestRegister(t *testing.T) {
 	var s testsuite.WorkflowTestSuite
-	register(s.NewTestWorkflowEnvironment())
+	w := &recording{WorkflowRegistry: s.NewTestWorkflowEnvironment()}
+
+	register(w)
+
+	require.ElementsMatch(t, []string{
+		"AnalyzeTopicPython", "AnalyzeTopicR",
+		"AnswerSpecPython", "AnswerSpecR",
+		"ConverseSpecPython", "ConverseSpecR",
+	}, w.names)
 }

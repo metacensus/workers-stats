@@ -9,7 +9,7 @@ Two sandbox images, built from [`sandbox/Dockerfile`](sandbox/Dockerfile), one t
 | Image | Holds |
 |---|---|
 | `sandbox-stats-python` | CPython 3.12 with the stats library and `stats-run`, numpy, scipy, pandas, statsmodels and matplotlib |
-| `sandbox-stats-r` | R with `metafor` and its dependencies |
+| `sandbox-stats-r` | R with `metafor`, `jsonlite` and their dependencies, and R's `stats-run` |
 
 Each is `FROM ${BASE}`, [metacensus/library-agents](https://github.com/metacensus/library-agents)' `sandbox-base`, pinned by digest, with no `git` or `gh`; each image runs as uid and gid 65532.
 
@@ -25,9 +25,11 @@ The nightly scan of the published `:main` images and the weekly no-cache rebuild
 
 [`stats/`](stats) is the library a plan calls and `stats-run`, which runs one: each call and its parameters are in [`plan.py`](stats/src/stats/plan.py), what a run reads and records in [`run.py`](stats/src/stats/run.py). The same plan and inputs give the same `results.json`, byte for byte.
 
+[`stats-r/`](stats-r) is `stats-run` in R, invoked the same way: it takes the calls in [`calls.json`](stats/fixtures/calls.json), which the library's `stats-run --calls` prints, computes with metafor's `escalc` and `rma.uni`, and records the same refs to the same digits, its `library` `metafor-<version>`.
+
 ## The operant worker
 
-[`cmd/workers/operant`](cmd/workers/operant) is the operant worker of [metacensus/library-agents](https://github.com/metacensus/library-agents), its image `worker-agents-stats-operant`. It registers `AnalyzeTopicPython` ([`internal/analysis`](internal/analysis)): an Operant whose agent, in a `stats-python` sandbox, writes the findings of a confirmed analysis spec's plan as `stats-run` recorded them, and whose gates run the plan again to the same bytes and check the staged rows and plan. Its Charter is an `AnalysisGetRequest`, and its output the `AnalysisUpdateRequest` it posts, both from [metacensus/library-api](https://github.com/metacensus/library-api)'s `analysis.proto`. Its activities, on the worker's own queue, read the analysis, its spec revision and the rows, and post the Analysis. On each new sandbox, Prepare puts the plan, the rows and their checksums in through the sandbox's handle and runs the plan; a plan or rows it cannot use, or a plan `stats-run` refuses, posts the Analysis `Failed`. Once the gates pass, After reads the plan, rows and results back, holds the plan and rows to the API's, checks every reference the findings carry, and posts the Analysis `Complete` with its receipt; a refusal is feedback to the agent.
+[`cmd/workers/operant`](cmd/workers/operant) is the operant worker of [metacensus/library-agents](https://github.com/metacensus/library-agents), its image `worker-agents-stats-operant`. It registers `AnalyzeTopicPython` and `AnalyzeTopicR` ([`internal/analysis`](internal/analysis)): an Operant per sandbox whose agent, in its `stats-python` or `stats-r` sandbox, writes the findings of a confirmed analysis spec's plan as `stats-run` recorded them, and whose gates run the plan again to the same bytes and check the staged rows and plan. Its Charter is an `AnalysisGetRequest`, and its output the `AnalysisUpdateRequest` it posts, both from [metacensus/library-api](https://github.com/metacensus/library-api)'s `analysis.proto`. Its activities, on the worker's own queue, read the analysis, its spec revision and the rows, and post the Analysis. On each new sandbox, Prepare puts the plan, the rows and their checksums in through the sandbox's handle and runs the plan; a plan or rows it cannot use, or a plan `stats-run` refuses, posts the Analysis `Failed`. Once the gates pass, After reads the plan, rows and results back, holds the plan and rows to the API's, checks every reference the findings carry, and posts the Analysis `Complete` with its receipt; a refusal is feedback to the agent.
 
 It also registers a spec's agent session, `ConverseSpecPython` and `ConverseSpecR`, which the API signal-with-starts as `analysis-session/<analysisSpecId>` on each member message: its input an `AnalysisMessageListRequest` naming the spec, its signal `message` the same with `after`, exclusive, the seq before the new messages. The session lists the messages after `after`, and hands each new member message to one long-lived Operant, `AnswerSpecPython` or `AnswerSpecR` in a `stats-python` or `stats-r` sandbox, through its `Message` signal. Prepare stages the spec's latest revision and the newest messages of the conversation that fit in a file; After reads the artifacts the agent names and posts its reply through `ReplyAnalysisMessage`, retried only on a failure that proves nothing was written, and the sandbox is released. The next message relets a sandbox and runs Prepare again. An answerer that ends is noted in the conversation, and the next message starts another. After 100 signals the session continues as new once the answerer has replied, or after 30 minutes without a reply, noting the answer it cancels; the next run first answers any member message that arrived meanwhile.
 
@@ -35,7 +37,7 @@ The agent's model is Anthropic's, as `MODEL_PROVIDERS=anthropic` with its key in
 
 ## Commands
 
-`make` lists the targets. `make check` is the gate, and needs Docker, uv and Go; `make build test-image KIND=python|r|operant` builds an image and checks it with `--network none`: a sandbox's toolchain, and for Python the fixture plan through `stats-run`, or the worker's refusal to start unconfigured.
+`make` lists the targets. `make check` is the gate, and needs Docker, uv and Go; `make build test-image KIND=python|r|operant` builds an image and checks it with `--network none`: a sandbox's toolchain and the fixture plan through its `stats-run`, or the worker's refusal to start unconfigured.
 
 ## License
 
