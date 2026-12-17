@@ -34,15 +34,17 @@ ENV PATH=/opt/venv/bin:$PATH MPLBACKEND=Agg MPLCONFIGDIR=/tmp/matplotlib HOME=/t
 WORKDIR /workspace
 USER 65532:65532
 
-# R from Alpine and metafor from a dated CRAN snapshot; the compilers it needs
-# are removed once it is built.
+# R from Alpine, and metafor and jsonlite from a dated CRAN snapshot; the
+# compilers they need are removed once they are built.
 FROM ${BASE} AS r
 USER root
 ARG CRAN=https://packagemanager.posit.co/cran/2026-12-01
 RUN apk add --no-cache R R-mathlib libgfortran libstdc++ \
  && apk add --no-cache --virtual .build R-dev build-base gfortran \
- && Rscript -e "install.packages('metafor', repos = '$CRAN', Ncpus = 4); library(metafor)" \
+ && Rscript -e "install.packages(c('metafor', 'jsonlite'), repos = '$CRAN', Ncpus = 4); library(metafor); library(jsonlite)" \
  && apk del .build
+COPY stats-r/*.R stats/fixtures/calls.json /opt/stats-r/
+COPY --chmod=755 stats-r/stats-run /usr/local/bin/stats-run
 ENV HOME=/tmp XDG_CACHE_HOME=/tmp/.cache
 WORKDIR /workspace
 USER 65532:65532

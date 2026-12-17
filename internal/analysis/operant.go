@@ -1,8 +1,9 @@
-// Package analysis is the stats agent's workflows: AnalyzeTopicPython, an
-// Operant that writes the findings of a confirmed analysis spec's plan, run
-// by stats-run in a stats-python sandbox, and posts them as the member's
-// Analysis; and ConverseSpecPython and ConverseSpecR, a spec's agent session,
-// which answers its members' messages through an Answerer Operant.
+// Package analysis is the stats agent's workflows: AnalyzeTopicPython and
+// AnalyzeTopicR, an Operant per sandbox that writes the findings of a
+// confirmed analysis spec's plan, run by the sandbox's stats-run, and posts
+// them as the member's Analysis; and ConverseSpecPython and ConverseSpecR, a
+// spec's agent session, which answers its members' messages through an
+// Answerer Operant.
 package analysis
 
 import (
@@ -13,9 +14,19 @@ import (
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
 
-// Name is the workflow's, which a starter picks by Analysis.sandbox. Its
-// Charter names the analysis, which Prepare reads.
-const Name = "AnalyzeTopicPython"
+// The Analyzers' names, one per sandbox, which a starter picks by
+// Analysis.sandbox.
+const (
+	AnalyzePythonName = "AnalyzeTopicPython"
+	AnalyzeRName      = "AnalyzeTopicR"
+)
+
+// The sandboxes, each holding a stats-run that takes the same plans and
+// writes the same results.json.
+const (
+	PythonSandbox = "stats-python"
+	RSandbox      = "stats-r"
+)
 
 //go:embed prompt.md
 var prompt string
@@ -27,23 +38,30 @@ const (
 	rowsGate  = "cd /workspace && sha256sum -c " + ChecksumsFile
 )
 
-// RunnerSandbox is the sandbox that holds stats-run.
-const RunnerSandbox = "stats-python"
+// analyzer is an Analyzer's own: its name, its sandbox, and the
+// Analysis.sandbox of the analyses it runs.
+type analyzer struct {
+	name, sandbox string
+	kind          mcv1.AnalysisSandbox_Kind
+}
 
-func Operant() operant.Operant[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateRequest] {
+// Analyzer is the Operant that writes the findings of an analysis of kind
+// in sandbox. Its Charter names the analysis, which Prepare reads.
+func Analyzer(name, sandbox string, kind mcv1.AnalysisSandbox_Kind) operant.Operant[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateRequest] {
+	a := analyzer{name: name, sandbox: sandbox, kind: kind}
 	return operant.Operant[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateRequest]{
-		Name: Name,
+		Name: name,
 		Agent: agent.Def{
 			Provider: "anthropic",
 			Model:    "claude-opus-5-5",
-			Sandbox:  RunnerSandbox,
+			Sandbox:  sandbox,
 			Tools:    []agent.Toolset{agent.Command, agent.Filesystem},
 			Prompt: agent.Prompt{
 				Fixed:   prompt,
 				Charter: "Write the findings of analysis {{.AnalysisId}} of topic {{.TopicId}}.",
 			},
 		},
-		Prepare: prepare,
+		Prepare: a.prepare,
 		After:   after,
 		Gates: []operant.Gate[*mcv1.AnalysisGetRequest]{
 			operant.Command[*mcv1.AnalysisGetRequest]("rerun", rerunGate),

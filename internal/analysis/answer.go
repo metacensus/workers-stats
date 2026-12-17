@@ -61,8 +61,12 @@ func posting(ctx workflow.Context) workflow.Context {
 const transcriptChange = "read-transcript"
 
 // planProposalChange gates holding a proposal's plan to Plan before it
-// posts, and, from version 2, to stats-run.
+// posts, and, from version 2, to stats-run in PythonSandbox.
 const planProposalChange = "plan-proposal"
+
+// planProposalRChange gates holding a proposal's plan to stats-run in
+// RSandbox.
+const planProposalRChange = "plan-proposal-r"
 
 // bounded retries an activity a few times over about a minute.
 var bounded = &temporal.RetryPolicy{InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 30 * time.Second, MaximumAttempts: 5}
@@ -72,17 +76,12 @@ var answerTemplate string
 
 var answerPrompt = strings.ReplaceAll(answerTemplate, "{{rows}}", rowsInput)
 
-//go:embed answer_python.md
+//go:embed answer_runner.md
 var answerRunnerPrompt string
 
-// Answerer is the Operant that answers a spec's conversation in sandbox. In
-// RunnerSandbox, stats-run checks a proposal's plan before it posts.
+// Answerer is the Operant that answers a spec's conversation in sandbox,
+// whose stats-run checks a proposal's plan before it posts.
 func Answerer(name, sandbox string) operant.Operant[*mcv1.AnalysisMessageListRequest, *mcv1.AnalysisMessageReplyRequest] {
-	runner := sandbox == RunnerSandbox
-	prompt := answerPrompt
-	if runner {
-		prompt += "\n" + answerRunnerPrompt
-	}
 	return operant.Operant[*mcv1.AnalysisMessageListRequest, *mcv1.AnalysisMessageReplyRequest]{
 		Name: name,
 		Agent: agent.Def{
@@ -91,13 +90,13 @@ func Answerer(name, sandbox string) operant.Operant[*mcv1.AnalysisMessageListReq
 			Sandbox:  sandbox,
 			Tools:    []agent.Toolset{agent.Command, agent.Filesystem},
 			Prompt: agent.Prompt{
-				Fixed:   prompt,
+				Fixed:   answerPrompt + "\n" + answerRunnerPrompt,
 				Charter: "Answer the newest member messages in the conversation on analysis spec {{.AnalysisSpecId}} of topic {{.TopicId}}.",
 			},
 		},
 		Prepare: prepareAnswer,
-		After: func(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest, result *operant.Result[*mcv1.AnalysisMessageReplyRequest], sandbox *sandboxv1.Handle) error {
-			return afterAnswer(ctx, charter, result, sandbox, runner)
+		After: func(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest, result *operant.Result[*mcv1.AnalysisMessageReplyRequest], sb *sandboxv1.Handle) error {
+			return afterAnswer(ctx, charter, result, sb, sandbox)
 		},
 	}
 }
@@ -161,12 +160,12 @@ func newest(messages *mcv1.AnalysisMessageList) ([]byte, error) {
 
 // afterAnswer posts the agent's reply, each artifact it names appended as
 // text, read here before the sandbox is released. An artifact the sandbox
-// does not hold or a reply cannot carry, and a reply Plan, stats-run (in
-// RunnerSandbox) or the API refuses as invalid, are feedback to the agent. The reply posts at most
+// does not hold or a reply cannot carry, and a reply Plan, stats-run or the
+// API refuses as invalid, are feedback to the agent. The reply posts at most
 // once: Reply retries only a failure that proves nothing was written, and any
 // other failure, a retryable artifact read among them, ends the Operant, and
 // the session notes it.
-func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest, result *operant.Result[*mcv1.AnalysisMessageReplyRequest], sandbox *sandboxv1.Handle, runner bool) error {
+func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest, result *operant.Result[*mcv1.AnalysisMessageReplyRequest], sandbox *sandboxv1.Handle, sandboxName string) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
 	reply := proto.Clone(result.Output).(*mcv1.AnalysisMessageReplyRequest)
 	reply.TopicId, reply.AnalysisSpecId = charter.GetTopicId(), charter.GetAnalysisSpecId()
@@ -195,7 +194,7 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 		if err != nil {
 			return feedback("the proposal's plan: " + err.Error())
 		}
-		if v >= 2 && runner && reply.GetProposal() != nil {
+		if reply.GetProposal() != nil && checksProposals(ctx, sandboxName, v) {
 			if err := handle.Put(ctx, sandbox, ProposalFile, plan); err != nil {
 				return ends(err)
 			}
@@ -222,4 +221,13 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 		return feedback(app.Message())
 	}
 	return ends(err)
+}
+
+// checksProposals reports whether stats-run checks a proposal's plan in
+// sandbox, a run that recorded planProposalChange at v.
+func checksProposals(ctx workflow.Context, sandbox string, v workflow.Version) bool {
+	if sandbox == RSandbox {
+		return workflow.GetVersion(ctx, planProposalRChange, workflow.DefaultVersion, 1) >= 1
+	}
+	return v >= 2
 }

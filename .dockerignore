@@ -4,6 +4,9 @@
 !stats/pyproject.toml
 !stats/uv.lock
 !stats/src/**
+!stats/fixtures/calls.json
+!stats-r/*.R
+!stats-r/stats-run
 !go.mod
 !go.sum
 !cmd/**

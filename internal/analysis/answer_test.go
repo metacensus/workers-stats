@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -120,12 +121,16 @@ func TestAfterAnswer(t *testing.T) {
 		proposal *mcv1.AnalysisMessage_Proposal
 		// unchecked replays a run from before proposals were held to Plan.
 		unchecked bool
-		// runner answers in RunnerSandbox, where stats-run checks a
-		// proposal's plan and exits with checkExit.
-		runner    bool
+		// sandbox is the answerer's, PythonSandbox when unset.
+		sandbox string
+		// checked: stats-run checks the proposal's plan and exits with
+		// checkExit.
+		checked   bool
 		checkExit int32
-		// version replays a run that recorded planProposalChange at it.
+		// version replays a run that recorded planProposalChange at it;
+		// rBefore one in RSandbox from before planProposalRChange.
 		version      workflow.Version
+		rBefore      bool
 		replyErr     error
 		wantText     string
 		wantFeedback string
@@ -159,11 +164,12 @@ func TestAfterAnswer(t *testing.T) {
 			wantEnds: "sandbox unreachable",
 		},
 		{
-			name: "success - a proposal whose plan reads the staged rows posts",
+			name: "success - a proposal whose plan reads the staged rows, which stats-run accepts, posts",
 			text: "x",
 			proposal: &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{
 				Step: "s1", Call: "effect_sizes", Params: []*mcv1.AnalysisStep_Param{{Name: "input", Value: rowsInput}},
 			}}},
+			checked:   true,
 			wantText:  "x",
 			wantPosts: 1,
 		},
@@ -178,10 +184,11 @@ func TestAfterAnswer(t *testing.T) {
 			wantPosts: 1,
 		},
 		{
-			name:      "success - in the runner's sandbox, a proposal stats-run accepts posts",
+			name:      "success - in stats-r, a proposal stats-run accepts posts",
 			text:      "x",
 			proposal:  &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "pool"}}},
-			runner:    true,
+			sandbox:   RSandbox,
+			checked:   true,
 			wantText:  "x",
 			wantPosts: 1,
 		},
@@ -189,24 +196,41 @@ func TestAfterAnswer(t *testing.T) {
 			name:      "success - a run that recorded the Plan check alone posts without stats-run",
 			text:      "x",
 			proposal:  &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "pool"}}},
-			runner:    true,
 			version:   1,
 			wantText:  "x",
 			wantPosts: 1,
 		},
 		{
-			name:      "error - in the runner's sandbox, stats-run failing other than by refusal ends the Operant",
+			name:      "success - a run in stats-r from before its stats-run check posts without it",
 			text:      "x",
 			proposal:  &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "pool"}}},
-			runner:    true,
+			sandbox:   RSandbox,
+			rBefore:   true,
+			wantText:  "x",
+			wantPosts: 1,
+		},
+		{
+			name:      "error - stats-run failing other than by refusal ends the Operant",
+			text:      "x",
+			proposal:  &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "pool"}}},
+			checked:   true,
 			checkExit: 127,
 			wantEnds:  "stats-run --check",
 		},
 		{
-			name:         "error - in the runner's sandbox, a proposal stats-run refuses is feedback",
+			name:         "error - a proposal stats-run refuses is feedback",
 			text:         "x",
 			proposal:     &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "effect_size_2proportions"}}},
-			runner:       true,
+			checked:      true,
+			checkExit:    1,
+			wantFeedback: "stats-run refused the proposal's plan:\nstats-run: step 's1': unknown call",
+		},
+		{
+			name:         "error - in stats-r, a proposal stats-run refuses is feedback",
+			text:         "x",
+			proposal:     &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "effect_size_2proportions"}}},
+			sandbox:      RSandbox,
+			checked:      true,
 			checkExit:    1,
 			wantFeedback: "stats-run refused the proposal's plan:\nstats-run: step 's1': unknown call",
 		},
@@ -314,18 +338,23 @@ func TestAfterAnswer(t *testing.T) {
 			if tt.version != 0 {
 				env.OnGetVersion(planProposalChange, workflow.DefaultVersion, 2).Return(tt.version)
 			}
-			if tt.runner && tt.proposal != nil && tt.version == 0 {
+			if tt.rBefore {
+				env.OnGetVersion(planProposalRChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			if tt.checked {
 				commands.EXPECT().Run(mock.Anything, mock.MatchedBy(func(in *sandboxv1.RunInput) bool { return in.GetArgs().GetCommand() == checkProposal })).
 					Return(&sandboxv1.RunResult{State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: tt.checkExit}, Output: "stats-run: step 's1': unknown call"}, nil).Once()
 			}
 			if tt.unchecked {
 				env.OnGetVersion(planProposalChange, workflow.DefaultVersion, 2).Return(workflow.DefaultVersion)
 			}
-			env.ExecuteWorkflow(func(ctx workflow.Context) error { return afterAnswer(ctx, conversation, result, sandbox, tt.runner) })
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				return afterAnswer(ctx, conversation, result, sandbox, cmp.Or(tt.sandbox, PythonSandbox))
+			})
 			err := env.GetWorkflowError()
 
 			require.Len(t, posted, tt.wantPosts)
-			if tt.runner && tt.proposal != nil && tt.version == 0 {
+			if tt.checked {
 				want, err := Plan(tt.proposal.GetPlan())
 				require.NoError(t, err)
 				require.Equal(t, string(want), string(checked))
@@ -357,7 +386,7 @@ func TestAnswerPrompt_NamesTheStagedRows(t *testing.T) {
 	require.NotContains(t, answerPrompt, "{{")
 }
 
-func TestAnswerer_RunnerSandboxIsToldOfStatsRun(t *testing.T) {
-	require.Contains(t, Answerer(AnswerPythonName, RunnerSandbox).Agent.Prompt.Fixed, "stats-run --calls")
-	require.NotContains(t, Answerer(AnswerRName, "stats-r").Agent.Prompt.Fixed, "stats-run")
+func TestAnswerer_EachSandboxIsToldOfStatsRun(t *testing.T) {
+	require.Contains(t, Answerer(AnswerPythonName, PythonSandbox).Agent.Prompt.Fixed, "stats-run --calls")
+	require.Contains(t, Answerer(AnswerRName, RSandbox).Agent.Prompt.Fixed, "stats-run --calls")
 }

@@ -10,6 +10,7 @@ from stats.plan import PlanError
 from stats.run import _Run
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "bcg" / "plan.json"
+CALLS = Path(__file__).parent.parent / "fixtures" / "calls.json"
 
 
 def fixture() -> list:
@@ -116,3 +117,7 @@ def test_registry_says_what_each_parameter_takes():
     assert got["pool"][0] == {"name": "effect_sizes", "required": True, "step": "an earlier effect_sizes step's key"}
     assert got["pool"][1] == {"name": "method", "default": "random_effects", "oneOf": ["fixed_effect", "random_effects"]}
     assert got["not_poolable"][2] == {"name": "row"}
+
+
+def test_registry_is_the_calls_both_runners_hold():
+    assert CALLS.read_text() == json.dumps(plan.registry(), indent=2) + "\n"

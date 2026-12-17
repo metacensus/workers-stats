@@ -1,0 +1,2 @@
+#!/bin/sh
+exec Rscript --vanilla /opt/stats-r/stats-run.R "$@"

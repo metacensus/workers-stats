@@ -3,6 +3,7 @@ set -eu
 
 image=${1:?usage: test-image.sh <image> python|r|operant}
 kind=${2:?}
+fixtures=$(cd "$(dirname "$0")/../stats/fixtures" && pwd)
 
 run() {
   script=$1
@@ -49,10 +50,9 @@ else:
     raise SystemExit("python reached the network")
 PY'
   # The fixture plan computes the bytes the library's tests hold.
-  fixture=$(cd "$(dirname "$0")/../stats/fixtures/bcg" && pwd)
-  run 'stats-run /fixture/plan.json /fixture/inputs /tmp/out && cat /tmp/out/results.json' \
-    -v "$fixture:/fixture:ro" | cmp - "$fixture/results.json"
-  run 'stats-run --calls | grep -q effect_sizes && stats-run --check /fixture/plan.json' -v "$fixture:/fixture:ro" ;;
+  run 'stats-run /fixtures/bcg/plan.json /fixtures/bcg/inputs /tmp/out && cat /tmp/out/results.json' \
+    -v "$fixtures:/fixtures:ro" | cmp - "$fixtures/bcg/results.json"
+  run 'stats-run --calls | cmp - /fixtures/calls.json && stats-run --check /fixtures/bcg/plan.json' -v "$fixtures:/fixtures:ro" ;;
 r)
   run 'Rscript - <<RS
 library(metafor)
@@ -60,7 +60,15 @@ fit <- rma(yi, vi, data = escalc(measure = "RR", ai = tpos, bi = tneg, ci = cpos
 stopifnot(abs(coef(fit) - (-0.7145)) < 1e-3)
 ok <- tryCatch({ readLines(url("http://example.com"), 1); TRUE }, error = function(e) FALSE, warning = function(w) FALSE)
 stopifnot(!ok)
-RS' ;;
+RS'
+  # R's stats-run holds to the library's results, refusals and calls.
+  run 'Rscript --vanilla /tests/parity.R /fixtures && Rscript --vanilla /tests/refused.R /fixtures && stats-run --calls | cmp - /fixtures/calls.json' \
+    -v "$fixtures:/fixtures:ro" -v "$(cd "$(dirname "$0")/../stats-r/tests" && pwd):/tests:ro"
+  # The operant's rerun gate passes over the fixture run in /workspace.
+  run 'mkdir /workspace/inputs && cp /fixtures/bcg/plan.json /workspace/ && cp /fixtures/bcg/inputs/bcg.csv /workspace/inputs/ \
+    && stats-run /workspace/plan.json /workspace/inputs /workspace/out \
+    && rm -rf /tmp/rerun && stats-run /workspace/plan.json /workspace/inputs /tmp/rerun && cmp /tmp/rerun/results.json /workspace/out/results.json' \
+    -v "$fixtures:/fixtures:ro" ;;
 operant)
   # Unconfigured, the worker refuses to start and names what it lacks.
   if out=$(docker run --rm --network none --read-only "$image" 2>&1); then

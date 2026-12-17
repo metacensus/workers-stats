@@ -8,6 +8,7 @@ import (
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	"github.com/metacensus/library-agents/lib/workers"
 	operantworker "github.com/metacensus/library-agents/lib/workers/operant"
+	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 	"github.com/metacensus/workers-stats/internal/analysis"
 )
 
@@ -16,9 +17,10 @@ func main() {
 }
 
 func register(w worker.WorkflowRegistry) {
-	operant.Register(w, analysis.Operant())
-	operant.Register(w, analysis.Answerer(analysis.AnswerPythonName, analysis.RunnerSandbox))
-	operant.Register(w, analysis.Answerer(analysis.AnswerRName, "stats-r"))
+	operant.Register(w, analysis.Analyzer(analysis.AnalyzePythonName, analysis.PythonSandbox, mcv1.AnalysisSandbox_StatsPython))
+	operant.Register(w, analysis.Analyzer(analysis.AnalyzeRName, analysis.RSandbox, mcv1.AnalysisSandbox_StatsR))
+	operant.Register(w, analysis.Answerer(analysis.AnswerPythonName, analysis.PythonSandbox))
+	operant.Register(w, analysis.Answerer(analysis.AnswerRName, analysis.RSandbox))
 	analysis.Conversation{Name: analysis.ConversePythonName, Answerer: analysis.AnswerPythonName}.Register(w)
 	analysis.Conversation{Name: analysis.ConverseRName, Answerer: analysis.AnswerRName}.Register(w)
 }
