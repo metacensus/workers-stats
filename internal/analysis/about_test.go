@@ -48,9 +48,9 @@ func TestExplainBlock(t *testing.T) {
 			wantNone: []string{"1.25"},
 		},
 		{
-			name:  "success - the Analysis id alone names no finding",
+			name:  "success - the Analysis id alone names no step",
 			about: &mcv1.AnalysisMessage_About{AnalysisId: "analysis:1"},
-			want:  []string{"analysis:1 has no finding for step"},
+			want:  []string{"names no step"},
 		},
 	}
 	for _, tt := range tests {
@@ -69,8 +69,7 @@ func TestExplainBlock(t *testing.T) {
 
 func TestExplainBlock_Size(t *testing.T) {
 	tests := []struct {
-		name string
-		// others and under are the receipt's values outside and under the step.
+		name          string
 		others, under int
 		wantErr       bool
 	}{

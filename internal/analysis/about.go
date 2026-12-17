@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -9,22 +10,20 @@ import (
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
 
-// explainBlock is what follows a member's text when the message is about a
-// finding of an Analysis: the Analysis cut to the finding of the step it
-// names and the receipt's values under that step, as contract JSON. A step no finding holds gets a
-// line saying so. It errs past artifactMax.
+// explainBlock is the text appended to a member's message about a finding: that finding and the receipt values under its step, as contract JSON.
 func explainBlock(analysis *mcv1.Analysis, about *mcv1.AnalysisMessage_About) (string, error) {
 	step := about.GetStep()
 	if step == "" {
 		step, _, _ = strings.Cut(about.GetRef(), "/")
 	}
 	prefix := step + "/"
+	if step == "" {
+		return "\n\n[The message names no step]", nil
+	}
 	var found []*mcv1.AnalysisFinding
-	if step != "" {
-		for _, f := range analysis.GetFindings() {
-			if findingStep(f) == step || anyRef(f, prefix) {
-				found = append(found, f)
-			}
+	for _, f := range analysis.GetFindings() {
+		if findingStep(f) == step || anyRef(f, prefix) {
+			found = append(found, f)
 		}
 	}
 	if len(found) == 0 {
@@ -58,13 +57,12 @@ func findingStep(f *mcv1.AnalysisFinding) string {
 	return ""
 }
 
-// anyRef reports whether a reference the finding holds starts with prefix.
 func anyRef(f *mcv1.AnalysisFinding, prefix string) bool {
 	refs := []string{
 		f.GetPooledEstimate().GetEstimate(), f.GetPooledEstimate().GetCi95Lower(), f.GetPooledEstimate().GetCi95Upper(),
 		f.GetHeterogeneity().GetISquared(), f.GetHeterogeneity().GetTauSquared(), f.GetHeterogeneity().GetPValue(),
 	}
-	studies := append(f.GetPooledEstimate().GetRows(), f.GetNotPoolable().GetStudies()...)
+	studies := slices.Concat(f.GetPooledEstimate().GetRows(), f.GetNotPoolable().GetStudies())
 	for _, s := range studies {
 		refs = append(refs, s.GetEstimate(), s.GetCi95Lower(), s.GetCi95Upper(), s.GetWeight())
 	}

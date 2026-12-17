@@ -374,8 +374,11 @@ func TestConverse_MessageAboutAFinding(t *testing.T) {
 			require.True(t, env.IsWorkflowCompleted())
 			require.Len(t, handed, 1)
 			require.True(t, strings.HasPrefix(handed[0], tt.wantText))
-			if len(tt.wantContains) == 0 {
+			if tt.about == nil {
 				require.Equal(t, tt.wantText, handed[0])
+			} else {
+				require.Contains(t, handed[0], `"analysisId":"analysis:1"`)
+				require.Contains(t, handed[0], `"step":"pool"`)
 			}
 			for _, w := range tt.wantContains {
 				require.Contains(t, handed[0], w)
