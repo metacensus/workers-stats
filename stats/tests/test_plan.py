@@ -54,6 +54,11 @@ def test_every_call_runs():
         (lambda p: param(p[10], "file").update(value="bcg-rr.svg"), "file 'bcg-rr.svg' is written by an earlier step"),
         (lambda p: p[1]["params"].append({"name": "tau_squared", "value": "reml"}), "param 'tau_squared' is for random_effects alone"),
         (lambda p: param(p[7], "effect_sizes").update(value="s1"), "step 's8': comes after a pool over 's1'"),
+        (lambda p: p.insert(8, {**p[7], "step": "s8b"}), "step 's8b': marks a row of 's7' that 's8' marks"),
+        (lambda p: p.insert(8, {**p[7], "step": "s8b", "params": p[7]["params"][:2]}), "step 's8b': marks a row of 's7' that 's8' marks"),
+        (lambda p: p.insert(7, {**p[7], "step": "s8a", "params": p[7]["params"][:2]}), "step 's8': marks a row of 's7' that 's8a' marks"),
+        (lambda p: (p[7].update(params=p[7]["params"][:2]), p.insert(8, {**p[7], "step": "s8b"})), "step 's8b': marks a row of 's7' that 's8' marks"),
+        (lambda p: p[7].update(params=p[7]["params"][:2]), "step 's9': pools 's7', every row of which 's8' marks"),
         (lambda p: param(p[7], "reason").update(value="Declined"), "param 'reason': 'Declined': want one of"),
         (lambda p: p[2]["params"].reverse(), "step 's3': params out of order; pool takes effect_sizes, method, tau_squared"),
         (lambda p: p.clear(), "plan: want a non-empty list of steps"),
@@ -64,6 +69,21 @@ def test_refused_naming_what(edit, message):
     edit(p)
     with pytest.raises(PlanError, match=re.escape(message)):
         plan.parse(p)
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda p: p.insert(8, {**p[7], "step": "s8b", "params": [*p[7]["params"][:2], {"name": "row", "value": "bcg-09"}]}),
+        lambda p: p.insert(1, {**p[7], "step": "s1b", "params": [{"name": "effect_sizes", "value": "s1"}, *p[7]["params"][1:]]}),
+        lambda p: p.extend([{**p[6], "step": "s12"}, {**p[7], "step": "s13", "params": [{"name": "effect_sizes", "value": "s12"}, p[7]["params"][1]]}]),
+    ],
+    ids=["distinct rows of one source", "the same row of another source", "every row of a source not pooled after"],
+)
+def test_marks_that_do_not_overlap_are_accepted(edit):
+    p = copy.deepcopy(fixture())
+    edit(p)
+    plan.parse(p)
 
 
 def test_a_repeated_key_is_refused(tmp_path):
