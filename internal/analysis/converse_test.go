@@ -17,14 +17,6 @@ import (
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
 
-func TestAnswerersRegister(t *testing.T) {
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	require.NotPanics(t, func() {
-		operant.Register(env, Answerer(AnswerPythonName, "stats-python"))
-		operant.Register(env, Answerer(AnswerRName, "stats-r"))
-	})
-}
-
 func TestConverse(t *testing.T) {
 	const callModel = "agent.v1.CallModel"
 	leaseTimeout := temporal.NewNonRetryableApplicationError("sandbox lease timed out", "SandboxLeaseTimeout", nil)

@@ -6,8 +6,7 @@ import (
 	"go.temporal.io/sdk/testsuite"
 )
 
-// Register renders each Charter's templates over a filled Charter, so a template
-// mistake fails here rather than at the worker's start.
+// register panics on a template mistake; the test fails on the panic.
 func TestRegister(t *testing.T) {
 	var s testsuite.WorkflowTestSuite
 	register(s.NewTestWorkflowEnvironment())
