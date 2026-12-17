@@ -62,7 +62,7 @@ class _Run:
         self.not_pooled: list[dict[str, str]] = []
         self.plots: dict[str, bytes] = {}
         self.tables: dict[str, tuple[str, dict[str, _Row]]] = {}
-        self.marked: dict[str, dict[str, str]] = {}
+        self.marked: dict[str, set[str]] = {}
         self.pools: dict[str, _Pool] = {}
 
     def record(self, step: str, name: str, value: float | int, paper: str = "") -> None:
@@ -94,11 +94,9 @@ class _Run:
         row = s.params["row"]
         if row and row not in rows:
             raise RunError(f"step {s.step!r}: row {row!r} is not in {source!r}")
-        marked = self.marked.setdefault(source, {})
+        marked = self.marked.setdefault(source, set())
         for row_id in [row] if row else list(rows):
-            if row_id in marked:
-                raise RunError(f"step {s.step!r}: row {row_id!r} is already marked by {marked[row_id]!r}")
-            marked[row_id] = s.step
+            marked.add(row_id)
             self.not_pooled.append(
                 {"step": s.step, "rowId": row_id, "paperId": rows[row_id].paper_id, "reason": plan.REASONS[s.params["reason"]]}
             )
@@ -107,7 +105,7 @@ class _Run:
     def pool(self, s: plan.Step) -> None:
         source = s.params["effect_sizes"]
         measure, rows = self.tables[source]
-        marked = self.marked.get(source, {})
+        marked = self.marked.get(source, set())
         included = [r for r in rows if r not in marked]
         method = s.params["method"]
         pool_fn, label = _METHODS[method if method == "fixed_effect" else s.params["tau_squared"]]

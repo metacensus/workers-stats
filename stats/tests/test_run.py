@@ -72,14 +72,6 @@ def test_a_row_marked_not_poolable_is_reported_not_pooled(tmp_path):
     assert b"not pooled" in (tmp_path / "out" / "bcg-or.svg").read_bytes()
 
 
-def test_marking_every_row_leaves_nothing_to_pool(tmp_path):
-    p = json.loads(PLAN.read_text())
-    p[7]["params"] = [{"name": "effect_sizes", "value": "s7"}, {"name": "reason", "value": "mixed_adjustment"}]
-    (tmp_path / "plan.json").write_text(json.dumps(p))
-    with pytest.raises(RunError, match="step 's9': pooling needs at least 2 studies, got 0"):
-        run(tmp_path / "plan.json", INPUTS, tmp_path / "out")
-
-
 def test_an_output_over_the_limit_fails_naming_it(tmp_path):
     with pytest.raises(RunError, match=r"results\.json is \d+ bytes, over the 16384-byte limit"):
         run(PLAN, INPUTS, tmp_path / "out", max_file_bytes=16384)
@@ -243,3 +235,11 @@ def test_cli_checks_a_plan_alone(tmp_path, capsys):
     assert cli.main(["--check", str(bad)]) == 1
     assert "param 'measure'" in capsys.readouterr().err
     assert cli.main(["--check"]) == 2
+
+
+def test_check_refuses_a_plan_that_marks_every_row_then_pools_them(tmp_path, capsys):
+    p = json.loads(PLAN.read_text())
+    p[7]["params"] = p[7]["params"][:2]
+    (tmp_path / "plan.json").write_text(json.dumps(p))
+    assert cli.main(["--check", str(tmp_path / "plan.json")]) == 1
+    assert "step 's9': pools 's7', every row of which 's8' marks" in capsys.readouterr().err
