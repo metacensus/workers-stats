@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -15,25 +16,23 @@ import (
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
 
-// RegisterAnalyzer registers Analyzer(name, sandbox, kind) on w, a run whose
-// sandbox lease is denied as not sealed posting the Analysis Failed: the
-// denial ends the Operant before Prepare, which no hook of its sees.
+// A lease denial ends the Operant before Prepare, which no hook sees.
 func RegisterAnalyzer(w worker.WorkflowRegistry, name, sandbox string, kind mcv1.AnalysisSandbox_Kind) {
 	operant.Register(sealed{w}, Analyzer(name, sandbox, kind))
 }
 
-// sealed registers an Analyzer's workflow wrapped in failUnsealed.
 type sealed struct{ worker.WorkflowRegistry }
 
 func (s sealed) RegisterWorkflowWithOptions(w any, options workflow.RegisterOptions) {
-	run := w.(func(workflow.Context, converter.RawValue, *operantv1.Resume) error)
+	run, ok := w.(func(workflow.Context, converter.RawValue, *operantv1.Resume) error)
+	if !ok {
+		panic(fmt.Sprintf("operant %q: workflow is %T, not func(workflow.Context, converter.RawValue, *operantv1.Resume) error", options.Name, w))
+	}
 	s.WorkflowRegistry.RegisterWorkflowWithOptions(func(ctx workflow.Context, charter converter.RawValue, resume *operantv1.Resume) error {
 		return failUnsealed(ctx, charter, run(ctx, charter, resume))
 	}, options)
 }
 
-// failUnsealed posts the Analysis Failed when err denies the lease of a
-// sandbox not sealed, and returns err otherwise.
 func failUnsealed(ctx workflow.Context, raw converter.RawValue, err error) error {
 	var app *temporal.ApplicationError
 	if !errors.As(err, &app) || app.Type() != "SandboxLeaseDenied" {
