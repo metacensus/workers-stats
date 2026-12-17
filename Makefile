@@ -1,4 +1,4 @@
-.PHONY: help check lint test secrets build test-image
+.PHONY: help check lint test secrets build test-image e2e
 
 .DEFAULT_GOAL := help
 
@@ -49,3 +49,7 @@ build:
 ## test-image — check IMAGE with the network off: a sandbox's toolchain, or the worker's startup (KIND=python|r|operant; needs Docker)
 test-image:
 	scripts/test-image.sh $(IMAGE) $(KIND)
+
+## e2e — drive prepare, the gates and after over the fixture in the built stats-python image, against a fake API (run make build KIND=python first; needs Docker and Go)
+e2e:
+	E2E_SANDBOX_IMAGE=$(IMAGE) go test -v -run '^TestE2E$$' -count=1 ./internal/analysis | tee /dev/stderr | grep -q -e '--- PASS: TestE2E '
