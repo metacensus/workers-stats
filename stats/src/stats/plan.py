@@ -141,9 +141,8 @@ def parse(value: object) -> list[Step]:
     calls: dict[str, str] = {}
     pooled: set[str] = set()
     plots: set[str] = set()
-    # Per effect_sizes step: the not_poolable step marking each row, and the one marking every row.
+    # marked[source][row]: the not_poolable step marking it; row "" is every row.
     marked: dict[str, dict[str, str]] = {}
-    marked_all: dict[str, str] = {}
     for i, raw in enumerate(value):
         step = _step(raw, f"plan[{i}]", calls)
         where = f"step {step.step!r}"
@@ -154,16 +153,16 @@ def parse(value: object) -> list[Step]:
                 if source in pooled:
                     raise PlanError(f"{where}: comes after a pool over {source!r}")
                 rows = marked.setdefault(source, {})
-                by = marked_all.get(source) or (rows.get(row) if row else next(iter(rows.values()), None))
+                if row:
+                    by = rows.get("") or rows.get(row)
+                else:
+                    by = next(iter(rows.values()), None)
                 if by:
                     raise PlanError(f"{where}: marks a row of {source!r} that {by!r} marks")
-                if row:
-                    rows[row] = step.step
-                else:
-                    marked_all[source] = step.step
+                rows[row] = step.step
             case "pool":
-                if p["effect_sizes"] in marked_all:
-                    raise PlanError(f"{where}: pools {p['effect_sizes']!r}, every row of which {marked_all[p['effect_sizes']]!r} marks")
+                if by := marked.get(p["effect_sizes"], {}).get(""):
+                    raise PlanError(f"{where}: pools {p['effect_sizes']!r}, every row of which {by!r} marks")
                 pooled.add(p["effect_sizes"])
             case "forest_plot":
                 if p["file"] in plots:

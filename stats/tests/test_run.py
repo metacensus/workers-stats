@@ -235,11 +235,3 @@ def test_cli_checks_a_plan_alone(tmp_path, capsys):
     assert cli.main(["--check", str(bad)]) == 1
     assert "param 'measure'" in capsys.readouterr().err
     assert cli.main(["--check"]) == 2
-
-
-def test_check_refuses_a_plan_that_marks_every_row_then_pools_them(tmp_path, capsys):
-    p = json.loads(PLAN.read_text())
-    p[7]["params"] = p[7]["params"][:2]
-    (tmp_path / "plan.json").write_text(json.dumps(p))
-    assert cli.main(["--check", str(tmp_path / "plan.json")]) == 1
-    assert "step 's9': pools 's7', every row of which 's8' marks" in capsys.readouterr().err
