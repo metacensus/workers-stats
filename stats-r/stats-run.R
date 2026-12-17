@@ -1,6 +1,4 @@
-# `stats-run`, as the stats library's: runs a plan over its inputs into results.json and the
-# plan's plots, checks a plan alone, or prints the calls a plan may make. It exits 0 on
-# success, 1 when the run or plan is refused or fails, 2 on usage.
+# `stats-run` exits 0 on success, 1 when the run or plan is refused or fails, 2 on usage.
 #
 # An input is a CSV with the columns COLUMNS: one row per study, keyed by its row id, which
 # a plan's `row` names, and by its paper id, which a study's values are recorded under, with
@@ -21,14 +19,15 @@ FIELD_LIMIT <- 131072
 Z <- qnorm(0.975)
 
 MEASURES <- list(odds_ratio = list(escalc = "OR", label = "Odds ratio"), risk_ratio = list(escalc = "RR", label = "Risk ratio"))
-# By method, and a random-effects pool's by its estimator.
 METHODS <- list(
   fixed_effect = list(rma = "EE", label = "Fixed effect"),
   reml = list(rma = "REML", label = "Random effects (REML)"),
   dersimonian_laird = list(rma = "DL", label = "Random effects (DerSimonian-Laird)")
 )
 # REML's Fisher scoring starts from the DerSimonian-Laird value, stops once τ² moves less
-# than this, and fails past the iteration cap, as the stats library's does.
+# than this, and fails past the iteration cap, as the stats library's does. Near τ² = 0
+# metafor halves its step where the library clips τ² to 0, so values can differ there by
+# about the tolerance.
 REML_TOLERANCE <- 1e-10
 REML_MAX_ITERATIONS <- 100
 
@@ -57,13 +56,13 @@ run <- function(plan_path, inputs_dir, out_dir) {
   for (s in steps) STEPS[[s$call]](r, s)
   outputs <- r$plots
   outputs[[RESULTS_FILE]] <- encode(r$values, r$not_pooled)
-  names <- sort(names(outputs), method = "radix")
-  for (name in names) {
+  files <- sort(names(outputs), method = "radix")
+  for (name in files) {
     size <- length(outputs[[name]])
     if (size > MAX_FILE_BYTES) refuse("%s is %d bytes, over the %d-byte limit", name, size, MAX_FILE_BYTES)
   }
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
-  for (name in names) writeBin(outputs[[name]], file.path(out_dir, name))
+  for (name in files) writeBin(outputs[[name]], file.path(out_dir, name))
 }
 
 record <- function(r, step, name, value, paper = "") {
@@ -183,7 +182,7 @@ read_input <- function(inputs_dir, name) {
     row <- as.list(setNames(r$fields[at], COLUMNS))
     if (!nzchar(row$row_id)) refuse("%s: no row id", where)
     if (row$row_id %in% out$row_id) refuse("%s: row id %s repeats", where, q(row$row_id))
-    if (!full_match(PAPER, row$paper_id)) refuse("%s: paper id %s is not of the form %s", where, q(row$paper_id), "[^/\\s]+")
+    if (!full_match(PAPER, row$paper_id)) refuse("%s: paper id %s is not of the form %s", where, q(row$paper_id), PAPER)
     if (row$paper_id %in% out$paper_id) refuse("%s: paper id %s repeats; a study is one paper's row", where, q(row$paper_id))
     counts <- vapply(COLUMNS[3:6], function(c) {
       if (!grepl("\\A[0-9]+\\z", row[[c]], perl = TRUE)) refuse("%s column %s: %s is not a count", where, q(c), q(row[[c]]))

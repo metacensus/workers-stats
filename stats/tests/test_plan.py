@@ -10,7 +10,6 @@ from stats.plan import PlanError
 from stats.run import _Run
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "bcg" / "plan.json"
-# The calls R's stats-run takes and prints as `--calls`.
 CALLS = Path(__file__).parent.parent / "fixtures" / "calls.json"
 
 

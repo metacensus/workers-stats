@@ -1,9 +1,4 @@
-# The plan: a JSON list of `metacensus.v1.AnalysisStep` in protojson form, decoded strictly,
-# as the stats library's plan.py decodes it.
-#
-# Each step is {"step": key, "call": name, "params": [{"name": n, "value": v}, ...], "why": text}.
-# CALLS is calls.json, the stats library's calls and the parameters each takes, in order,
-# which `stats-run --calls` prints; a value is a string the parameter parses.
+# The plan: a JSON list of `metacensus.v1.AnalysisStep` in protojson form, decoded strictly.
 
 STEP <- "[A-Za-z0-9][A-Za-z0-9_-]*"
 # Python's \s, which takes U+001C to U+001F as well.
@@ -14,7 +9,6 @@ CALLS <- jsonlite::read_json(CALLS_FILE)
 
 refuse <- function(...) stop(sprintf(...), call. = FALSE)
 
-# The whole of x matches regex, with Python's Unicode classes.
 full_match <- function(regex, x) grepl(paste0("(*UCP)\\A(?:", regex, ")\\z"), x, perl = TRUE)
 
 # x as Python's repr writes a string.
@@ -29,7 +23,7 @@ is_string <- function(x) is.character(x) && length(x) == 1
 # A not_poolable reason as AnalysisNotPoolable.Reason names it: fewer_than_two_studies is FewerThanTwoStudies.
 reason_name <- function(reason) gsub("(^|_)([a-z])", "\\U\\2", reason, perl = TRUE)
 
-# The UTF-8 text of bytes, a leading BOM dropped, or the offset of the first byte that is not UTF-8.
+# R refuses a NUL byte, which Python's csv reader accepts.
 utf8_text <- function(bytes, refused) {
   from <- if (length(bytes) >= 3 && identical(bytes[1:3], as.raw(c(0xef, 0xbb, 0xbf)))) 4 else 1
   body <- bytes[seq.int(from, length.out = length(bytes) - from + 1)]
@@ -40,7 +34,6 @@ utf8_text <- function(bytes, refused) {
   text
 }
 
-# The index of the first byte of b that does not belong to a well-formed UTF-8 sequence.
 first_invalid <- function(b) {
   i <- 1
   while (i <= length(b)) {
@@ -64,7 +57,6 @@ load_plan <- function(path) {
   parse_plan(value)
 }
 
-# An object's keys, refused when one repeats, as protojson refuses them.
 unique_keys <- function(value) {
   if (!is.list(value)) return(invisible())
   keys <- names(value)
@@ -160,7 +152,6 @@ parse_step <- function(raw, where, calls) {
   list(step = key, call = call, params = params, why = why)
 }
 
-# Why value is not one p takes, or NULL when it is.
 parse_value <- function(p, value) {
   if (!is.null(p$oneOf) && !value %in% unlist(p$oneOf)) return(paste("want one of", paste(unlist(p$oneOf), collapse = ", ")))
   regex <- if (!is.null(p$step)) STEP else p$pattern

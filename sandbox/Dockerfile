@@ -35,8 +35,7 @@ WORKDIR /workspace
 USER 65532:65532
 
 # R from Alpine, and metafor and jsonlite from a dated CRAN snapshot; the
-# compilers they need are removed once they are built. stats-run is R's own,
-# held to the stats library's calls.
+# compilers they need are removed once they are built.
 FROM ${BASE} AS r
 USER root
 ARG CRAN=https://packagemanager.posit.co/cran/2026-12-01

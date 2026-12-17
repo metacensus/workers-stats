@@ -1,9 +1,4 @@
-# A forest plot of a ratio as SVG, written by hand so its bytes depend only on its numbers,
-# drawn as the stats library's forest.py draws it.
-#
-# The axis is logarithmic and labelled in the ratio. Each study is a row: its ratio and
-# 95% interval, the square sized by its weight; a study not pooled is drawn grey and says
-# so. The pool is the diamond below.
+# A forest plot of a ratio as SVG, written by hand so its bytes depend only on its numbers.
 
 ROW <- 20
 LABEL_WIDTH <- 200

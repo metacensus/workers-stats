@@ -25,7 +25,7 @@ The nightly scan of the published `:main` images and the weekly no-cache rebuild
 
 [`stats/`](stats) is the library a plan calls and `stats-run`, which runs one: each call and its parameters are in [`plan.py`](stats/src/stats/plan.py), what a run reads and records in [`run.py`](stats/src/stats/run.py). The same plan and inputs give the same `results.json`, byte for byte.
 
-[`stats-r/`](stats-r) is `stats-run` in R, invoked the same way: it takes the calls in [`calls.json`](stats/fixtures/calls.json), which the library's `stats-run --calls` prints, computes with metafor's `escalc` and `rma.uni`, and records the same refs to the same digits, its `library` `metafor-<version>`.
+[`stats-r/`](stats-r) is `stats-run` in R, invoked the same way: it takes the calls in [`calls.json`](stats/fixtures/calls.json), which the library's `stats-run --calls` prints, computes with metafor's `escalc` and `rma.uni`, and records the same refs to the same digits, its `library` `metafor-<version>`; near τ² = 0 metafor halves its REML step where the library clips τ² to 0, so values can differ there by about the stopping tolerance.
 
 ## The operant worker
 

@@ -1,20 +1,11 @@
-# `results.json`: the library's name, the rows not pooled, and every value the run recorded,
-# encoded as the stats library's results.py encodes it.
-#
-# `values` is `metacensus.v1.AnalysisReceipt.values`: {"ref": "<step>/<name>", "value": "<decimal>"},
-# or "<step>/<name>/<paperId>" for one study's. `notPooled` holds each row a not_poolable
-# step marked, with its paper and the reason as `AnalysisNotPoolable.Reason` names it.
-# `library` is `AnalysisReceipt.library`: metafor, which computes the numbers, at its version.
-#
-# The same plan and inputs give the same bytes: lists sorted, keys sorted, each value
-# printed in plain decimal notation to SIGNIFICANT_DIGITS significant digits, strings
-# escaped to ASCII, and nothing about the time, host or paths.
+# `results.json`. The same plan and inputs give the same bytes: lists sorted, keys sorted,
+# each value printed in plain decimal notation to SIGNIFICANT_DIGITS significant digits,
+# strings escaped to ASCII, and nothing about the time, host or paths.
 
 SIGNIFICANT_DIGITS <- 12
 
 library_name <- function() paste0("metafor-", as.character(packageVersion("metafor")))
 
-# value in plain decimal notation, rounded to SIGNIFICANT_DIGITS significant digits; an integer as it is.
 decimal <- function(value) {
   if (is.integer(value)) return(as.character(value))
   if (!is.finite(value)) stop(sprintf("cannot record %s", value), call. = FALSE)

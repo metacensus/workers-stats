@@ -8,7 +8,7 @@ Work lands through a branch and a pull request, with CI green before it merges. 
 
 - `sandbox/Dockerfile` builds both images, a target each (`python`, `r`), on library-agents' `sandbox-base`.
 - `stats/` is the stats library and `stats-run`; its `uv.lock` is the Python image's one source of packages.
-- `stats-r/` is R's `stats-run`, on metafor, held to the stats library's by `stats/fixtures` (the bcg plan's `results.json`, and `calls.json`, the calls both take); its `tests/` run in `make test-image KIND=r`.
+- `stats-r/` is R's `stats-run`, on metafor; its `tests/` run in `make test-image KIND=r`.
 - `sandbox/python/build-constraints.txt` pins by hash the tools that build statsmodels' and matplotlib's sdists and the stats package.
 - `cmd/workers/operant` is the operant worker.
 - `scripts/test-image.sh` is `make test-image`.
