@@ -126,6 +126,8 @@ func runE2E(t *testing.T, image string, out *mcv1.AnalysisUpdateRequest) *ran {
 	client := &api.Client{BaseURL: server.URL, TokenFile: token, HTTP: server.Client()}
 
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	// Each command is a docker run, which the testsuite's 3s default cuts off.
+	env.SetTestTimeout(5 * time.Minute)
 	env.SetStartTime(time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))
 	(&Activities{API: client, Rows: ResultRows{API: client}}).Register(env)
 	box := &sandboxDir{image: image, dir: t.TempDir()}
