@@ -45,6 +45,8 @@ const (
 	// noteDroppedChange gates noting the answer continue-as-new cancels, and
 	// a continued run's reading what arrived as it continued.
 	noteDroppedChange = "note-dropped-answer"
+	// explainAboutChange gates appending the finding a message is about.
+	explainAboutChange = "explain-about"
 )
 
 // Conversation is a ConverseSpec workflow, which hands each new member
@@ -160,13 +162,33 @@ func (s *session) hand(ctx workflow.Context, fresh []*mcv1.AnalysisMessage) {
 		}
 	}
 	for _, m := range fresh {
-		in := &operantv1.MessageInput{From: m.GetUserId(), Text: m.GetText()}
+		in := &operantv1.MessageInput{From: m.GetUserId(), Text: m.GetText() + s.explain(ctx, m.GetAbout())}
 		if err := s.answerer.SignalChildWorkflow(ctx, operant.MessageSignalName, in).Get(ctx, nil); err != nil {
 			s.note(ctx, "message not handed on", err)
 			return
 		}
 		s.seen = m.GetSeq()
 	}
+}
+
+// explain is the block of the finding a message is about, or nothing: a
+// read that fails hands the message on without it.
+func (s *session) explain(ctx workflow.Context, about *mcv1.AnalysisMessage_About) string {
+	if about.GetAnalysisId() == "" || workflow.GetVersion(ctx, explainAboutChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		return ""
+	}
+	var analysis *mcv1.Analysis
+	req := &mcv1.AnalysisGetRequest{TopicId: s.spec.GetTopicId(), AnalysisId: about.GetAnalysisId()}
+	if err := workflow.ExecuteActivity(ctx, ReadAnalysisName, req).Get(ctx, &analysis); err != nil {
+		workflow.GetLogger(ctx).Error("analysis not read for a message about it", "error", err)
+		return ""
+	}
+	block, err := explainBlock(analysis, about)
+	if err != nil {
+		workflow.GetLogger(ctx).Error("finding not staged for a message about it", "error", err)
+		return ""
+	}
+	return block
 }
 
 // start runs a new answerer, named for the first seq it answers. Continuing
