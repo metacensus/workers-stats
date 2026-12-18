@@ -407,6 +407,7 @@ func TestAfterAnswer_About(t *testing.T) {
 		messages []*mcv1.AnalysisMessage
 		about    *mcv1.AnalysisMessage_About
 		before   bool
+		listErr  error
 		wantList bool
 		want     *mcv1.AnalysisMessage_About
 	}{
@@ -414,6 +415,9 @@ func TestAfterAnswer_About(t *testing.T) {
 		{name: "success - an empty about is dropped and the newest member message's applies", messages: []*mcv1.AnalysisMessage{member(1, asked)}, about: &mcv1.AnalysisMessage_About{}, wantList: true, want: asked},
 		{name: "success - the model's own about is kept", messages: []*mcv1.AnalysisMessage{member(1, asked)}, about: own, want: own},
 		{name: "success - no member message with an about leaves the reply unchanged", messages: []*mcv1.AnalysisMessage{member(1, nil), member(2, nil)}, wantList: true},
+		{name: "success - an omitted about skips a later message with none", messages: []*mcv1.AnalysisMessage{member(3, asked), member(4, nil)}, wantList: true, want: asked},
+		{name: "success - an omitted about is the later of two messages with one", messages: []*mcv1.AnalysisMessage{member(3, asked), member(4, own)}, wantList: true, want: own},
+		{name: "success - a list that fails posts the reply without an about", listErr: errors.New("down"), wantList: true},
 		{name: "success - an about already answered is not the reply's", messages: []*mcv1.AnalysisMessage{member(1, asked), {Seq: 2, Role: mcv1.AnalysisMessage_Agent}, member(3, nil)}, wantList: true},
 		{name: "success - a run from before answerAboutChange posts the reply as written", messages: []*mcv1.AnalysisMessage{member(1, asked)}, about: &mcv1.AnalysisMessage_About{}, before: true, want: &mcv1.AnalysisMessage_About{}},
 	}
@@ -428,7 +432,7 @@ func TestAfterAnswer_About(t *testing.T) {
 			})
 			register(env, ListMessagesName, func(context.Context, *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
 				listed = true
-				return &mcv1.AnalysisMessageList{Items: tt.messages}, nil
+				return &mcv1.AnalysisMessageList{Items: tt.messages}, tt.listErr
 			})
 			if tt.before {
 				env.OnGetVersion(answerAboutChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)

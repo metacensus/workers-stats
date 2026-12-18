@@ -68,8 +68,7 @@ const planProposalChange = "plan-proposal"
 // RSandbox.
 const planProposalRChange = "plan-proposal-r"
 
-// answerAboutChange gates the reply's about: an empty one is dropped, and an
-// unset one is the newest unanswered member message's.
+// answerAboutChange gates the reply's about.
 const answerAboutChange = "answer-about"
 
 // bounded retries an activity a few times over about a minute.
@@ -216,17 +215,12 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 			}
 		}
 	}
-	if workflow.GetVersion(ctx, answerAboutChange, workflow.DefaultVersion, 1) == 1 {
-		if proto.Size(reply.GetAbout()) == 0 {
-			reply.About = nil
+	if workflow.GetVersion(ctx, answerAboutChange, workflow.DefaultVersion, 1) == 1 && proto.Size(reply.GetAbout()) == 0 {
+		about, err := unansweredAbout(ctx, charter)
+		if err != nil {
+			workflow.GetLogger(ctx).Error("about not read for the reply", "error", err)
 		}
-		if reply.GetAbout() == nil {
-			about, err := unansweredAbout(ctx, charter)
-			if err != nil {
-				return ends(err)
-			}
-			reply.About = about
-		}
+		reply.About = about
 	}
 	err := workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil)
 	var app *temporal.ApplicationError
@@ -242,6 +236,7 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 // unansweredAbout is the about of the newest member message after the last
 // Agent reply that has one, nil when none does.
 func unansweredAbout(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessage_About, error) {
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
 	var list *mcv1.AnalysisMessageList
 	req := &mcv1.AnalysisMessageListRequest{TopicId: charter.GetTopicId(), AnalysisSpecId: charter.GetAnalysisSpecId()}
 	if err := workflow.ExecuteActivity(ctx, ListMessagesName, req).Get(ctx, &list); err != nil {
