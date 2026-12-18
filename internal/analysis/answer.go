@@ -68,6 +68,10 @@ const planProposalChange = "plan-proposal"
 // RSandbox.
 const planProposalRChange = "plan-proposal-r"
 
+// answerAboutChange gates the reply's about: an empty one is dropped, and an
+// unset one is the newest unanswered member message's.
+const answerAboutChange = "answer-about"
+
 // bounded retries an activity a few times over about a minute.
 var bounded = &temporal.RetryPolicy{InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 30 * time.Second, MaximumAttempts: 5}
 
@@ -212,6 +216,18 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 			}
 		}
 	}
+	if workflow.GetVersion(ctx, answerAboutChange, workflow.DefaultVersion, 1) == 1 {
+		if proto.Size(reply.GetAbout()) == 0 {
+			reply.About = nil
+		}
+		if reply.GetAbout() == nil {
+			about, err := unansweredAbout(ctx, charter)
+			if err != nil {
+				return ends(err)
+			}
+			reply.About = about
+		}
+	}
 	err := workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil)
 	var app *temporal.ApplicationError
 	if errors.As(err, &app) && app.Type() == "not_found" && reply.GetAbout().GetAnalysisId() != "" {
@@ -221,6 +237,30 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 		return feedback(app.Message())
 	}
 	return ends(err)
+}
+
+// unansweredAbout is the about of the newest member message after the last
+// Agent reply that has one, nil when none does.
+func unansweredAbout(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessage_About, error) {
+	var list *mcv1.AnalysisMessageList
+	req := &mcv1.AnalysisMessageListRequest{TopicId: charter.GetTopicId(), AnalysisSpecId: charter.GetAnalysisSpecId()}
+	if err := workflow.ExecuteActivity(ctx, ListMessagesName, req).Get(ctx, &list); err != nil {
+		return nil, err
+	}
+	var replied, seq uint32
+	var about *mcv1.AnalysisMessage_About
+	for _, m := range list.GetItems() {
+		switch {
+		case m.GetRole() == mcv1.AnalysisMessage_Agent:
+			replied = max(replied, m.GetSeq())
+		case m.GetRole() == mcv1.AnalysisMessage_Member && m.GetSeq() > seq && proto.Size(m.GetAbout()) > 0:
+			seq, about = m.GetSeq(), m.GetAbout()
+		}
+	}
+	if seq < replied {
+		return nil, nil
+	}
+	return about, nil
 }
 
 // checksProposals reports whether stats-run checks a proposal's plan in

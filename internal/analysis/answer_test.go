@@ -17,6 +17,7 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
@@ -308,6 +309,9 @@ func TestAfterAnswer(t *testing.T) {
 				posted = append(posted, in)
 				return &mcv1.AnalysisMessage{}, tt.replyErr
 			})
+			register(env, ListMessagesName, func(context.Context, *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
+				return &mcv1.AnalysisMessageList{}, nil
+			})
 			register(env, sandboxv1.GetFileActivityName, func(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
 				data, ok := tt.artifacts[in.GetPath()]
 				if !ok && tt.getErr != nil {
@@ -389,4 +393,58 @@ func TestAnswerPrompt_NamesTheStagedRows(t *testing.T) {
 func TestAnswerer_EachSandboxIsToldOfStatsRun(t *testing.T) {
 	require.Contains(t, Answerer(AnswerPythonName, PythonSandbox).Agent.Prompt.Fixed, "stats-run --calls")
 	require.Contains(t, Answerer(AnswerRName, RSandbox).Agent.Prompt.Fixed, "stats-run --calls")
+}
+
+func TestAfterAnswer_About(t *testing.T) {
+	asked := &mcv1.AnalysisMessage_About{AnalysisId: "analysis:1", Step: "s2", Ref: "s2/estimate"}
+	own := &mcv1.AnalysisMessage_About{AnalysisId: "analysis:2"}
+	member := func(seq uint32, about *mcv1.AnalysisMessage_About) *mcv1.AnalysisMessage {
+		return &mcv1.AnalysisMessage{Seq: seq, Role: mcv1.AnalysisMessage_Member, About: about}
+	}
+	agent := &mcv1.AnalysisMessage{Seq: 2, Role: mcv1.AnalysisMessage_Agent}
+	tests := []struct {
+		name     string
+		messages []*mcv1.AnalysisMessage
+		about    *mcv1.AnalysisMessage_About
+		before   bool
+		wantList bool
+		want     *mcv1.AnalysisMessage_About
+	}{
+		{name: "success - an omitted about is the newest member message's", messages: []*mcv1.AnalysisMessage{member(1, nil), agent, member(3, nil), member(4, asked)}, wantList: true, want: asked},
+		{name: "success - an empty about is dropped and the newest member message's applies", messages: []*mcv1.AnalysisMessage{member(1, asked)}, about: &mcv1.AnalysisMessage_About{}, wantList: true, want: asked},
+		{name: "success - the model's own about is kept", messages: []*mcv1.AnalysisMessage{member(1, asked)}, about: own, want: own},
+		{name: "success - no member message with an about leaves the reply unchanged", messages: []*mcv1.AnalysisMessage{member(1, nil), member(2, nil)}, wantList: true},
+		{name: "success - an about already answered is not the reply's", messages: []*mcv1.AnalysisMessage{member(1, asked), {Seq: 2, Role: mcv1.AnalysisMessage_Agent}, member(3, nil)}, wantList: true},
+		{name: "success - a run from before answerAboutChange posts the reply as written", messages: []*mcv1.AnalysisMessage{member(1, asked)}, about: &mcv1.AnalysisMessage_About{}, before: true, want: &mcv1.AnalysisMessage_About{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			var posted []*mcv1.AnalysisMessageReplyRequest
+			var listed bool
+			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisMessageReplyRequest) (*mcv1.AnalysisMessage, error) {
+				posted = append(posted, in)
+				return &mcv1.AnalysisMessage{}, nil
+			})
+			register(env, ListMessagesName, func(context.Context, *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
+				listed = true
+				return &mcv1.AnalysisMessageList{Items: tt.messages}, nil
+			})
+			if tt.before {
+				env.OnGetVersion(answerAboutChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			result := &operant.Result[*mcv1.AnalysisMessageReplyRequest]{Output: &mcv1.AnalysisMessageReplyRequest{Text: "x", About: tt.about}}
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				return afterAnswer(ctx, conversation, result, nil, PythonSandbox)
+			})
+			require.NoError(t, env.GetWorkflowError())
+			require.Len(t, posted, 1)
+			require.Equal(t, tt.wantList, listed)
+			if tt.want == nil {
+				require.Nil(t, posted[0].GetAbout())
+				return
+			}
+			require.True(t, proto.Equal(tt.want, posted[0].GetAbout()), "about %v", posted[0].GetAbout())
+		})
+	}
 }
