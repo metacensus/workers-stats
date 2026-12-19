@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -384,6 +385,145 @@ func TestConverse_MessageAboutAFinding(t *testing.T) {
 				require.Contains(t, handed[0], w)
 			}
 			require.Equal(t, tt.wantRead, reads)
+		})
+	}
+}
+
+func TestConverse_EndsWhenIdle(t *testing.T) {
+	member := func(seq uint32, text string) *mcv1.AnalysisMessage {
+		return &mcv1.AnalysisMessage{Seq: seq, Role: mcv1.AnalysisMessage_Member, UserId: "user:a", Text: text}
+	}
+	tests := []struct {
+		name string
+		// before replays a run from before idleEndChange.
+		before bool
+		// earlier is the conversation the run starts over.
+		earlier []*mcv1.AnalysisMessage
+		// posts are the signalled messages, each at its time.
+		posts []struct {
+			at time.Duration
+			m  *mcv1.AnalysisMessage
+		}
+		// cancelAt cancels the run.
+		cancelAt   time.Duration
+		wantHanded []string
+		// wantEndAt is when the run completes by itself; 0 means it is
+		// cancelled at cancelAt instead.
+		wantEndAt     time.Duration
+		wantCancelled int
+	}{
+		{
+			name: "success - a session idle for idleEnd completes, posts nothing, and cancels its answerer",
+			posts: []struct {
+				at time.Duration
+				m  *mcv1.AnalysisMessage
+			}{{time.Minute, member(1, "why RR?")}},
+			cancelAt:      3 * idleEnd,
+			wantHanded:    []string{"answer-1:why RR?"},
+			wantEndAt:     time.Minute + idleEnd,
+			wantCancelled: 1,
+		},
+		{
+			name: "success - a message just before the end starts the period again",
+			posts: []struct {
+				at time.Duration
+				m  *mcv1.AnalysisMessage
+			}{{time.Minute, member(1, "why RR?")}, {time.Minute + idleEnd - time.Second, member(2, "and OR?")}},
+			cancelAt:      4 * idleEnd,
+			wantHanded:    []string{"answer-1:why RR?", "answer-1:and OR?"},
+			wantEndAt:     time.Minute + 2*idleEnd - time.Second,
+			wantCancelled: 1,
+		},
+		{
+			name:    "success - the next message after an end starts a fresh answerer",
+			earlier: []*mcv1.AnalysisMessage{member(1, "before"), {Seq: 2, Role: mcv1.AnalysisMessage_Agent, Text: "because"}},
+			posts: []struct {
+				at time.Duration
+				m  *mcv1.AnalysisMessage
+			}{{time.Minute, member(3, "and OR?")}},
+			cancelAt:      3 * idleEnd,
+			wantHanded:    []string{"answer-3:and OR?"},
+			wantEndAt:     time.Minute + idleEnd,
+			wantCancelled: 1,
+		},
+		{
+			name:   "success - a run from before the change does not end when idle",
+			before: true,
+			posts: []struct {
+				at time.Duration
+				m  *mcv1.AnalysisMessage
+			}{{time.Minute, member(1, "why RR?")}},
+			cancelAt:      2 * idleEnd,
+			wantHanded:    []string{"answer-1:why RR?"},
+			wantCancelled: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			spec := &mcv1.AnalysisMessageListRequest{TopicId: "topic:bcg", AnalysisSpecId: "analysisspec:bcg"}
+			messages := slices.Clone(tt.earlier)
+			var handed, notes []string
+			cancelled := 0
+			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
+				out := &mcv1.AnalysisMessageList{}
+				for _, m := range messages {
+					if m.GetSeq() > in.GetAfter() {
+						out.Items = append(out.Items, m)
+					}
+				}
+				return out, nil
+			})
+			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisMessageReplyRequest) (*mcv1.AnalysisMessage, error) {
+				notes = append(notes, in.GetText())
+				return &mcv1.AnalysisMessage{}, nil
+			})
+			env.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ *mcv1.AnalysisMessageListRequest) error {
+				id := workflow.GetInfo(ctx).WorkflowExecution.ID
+				id = id[strings.LastIndex(id, "/")+1:]
+				ch := workflow.GetSignalChannel(ctx, operant.MessageSignalName)
+				for {
+					var in *operantv1.MessageInput
+					sel := workflow.NewSelector(ctx)
+					sel.AddReceive(ch, func(c workflow.ReceiveChannel, _ bool) { c.Receive(ctx, &in) })
+					sel.AddReceive(ctx.Done(), func(workflow.ReceiveChannel, bool) {})
+					sel.Select(ctx)
+					if ctx.Err() != nil {
+						cancelled++
+						return ctx.Err()
+					}
+					handed = append(handed, id+":"+in.GetText())
+				}
+			}, workflow.RegisterOptions{Name: AnswerPythonName})
+			Conversation{Name: ConversePythonName, Answerer: AnswerPythonName}.Register(env)
+			if tt.before {
+				env.OnGetVersion(idleEndChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			for _, p := range tt.posts {
+				env.RegisterDelayedCallback(func() {
+					after := uint32(0)
+					if len(messages) > 0 {
+						after = messages[len(messages)-1].GetSeq()
+					}
+					messages = append(messages, p.m)
+					env.SignalWorkflow(MessageSignalName, &mcv1.AnalysisMessageListRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetAnalysisSpecId(), After: after})
+				}, p.at)
+			}
+			env.RegisterDelayedCallback(env.CancelWorkflow, tt.cancelAt)
+			start := env.Now()
+
+			env.ExecuteWorkflow(ConversePythonName, spec)
+
+			require.True(t, env.IsWorkflowCompleted())
+			if tt.wantEndAt > 0 {
+				require.NoError(t, env.GetWorkflowError())
+				require.Equal(t, tt.wantEndAt, env.Now().Sub(start))
+			} else {
+				require.True(t, temporal.IsCanceledError(env.GetWorkflowError()), "%v", env.GetWorkflowError())
+			}
+			require.Equal(t, tt.wantHanded, handed)
+			require.Equal(t, tt.wantCancelled, cancelled)
+			require.Empty(t, notes)
 		})
 	}
 }
