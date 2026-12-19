@@ -122,6 +122,8 @@ func TestAfterAnswer(t *testing.T) {
 		proposal *mcv1.AnalysisMessage_Proposal
 		// unchecked replays a run from before proposals were held to Plan.
 		unchecked bool
+		// unmeasured replays one from before proposalMeasureChange.
+		unmeasured bool
 		// sandbox is the answerer's, PythonSandbox when unset.
 		sandbox string
 		// checked: stats-run checks the proposal's plan and exits with
@@ -253,6 +255,18 @@ func TestAfterAnswer(t *testing.T) {
 			wantFeedback: "the proposal: step s1 of the plan computes the risk ratio, but the measure is set to odds ratio",
 		},
 		{
+			name: "success - a run from before proposals were held to their measure posts one as it did",
+			text: "x",
+			proposal: &mcv1.AnalysisMessage_Proposal{
+				Selection: &mcv1.AnalysisSelection{Measure: mcv1.AnalysisMeasure_OddsRatio},
+				Plan:      effectSizes("risk_ratio"),
+			},
+			unmeasured: true,
+			checked:    true,
+			wantText:   "x",
+			wantPosts:  1,
+		},
+		{
 			name:         "error - a 400 message_invalid is feedback",
 			text:         "x",
 			replyErr:     temporal.NewNonRetryableApplicationError("400 message_invalid: proposal base", "message_invalid", nil),
@@ -350,6 +364,9 @@ func TestAfterAnswer(t *testing.T) {
 			sandboxv1.RegisterCommandsActivities(env, commands)
 			if tt.version != 0 {
 				env.OnGetVersion(planProposalChange, workflow.DefaultVersion, 2).Return(tt.version)
+			}
+			if tt.unmeasured {
+				env.OnGetVersion(proposalMeasureChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
 			if tt.rBefore {
 				env.OnGetVersion(planProposalRChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)

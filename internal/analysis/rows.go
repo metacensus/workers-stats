@@ -67,10 +67,13 @@ func planNamesLeftOut(spec *mcv1.AnalysisSpec) error {
 	return nil
 }
 
-func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, error) {
+func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec, analysisID string) ([]Row, error) {
 	sel := spec.GetSelection()
 	if sel.GetCounts() == nil {
 		return nil, temporal.NewNonRetryableApplicationError("stats-run pools from counts; the selection sets none", "RowsNotCounts", nil)
+	}
+	if err := agrees(spec); err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "SpecRefused", nil)
 	}
 	list := &mcv1.ResultList{}
 	if err := r.API.Call(ctx, "ListResults", &mcv1.ResultListRequest{TopicId: spec.GetTopicId(), RunId: sel.GetRunId()}, list); err != nil {
@@ -84,6 +87,7 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 		}
 	}
 	papers := map[string]map[string][]*mcv1.ResultRow{}
+	fit := &fitting{sel: sel, absent: map[string]int{}}
 	studies := remaining(spec)
 	rows := make([]Row, 0, len(studies))
 	for _, s := range studies {
@@ -104,21 +108,27 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 		}
 		row := Row{RowID: s.GetExposedRowId(), PaperID: s.GetPaperId()}
 		var err error
-		if row.TreatmentEvents, row.TreatmentTotal, err = arm(byKey, "exposed", s.GetExposedRowId(), s.GetPaperId(), sel); err != nil {
+		if row.TreatmentEvents, row.TreatmentTotal, err = arm(byKey, "exposed", s.GetExposedRowId(), s.GetPaperId(), fit); err != nil {
 			return nil, err
 		}
-		if row.ControlEvents, row.ControlTotal, err = arm(byKey, "comparator", s.GetComparatorRowId(), s.GetPaperId(), sel); err != nil {
+		if row.ControlEvents, row.ControlTotal, err = arm(byKey, "comparator", s.GetComparatorRowId(), s.GetPaperId(), fit); err != nil {
 			return nil, err
 		}
 		rows = append(rows, row)
 	}
+	if analysisID != "" && len(fit.absent) > 0 {
+		activity.GetLogger(ctx).Warn("arm rows let through without a value for a clause's field", "analysisId", analysisID, "absent", fit.absent)
+	}
 	return rows, nil
 }
 
-func arm(byKey map[string][]*mcv1.ResultRow, label, key, paper string, sel *mcv1.AnalysisSelection) (events, total uint64, err error) {
-	found := byKey[key]
+func arm(byKey map[string][]*mcv1.ResultRow, label, key, paper string, fit *fitting) (events, total uint64, err error) {
+	sel, found := fit.sel, byKey[key]
 	if len(found) != 1 {
 		return 0, 0, notStudies("%s arm row %s of %s: %d rows at schema %s, not one", label, key, paper, len(found), sel.GetSchemaVersion())
+	}
+	if err = fit.fits(byKey, found[0], label, paper); err != nil {
+		return 0, 0, err
 	}
 	counts := sel.GetCounts()
 	if events, err = integer(found[0], counts.GetEvents(), paper, sel.GetIncludeDerived()); err != nil {
