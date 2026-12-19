@@ -24,7 +24,7 @@ func TestPlan(t *testing.T) {
 		{
 			name:  "error - an input other than the staged rows",
 			spec:  func(s *mcv1.AnalysisSpec) { s.Plan[0].Params[0].Value = "bcg.csv" },
-			error: "step s1 reads bcg.csv",
+			error: "step s1 of the plan reads bcg.csv, which is not the studies' rows",
 		},
 		{
 			name: "error - over the file cap",

@@ -3,6 +3,7 @@ package analysis
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 
@@ -62,29 +63,46 @@ func (a *Activities) ReadSpec(ctx context.Context, in *mcv1.AnalysisSpecGetReque
 // prepare alone names analysisID, so after's reading logs no second line.
 func (a *Activities) ReadRows(ctx context.Context, spec *mcv1.AnalysisSpec, analysisID string) ([]byte, error) {
 	studies := remaining(spec)
-	if len(studies) == 0 && len(spec.GetComparability().GetStudies()) > 0 {
-		return nil, notStudies("no study remains: every study the spec names is left out")
+	switch {
+	case len(spec.GetComparability().GetStudies()) == 0:
+		return nil, notStudies("the spec names no study. Choose the studies to combine")
+	case len(studies) == 0:
+		return nil, notStudies("no study remains: every study the spec names is left out. Keep the studies to combine")
+	case len(spec.GetPlan()) == 0:
+		return nil, notStudies("the plan has no steps. Ask the agent to propose a plan")
+	}
+	papers := map[string]bool{}
+	for _, s := range studies {
+		if papers[s.GetPaperId()] {
+			return nil, notStudies("the spec names more than one study of %s, and an analysis combines one per paper. Keep one of them", s.GetPaperId())
+		}
+		papers[s.GetPaperId()] = true
 	}
 	if err := planNamesLeftOut(spec); err != nil {
-		return nil, err
+		return nil, notStudies("%v", err)
 	}
 	rows, err := a.Rows.Rows(ctx, spec, analysisID)
 	if err != nil {
 		return nil, err
 	}
 	if len(rows) != len(studies) {
-		return nil, notStudies("%d rows for %d studies", len(rows), len(studies))
+		return nil, misread("%d rows for %d studies", len(rows), len(studies))
 	}
 	for i, s := range studies {
 		if rows[i].RowID != s.GetExposedRowId() || rows[i].PaperID != s.GetPaperId() {
-			return nil, notStudies("row %d is %s of %s, not study %s of %s", i, rows[i].RowID, rows[i].PaperID, s.GetExposedRowId(), s.GetPaperId())
+			return nil, misread("row %d is %s of %s, not study %s of %s", i, rows[i].RowID, rows[i].PaperID, s.GetExposedRowId(), s.GetPaperId())
 		}
 	}
 	data, err := RowsCSV(rows)
 	if err != nil {
-		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "TooLarge", nil)
+		return nil, temporal.NewNonRetryableApplicationError(err.Error()+". Leave out some studies", "TooLarge", nil)
 	}
 	return data, nil
+}
+
+// misread refuses rows that are not the studies asked for.
+func misread(format string, args ...any) error {
+	return temporal.NewNonRetryableApplicationError(fmt.Sprintf(format, args...), "RowsMisread", nil)
 }
 
 func (a *Activities) PostAnalysis(ctx context.Context, in *mcv1.AnalysisUpdateRequest) (*mcv1.Analysis, error) {

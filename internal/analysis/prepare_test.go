@@ -1,15 +1,18 @@
 package analysis
 
 import (
-	"cmp"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
@@ -44,47 +47,100 @@ func TestPrepare(t *testing.T) {
 		output     string
 		wantPut    []string
 		wantFail   string
+		wantLog    string // in the one line a fault logs; no line when unset
+		hidden     string // not in the log
 	}{
 		{
 			name:    "success - the plan, rows and checksums staged, and the plan run",
 			wantPut: []string{PlanFile, RowsFile, ChecksumsFile},
 		},
 		{
-			name:  "error - another sandbox's analysis posts Failed",
+			name:  "error - another sandbox's analysis posts a fault",
 			other: true,
 		},
 		{
 			name:       "error - an analysis of revision 0 posts Failed",
 			noRevision: true,
-			wantFail:   "the analysis names no spec revision",
+			wantFail:   notTheSpec,
+			wantLog:    "the analysis names no spec revision",
 		},
 		{
 			name:     "error - a spec read back at another revision posts Failed",
 			readBack: 3,
-			wantFail: "read spec revision 3, not the analysis's 2",
+			wantFail: notTheSpec,
+			wantLog:  "read spec revision 3, not the analysis's 2",
 		},
 		{
 			name:     "error - a plan reading another input posts Failed",
 			spec:     func(s *mcv1.AnalysisSpec) { s.Plan[0].Params[0].Value = "bcg.csv" },
-			wantFail: "step s1 reads bcg.csv; the staged rows are rows.csv",
+			wantFail: "step s1 of the plan reads bcg.csv, which is not the studies' rows. Ask the agent to fix it",
 		},
 		{
-			name:     "error - rows the run cannot use post Failed",
-			rowsErr:  temporal.NewNonRetryableApplicationError("stats-run pools from counts; the selection sets none", "RowsNotCounts", nil),
-			wantFail: "stats-run pools from counts; the selection sets none",
+			name:     "error - rows the run cannot use post Failed with what to change",
+			rowsErr:  notStudies("the spec names no study. Choose the studies to combine"),
+			wantFail: "the spec names no study. Choose the studies to combine",
 		},
 		{
-			name:     "error - a plan the runner refuses posts Failed with its output",
+			name:     "error - rows read wrong post a fault",
+			rowsErr:  misread("13 rows for 12 studies"),
+			wantFail: notTheSpec,
+			wantLog:  "13 rows for 12 studies",
+		},
+		{
+			name:     "error - rows the API refuses post a fault",
+			rowsErr:  temporal.NewNonRetryableApplicationError("403 not_admitted: no", "not_admitted", nil),
+			wantFail: notTheSpec,
+			wantLog:  "403 not_admitted: no",
+		},
+		{
+			name:     "error - a message past what a member reads is cut",
+			rowsErr:  notStudies("%s", strings.Repeat("é", postedMax)),
+			wantFail: strings.Repeat("é", postedMax/2) + "…",
+		},
+		{
+			name:     "error - a step the runner refuses posts Failed naming it",
 			exit:     1,
+			output:   "stats-run: step 's5': pooling needs at least 2 studies, got 1\n" + footer,
 			wantPut:  []string{PlanFile, RowsFile, ChecksumsFile},
-			wantFail: "stats-run refused the plan:\nstats-run: no",
+			wantFail: "step s5 of the plan can't run: pooling needs at least 2 studies, got 1. Ask the agent to fix it",
 		},
 		{
-			name:     "error - a long refusal keeps its last 4 KiB",
+			name:     "error - a step refused in one of its parameters is named",
 			exit:     1,
-			output:   strings.Repeat("x", 5000) + strings.Repeat("y", errorTail-1),
+			output:   "stats-run: step 's5'.params[0].name: want a non-empty string, got null\n" + footer,
 			wantPut:  []string{PlanFile, RowsFile, ChecksumsFile},
-			wantFail: "stats-run refused the plan:\n…x" + strings.Repeat("y", errorTail-1),
+			wantFail: "step s5 of the plan can't run: params[0].name: want a non-empty string, got null. Ask the agent to fix it",
+		},
+		{
+			name:     "error - a step whose key is refused is named by its place",
+			exit:     1,
+			output:   "stats-run: plan[2].step: 's1' repeats an earlier step's key\n" + footer,
+			wantPut:  []string{PlanFile, RowsFile, ChecksumsFile},
+			wantFail: "step number 3 of the plan can't run: step: 's1' repeats an earlier step's key. Ask the agent to fix it",
+		},
+		{
+			name:     "error - a long refusal is cut and still says what to do",
+			exit:     1,
+			output:   "stats-run: step 's5': " + strings.Repeat("x", 5000) + "\n" + footer,
+			wantPut:  []string{PlanFile, RowsFile, ChecksumsFile},
+			wantFail: "step s5 of the plan can't run: " + strings.Repeat("x", reasonMax-len("step s5 of the plan can't run: ")) + "…. Ask the agent to fix it",
+		},
+		{
+			name:     "error - a refusal of the staged rows posts a fault, and logs none of what it quotes",
+			exit:     1,
+			output:   "stats-run: input rows.csv line 3 column 'control_events': '7.5' is not a count\n" + footer,
+			wantPut:  []string{PlanFile, RowsFile, ChecksumsFile},
+			wantFail: notTheSpec,
+			wantLog:  "input rows.csv line 3 column '…' is not a count",
+			hidden:   "7.5",
+		},
+		{
+			name:     "error - a runner that dies mid-step posts a fault with its exit",
+			exit:     137,
+			output:   "stats-run: step 's5': half a line\n" + footer,
+			wantPut:  []string{PlanFile, RowsFile, ChecksumsFile},
+			wantFail: notTheSpec,
+			wantLog:  "exit:137",
 		},
 	}
 	analyzers := []struct {
@@ -98,11 +154,14 @@ func TestPrepare(t *testing.T) {
 	for _, a := range analyzers {
 		for _, tt := range tests {
 			t.Run(a.name+"/"+tt.name, func(t *testing.T) {
-				kind, wantFail := a.kind, tt.wantFail
+				kind, wantFail, wantLog := a.kind, tt.wantFail, tt.wantLog
 				if tt.other {
-					kind, wantFail = a.other, a.refusal
+					kind, wantFail, wantLog = a.other, notTheSpec, a.refusal
 				}
-				env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+				var logged bytes.Buffer
+				suite := &testsuite.WorkflowTestSuite{}
+				suite.SetLogger(log.NewStructuredLogger(slog.New(slog.NewJSONHandler(&logged, nil))))
+				env := suite.NewTestWorkflowEnvironment()
 				got := &prepared{put: map[string][]byte{}}
 				spec := fixtureSpec(t)
 				if tt.spec != nil {
@@ -113,7 +172,6 @@ func TestPrepare(t *testing.T) {
 				if tt.noRevision {
 					revision = 0
 				}
-				output := cmp.Or(tt.output, "stats-run: no")
 				register(env, ReadAnalysisName, func(_ context.Context, in *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
 					return &mcv1.Analysis{Id: in.GetAnalysisId(), TopicId: in.GetTopicId(), AnalysisSpecId: spec.GetId(), SpecRevision: revision, Sandbox: kind}, nil
 				})
@@ -142,7 +200,7 @@ func TestPrepare(t *testing.T) {
 				sandboxv1.RegisterCommandsActivities(env, commands)
 				if tt.wantPut != nil {
 					commands.EXPECT().Run(mock.Anything, mock.MatchedBy(func(in *sandboxv1.RunInput) bool { return in.GetArgs().GetCommand() == runPlan })).
-						Return(&sandboxv1.RunResult{State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: tt.exit}, Output: output}, nil).Once()
+						Return(&sandboxv1.RunResult{State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: tt.exit}, Output: tt.output}, nil).Once()
 				}
 
 				env.ExecuteWorkflow(func(ctx workflow.Context) error { return a.prepare(ctx, charter, sandbox) })
@@ -153,6 +211,7 @@ func TestPrepare(t *testing.T) {
 					require.Equal(t, string(rows), string(got.put[RowsFile]))
 					require.Equal(t, string(Checksums(map[string][]byte{PlanFile: got.put[PlanFile], RowsFile: rows})), string(got.put[ChecksumsFile]))
 				}
+				requireFault(t, logged.String(), wantLog, tt.hidden)
 				if wantFail == "" {
 					require.NoError(t, err)
 					require.Empty(t, got.posted)
@@ -166,6 +225,33 @@ func TestPrepare(t *testing.T) {
 				require.True(t, proto.Equal(want, got.posted[0]), "posted %v", got.posted[0])
 			})
 		}
+	}
+}
+
+// footer is the status line a sandbox ends a command's output with.
+const footer = "[exited 1 after 400ms; cwd /workspace]"
+
+// requireFault holds the log to one fault of analysis:1, whose detail names
+// want and not hidden; to none when want is unset.
+func requireFault(t *testing.T, logged, want, hidden string) {
+	t.Helper()
+	var details []string
+	for line := range strings.Lines(logged) {
+		var entry map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &entry))
+		if detail, ok := entry["detail"].(string); ok {
+			require.Equal(t, "analysis:1", entry["analysisId"])
+			details = append(details, detail)
+		}
+	}
+	if want == "" {
+		require.Empty(t, details)
+		return
+	}
+	require.Len(t, details, 1)
+	require.Contains(t, details[0], want)
+	if hidden != "" {
+		require.NotContains(t, details[0], hidden)
 	}
 }
 

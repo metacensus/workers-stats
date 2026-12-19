@@ -16,6 +16,7 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 	"github.com/metacensus/workers-stats/internal/api"
 )
@@ -44,13 +45,13 @@ func TestReadRows(t *testing.T) {
 			name:  "error - every study left out, and no row read",
 			spec:  exclude(papers...),
 			rows:  unread,
-			error: "every study the spec names is left out",
+			error: "no study remains: every study the spec names is left out. Keep the studies to combine",
 		},
 		{
 			name:  "error - a plan step naming a left-out study's row",
 			spec:  exclude("tpt-madras-1980"),
 			rows:  unread,
-			error: "step s8 marks row bcg-08 as not poolable, but the spec leaves out its study, tpt-madras-1980",
+			error: "step s8 of the plan marks row bcg-08 as not poolable, but the spec leaves out its study, tpt-madras-1980. Remove the mark, or keep the study",
 		},
 		{name: "success - one row per study", rows: first(13), want: 13},
 		{name: "success - no row for an excluded paper's study", spec: exclude("comstock-1976"), rows: first(12), want: 12},
@@ -65,9 +66,35 @@ func TestReadRows(t *testing.T) {
 			want: 11,
 		},
 		{
-			name: "success - a spec that names no study leaves none out",
-			spec: func(s *mcv1.AnalysisSpec) { s.Comparability.Studies = nil },
-			rows: first(0),
+			name:  "error - a spec that names no study, and no row read",
+			spec:  func(s *mcv1.AnalysisSpec) { s.Comparability.Studies = nil },
+			rows:  unread,
+			error: "the spec names no study. Choose the studies to combine",
+		},
+		{
+			name:  "error - a plan of no steps, and no row read",
+			spec:  func(s *mcv1.AnalysisSpec) { s.Plan = nil },
+			rows:  unread,
+			error: "the plan has no steps. Ask the agent to propose a plan",
+		},
+		{
+			name: "error - two studies of one paper, and no row read",
+			spec: func(s *mcv1.AnalysisSpec) {
+				s.Comparability.Studies[1].PaperId = s.Comparability.Studies[0].PaperId
+			},
+			rows:  unread,
+			error: "the spec names more than one study of aronson-1948, and an analysis combines one per paper. Keep one of them",
+		},
+		{
+			name: "error - more rows than an analysis holds",
+			rows: func(r []Row) ([]Row, error) {
+				r[0].RowID = strings.Repeat("x", handle.MaxFileBytes)
+				return r, nil
+			},
+			spec: func(s *mcv1.AnalysisSpec) {
+				s.Comparability.Studies[0].ExposedRowId = strings.Repeat("x", handle.MaxFileBytes)
+			},
+			error: "over the 1048576 an analysis can hold. Leave out some studies",
 		},
 		{name: "error - a left-out study's row", spec: exclude("comstock-1976"), rows: first(13), error: "13 rows for 12 studies"},
 		{name: "error - a study without its row", rows: func(r []Row) ([]Row, error) { return r[1:], nil }, error: "12 rows for 13 studies"},

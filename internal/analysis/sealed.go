@@ -48,5 +48,5 @@ func failUnsealed(ctx workflow.Context, raw converter.RawValue, err error) error
 		return err
 	}
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
-	return fail(ctx, charter, "the stats sandbox is not sealed: "+reason)
+	return fault(ctx, charter, "the stats sandbox is not sealed: "+reason)
 }

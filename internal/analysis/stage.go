@@ -45,7 +45,7 @@ func Plan(plan []*mcv1.AnalysisStep) ([]byte, error) {
 		if s.GetCall() == "effect_sizes" {
 			for _, p := range s.GetParams() {
 				if p.GetName() == "input" && p.GetValue() != rowsInput {
-					return nil, fmt.Errorf("step %s reads %s; the staged rows are %s", s.GetStep(), p.GetValue(), rowsInput)
+					return nil, fmt.Errorf("step %s of the plan reads %s, which is not the studies' rows", s.GetStep(), p.GetValue())
 				}
 			}
 		}
@@ -64,7 +64,7 @@ func Plan(plan []*mcv1.AnalysisStep) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return sized(PlanFile, append(out, '\n'))
+	return sized("the plan", append(out, '\n'))
 }
 
 // RowsCSV is rows in stats-run's columns, one study each, in the spec's
@@ -79,7 +79,7 @@ func RowsCSV(rows []Row) ([]byte, error) {
 	if err := w.WriteAll(records); err != nil {
 		return nil, err
 	}
-	return sized(RowsFile, out.Bytes())
+	return sized("the table of studies", out.Bytes())
 }
 
 // Checksums is sha256sum's check file for files, by path.
@@ -91,9 +91,9 @@ func Checksums(files map[string][]byte) []byte {
 	return out.Bytes()
 }
 
-func sized(path string, data []byte) ([]byte, error) {
+func sized(what string, data []byte) ([]byte, error) {
 	if len(data) > handle.MaxFileBytes {
-		return nil, fmt.Errorf("%s is %d bytes, over the %d a sandbox file holds", path, len(data), handle.MaxFileBytes)
+		return nil, fmt.Errorf("%s is %d bytes, over the %d an analysis can hold", what, len(data), handle.MaxFileBytes)
 	}
 	return data, nil
 }

@@ -124,6 +124,8 @@ func TestAfterAnswer(t *testing.T) {
 		unchecked bool
 		// unmeasured replays one from before proposalMeasureChange.
 		unmeasured bool
+		// unkept replays one from before proposalLeftOutChange.
+		unkept bool
 		// sandbox is the answerer's, PythonSandbox when unset.
 		sandbox string
 		// checked: stats-run checks the proposal's plan and exits with
@@ -243,7 +245,7 @@ func TestAfterAnswer(t *testing.T) {
 			proposal: &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{
 				Step: "s1", Call: "effect_sizes", Params: []*mcv1.AnalysisStep_Param{{Name: "input", Value: "studies.csv"}},
 			}}},
-			wantFeedback: "step s1 reads studies.csv; the staged rows are " + rowsInput,
+			wantFeedback: "step s1 of the plan reads studies.csv, which is not the studies' rows. An effect_sizes step reads " + rowsInput,
 		},
 		{
 			name: "error - a proposal whose plan computes another measure than its selection's is feedback",
@@ -265,6 +267,35 @@ func TestAfterAnswer(t *testing.T) {
 			checked:    true,
 			wantText:   "x",
 			wantPosts:  1,
+		},
+		{
+			name:         "error - a proposal whose plan marks an excluded study's row is feedback",
+			text:         "x",
+			proposal:     marking(exclude("paper-a")),
+			wantFeedback: "the proposal: step s2 of the plan marks row a-exp as not poolable, but the spec leaves out its study, paper-a",
+		},
+		{
+			name:         "error - a proposal whose plan marks the row of an overlap's dropped paper is feedback",
+			text:         "x",
+			proposal:     marking(overlap("paper-b", "paper-a")),
+			wantFeedback: "the proposal: step s2 of the plan marks row a-exp as not poolable, but the spec leaves out its study, paper-a",
+		},
+		{
+			name:      "success - a proposal whose plan marks a study it keeps posts",
+			text:      "x",
+			proposal:  marking(overlap("paper-a", "paper-b")),
+			checked:   true,
+			wantText:  "x",
+			wantPosts: 1,
+		},
+		{
+			name:      "success - a run from before proposals were held to the studies they keep posts one as it did",
+			text:      "x",
+			proposal:  marking(exclude("paper-a")),
+			unkept:    true,
+			checked:   true,
+			wantText:  "x",
+			wantPosts: 1,
 		},
 		{
 			name:         "error - a 400 message_invalid is feedback",
@@ -368,6 +399,9 @@ func TestAfterAnswer(t *testing.T) {
 			if tt.unmeasured {
 				env.OnGetVersion(proposalMeasureChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
+			if tt.unkept {
+				env.OnGetVersion(proposalLeftOutChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 			if tt.rBefore {
 				env.OnGetVersion(planProposalRChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
@@ -408,6 +442,19 @@ func TestAfterAnswer(t *testing.T) {
 				require.Equal(t, tt.wantText, posted[0].GetText())
 			}
 		})
+	}
+}
+
+// marking proposes countsSpec, changed by leave, with a plan that marks
+// paper-a's row as not poolable.
+func marking(leave func(*mcv1.AnalysisSpec)) *mcv1.AnalysisMessage_Proposal {
+	spec := countsSpec()
+	leave(spec)
+	return &mcv1.AnalysisMessage_Proposal{
+		Selection: spec.GetSelection(), Comparability: spec.GetComparability(),
+		Plan: append(effectSizes("risk_ratio"), &mcv1.AnalysisStep{Step: "s2", Call: "not_poolable", Params: []*mcv1.AnalysisStep_Param{
+			{Name: "effect_sizes", Value: "s1"}, {Name: "reason", Value: "declined"}, {Name: "row", Value: "a-exp"},
+		}}),
 	}
 }
 
