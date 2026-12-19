@@ -43,7 +43,7 @@ func TestE2E(t *testing.T) {
 	}
 
 	t.Run("success - the fixture's findings post Complete, every reference and cell resolving", func(t *testing.T) {
-		got := runE2E(t, image, findings())
+		got := runE2E(t, image, findings(), nil)
 		require.NoError(t, got.err)
 		require.Len(t, got.posted, 1)
 		post := got.posted[0]
@@ -66,6 +66,25 @@ func TestE2E(t *testing.T) {
 		}
 		require.Equal(t, string(read(t, "results.json")), string(got.results))
 	})
+
+	unlisted := func(s *mcv1.AnalysisSpec) { s.Comparability.Studies = s.Comparability.Studies[:12] }
+	for _, tt := range []struct {
+		name  string
+		leave func(*mcv1.AnalysisSpec)
+	}{
+		{"success - an excluded study leaves the estimate of the rest alone", exclude("comstock-1976")},
+		{"success - an overlap's dropped study leaves the estimate of the rest alone", overlap("comstock-1974", "comstock-1976")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, rest := runE2E(t, image, findings(), tt.leave), runE2E(t, image, findings(), unlisted)
+			require.NoError(t, got.err)
+			require.NoError(t, rest.err)
+			require.Equal(t, string(rest.results), string(got.results))
+			require.Len(t, got.posted, 1)
+			require.Len(t, rest.posted, 1)
+			require.True(t, proto.Equal(rest.posted[0], got.posted[0]), "posted %v", got.posted[0])
+		})
+	}
 
 	tests := []struct {
 		name     string
@@ -92,7 +111,7 @@ func TestE2E(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			out := findings()
 			tt.change(out)
-			got := runE2E(t, image, out)
+			got := runE2E(t, image, out, nil)
 			var app *temporal.ApplicationError
 			require.ErrorAs(t, got.err, &app)
 			require.True(t, app.NonRetryable())
@@ -111,9 +130,12 @@ type ran struct {
 	err     error
 }
 
-func runE2E(t *testing.T, image string, out *mcv1.AnalysisUpdateRequest) *ran {
+func runE2E(t *testing.T, image string, out *mcv1.AnalysisUpdateRequest, change func(*mcv1.AnalysisSpec)) *ran {
 	t.Helper()
 	spec := fixtureSpec(t)
+	if change != nil {
+		change(spec)
+	}
 	spec.Selection.RunId, spec.Selection.SchemaVersion = "run:1", "v1"
 	fake := &fakeAPI{t: t, spec: spec, results: map[string]*mcv1.Result{}}
 	for _, r := range fixtureRows(t) {

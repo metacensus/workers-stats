@@ -3,6 +3,7 @@ package analysis
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,12 +22,49 @@ type ResultRows struct {
 	API *api.Client
 }
 
-// readingRows is ReadRows' options: it reads every study paper's results,
+// readingRows is ReadRows' options: it reads every remaining study's results,
 // heartbeating after each call, which may take the API client's whole minute.
 func readingRows(ctx workflow.Context) workflow.Context {
 	opts := workflow.GetActivityOptions(ctx)
 	opts.StartToCloseTimeout, opts.HeartbeatTimeout, opts.RetryPolicy = 5*time.Minute, 2*time.Minute, bounded
 	return workflow.WithActivityOptions(ctx, opts)
+}
+
+// remaining is the studies a spec combines: those whose paper it neither
+// excludes nor drops for an overlap. Its studies may still list either.
+func remaining(spec *mcv1.AnalysisSpec) []*mcv1.AnalysisComparability_Study {
+	c := spec.GetComparability()
+	leftOut := map[string]bool{}
+	for _, e := range c.GetExclusions() {
+		leftOut[e.GetPaperId()] = true
+	}
+	for _, o := range c.GetOverlaps() {
+		leftOut[o.GetDroppedPaperId()] = true
+	}
+	return slices.DeleteFunc(slices.Clone(c.GetStudies()), func(s *mcv1.AnalysisComparability_Study) bool { return leftOut[s.GetPaperId()] })
+}
+
+// planNamesLeftOut refuses a plan step that marks a left-out study's row as
+// not poolable.
+func planNamesLeftOut(spec *mcv1.AnalysisSpec) error {
+	papers := map[string]string{}
+	for _, s := range spec.GetComparability().GetStudies() {
+		papers[s.GetExposedRowId()] = s.GetPaperId()
+	}
+	for _, s := range remaining(spec) {
+		delete(papers, s.GetExposedRowId())
+	}
+	for _, step := range spec.GetPlan() {
+		if step.GetCall() != "not_poolable" {
+			continue
+		}
+		for _, p := range step.GetParams() {
+			if paper, leftOut := papers[p.GetValue()]; leftOut && p.GetName() == "row" {
+				return notStudies("step %s marks row %s as not poolable, but the spec leaves out its study, %s", step.GetStep(), p.GetValue(), paper)
+			}
+		}
+	}
+	return nil
 }
 
 func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, error) {
@@ -46,7 +84,7 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 		}
 	}
 	papers := map[string]map[string][]*mcv1.ResultRow{}
-	studies := spec.GetComparability().GetStudies()
+	studies := remaining(spec)
 	rows := make([]Row, 0, len(studies))
 	for _, s := range studies {
 		byKey, read := papers[s.GetPaperId()]

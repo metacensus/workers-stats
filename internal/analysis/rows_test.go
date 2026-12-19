@@ -107,6 +107,18 @@ func TestResultRows_Rows(t *testing.T) {
 			want:    want,
 		},
 		{
+			name:    "success - an excluded paper's study gives no row, its faulty value unread",
+			spec:    exclude("paper-a"),
+			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[0].Values[0] = number("2.5") },
+			want:    want[1:],
+		},
+		{
+			name:    "success - an overlap's dropped paper's study gives no row, its faulty value unread",
+			spec:    overlap("paper-b", "paper-a"),
+			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[0].Values[0] = number("2.5") },
+			want:    want[1:],
+		},
+		{
 			name:    "error - an arm row not in the results",
 			results: func(r map[string][]*mcv1.Result) { r["paper-b"][0].Rows = r["paper-b"][0].Rows[:2] },
 			kind:    "RowsNotStudies",
@@ -295,7 +307,11 @@ func TestResultRows_Rows(t *testing.T) {
 				require.NoError(t, val.Get(&got))
 				require.Equal(t, tt.want, got)
 				require.Equal(t, 1, lists)
-				require.ElementsMatch(t, []string{"result:a", "result:b"}, gets)
+				var fetched []string
+				for _, row := range tt.want {
+					fetched = append(fetched, strings.Replace(row.PaperID, "paper-", "result:", 1))
+				}
+				require.ElementsMatch(t, fetched, gets)
 				return
 			}
 			require.ErrorContains(t, err, tt.error)
