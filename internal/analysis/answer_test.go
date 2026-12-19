@@ -244,6 +244,15 @@ func TestAfterAnswer(t *testing.T) {
 			wantFeedback: "step s1 reads studies.csv; the staged rows are " + rowsInput,
 		},
 		{
+			name: "error - a proposal whose plan computes another measure than its selection's is feedback",
+			text: "x",
+			proposal: &mcv1.AnalysisMessage_Proposal{
+				Selection: &mcv1.AnalysisSelection{Measure: mcv1.AnalysisMeasure_OddsRatio},
+				Plan:      effectSizes("risk_ratio"),
+			},
+			wantFeedback: "the proposal: step s1 of the plan computes the risk ratio, but the measure is set to odds ratio",
+		},
+		{
 			name:         "error - a 400 message_invalid is feedback",
 			text:         "x",
 			replyErr:     temporal.NewNonRetryableApplicationError("400 message_invalid: proposal base", "message_invalid", nil),

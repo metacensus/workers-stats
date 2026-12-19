@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -49,7 +50,8 @@ func TestE2E(t *testing.T) {
 		post := got.posted[0]
 		require.Equal(t, mcv1.Analysis_Complete, post.GetStatus())
 
-		results := fixtureResults(t)
+		results, err := ParseResults(got.results)
+		require.NoError(t, err)
 		receipt := post.GetReceipt()
 		require.Equal(t, Receipt(read(t, "inputs/bcg.csv"), results, 2, time.Time{}).GetManifest(), receipt.GetManifest())
 		require.Equal(t, results.Library, receipt.GetLibrary())
@@ -64,7 +66,12 @@ func TestE2E(t *testing.T) {
 		for _, ref := range refsOf(post) {
 			require.Contains(t, values, ref)
 		}
-		require.Equal(t, string(read(t, "results.json")), string(got.results))
+		// s1 to s6 are the fixture's own risk-ratio steps.
+		for _, v := range fixtureResults(t).Values {
+			if step, _, _ := strings.Cut(v.Ref, "/"); slices.Contains([]string{"s1", "s2", "s3", "s4", "s5", "s6"}, step) {
+				require.Equal(t, v.Value, values[v.Ref], v.Ref)
+			}
+		}
 	})
 
 	unlisted := func(s *mcv1.AnalysisSpec) { s.Comparability.Studies = s.Comparability.Studies[:12] }
@@ -136,7 +143,17 @@ func runE2E(t *testing.T, image string, out *mcv1.AnalysisUpdateRequest, change 
 	if change != nil {
 		change(spec)
 	}
-	spec.Selection.RunId, spec.Selection.SchemaVersion = "run:1", "v1"
+	sel := spec.Selection
+	sel.RunId, sel.SchemaVersion = "run:1", "v1"
+	sel.Outcome, sel.Exposure, sel.Comparator = keepIn("outcome", "tuberculosis"), keepIn("group", "vaccinated"), keepIn("group", "unvaccinated")
+	// The fixture's s7 computes odds ratios, which a risk-ratio spec may not.
+	for _, step := range spec.Plan {
+		for _, p := range step.GetParams() {
+			if p.GetName() == "measure" {
+				p.Value = "risk_ratio"
+			}
+		}
+	}
 	fake := &fakeAPI{t: t, spec: spec, results: map[string]*mcv1.Result{}}
 	for _, r := range fixtureRows(t) {
 		fake.add(r)
@@ -189,17 +206,15 @@ type fakeAPI struct {
 }
 
 func (f *fakeAPI) add(r Row) {
-	arm := func(key string, events, total uint64) *mcv1.ResultRow {
-		cell := func(field string, n uint64) *mcv1.ResultCell {
-			return &mcv1.ResultCell{Field: field, EvidenceKeys: []string{"e1"}, Values: []*mcv1.Value{{Kind: mcv1.Value_Number, Number: count(n)}}}
-		}
-		return &mcv1.ResultRow{Entity: "arm", Key: key, Cells: []*mcv1.ResultCell{cell("n_events", events), cell("n_total", total)}}
+	study := studyRow(r.RowID+"-study", "tuberculosis")
+	arm := func(key, group string, events, total uint64) *mcv1.ResultRow {
+		return armRow(key, study.GetKey(), group, number(count(events)), number(count(total)))
 	}
 	id := "result:" + r.PaperID
 	f.results[id] = &mcv1.Result{
 		Id: id, TopicId: f.spec.GetTopicId(), RunId: f.spec.GetSelection().GetRunId(), PaperId: r.PaperID,
 		SchemaVersion: f.spec.GetSelection().GetSchemaVersion(),
-		Rows:          []*mcv1.ResultRow{arm(r.RowID, r.TreatmentEvents, r.TreatmentTotal), arm(r.RowID+"-c", r.ControlEvents, r.ControlTotal)},
+		Rows:          []*mcv1.ResultRow{study, arm(r.RowID, "vaccinated", r.TreatmentEvents, r.TreatmentTotal), arm(r.RowID+"-c", "unvaccinated", r.ControlEvents, r.ControlTotal)},
 	}
 }
 
