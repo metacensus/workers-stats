@@ -22,7 +22,7 @@ import (
 func TestConverse(t *testing.T) {
 	const callModel = "agent.v1.CallModel"
 	leaseTimeout := temporal.NewNonRetryableApplicationError("sandbox lease timed out", "SandboxLeaseTimeout", nil)
-	spec := &mcv1.AnalysisMessageListRequest{TopicId: "topic:bcg", AnalysisSpecId: "analysisspec:bcg"}
+	spec := &mcv1.AnalysisChatMessageListRequest{TopicId: "topic:bcg", AnalysisSpecId: "analysisspec:bcg"}
 	tests := []struct {
 		name string
 		// failErr ends the first answerer on its first message, through a
@@ -62,13 +62,13 @@ func TestConverse(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			// The conversation: seq 1 an earlier member message, then the
 			// agent's, then new member messages each signalled.
-			messages := []*mcv1.AnalysisMessage{
-				{Seq: 1, Role: mcv1.AnalysisMessage_Member, UserId: "user:a", Text: "before"},
+			messages := []*mcv1.AnalysisChatMessage{
+				{Seq: 1, Role: mcv1.AnalysisChatMessage_Member, UserId: "user:a", Text: "before"},
 			}
 			var handed, notes []string
-			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
+			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
 				require.Equal(t, spec.GetAnalysisSpecId(), in.GetAnalysisSpecId())
-				out := &mcv1.AnalysisMessageList{}
+				out := &mcv1.AnalysisChatMessageList{}
 				for _, m := range messages {
 					if m.GetSeq() > in.GetAfter() {
 						out.Items = append(out.Items, m)
@@ -76,13 +76,13 @@ func TestConverse(t *testing.T) {
 				}
 				return out, nil
 			})
-			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisMessageReplyRequest) (*mcv1.AnalysisMessage, error) {
+			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
 				notes = append(notes, in.GetText())
-				return &mcv1.AnalysisMessage{}, tt.replyErr
+				return &mcv1.AnalysisChatMessage{}, tt.replyErr
 			})
 			register(env, callModel, func(context.Context) error { return tt.failErr })
 			started := 0
-			env.RegisterWorkflowWithOptions(func(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest) error {
+			env.RegisterWorkflowWithOptions(func(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest) error {
 				require.Equal(t, spec.GetAnalysisSpecId(), charter.GetAnalysisSpecId())
 				started++
 				fail := tt.failErr != nil && started == 1
@@ -107,22 +107,22 @@ func TestConverse(t *testing.T) {
 			}, workflow.RegisterOptions{Name: AnswerPythonName})
 			Conversation{Name: ConversePythonName, Answerer: AnswerPythonName}.Register(env)
 
-			post := func(at time.Duration, m ...*mcv1.AnalysisMessage) {
+			post := func(at time.Duration, m ...*mcv1.AnalysisChatMessage) {
 				env.RegisterDelayedCallback(func() {
 					after := messages[len(messages)-1].GetSeq()
 					messages = append(messages, m...)
-					env.SignalWorkflow(MessageSignalName, &mcv1.AnalysisMessageListRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetAnalysisSpecId(), After: after})
+					env.SignalWorkflow(MessageSignalName, &mcv1.AnalysisChatMessageListRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetAnalysisSpecId(), After: after})
 				}, at)
 			}
-			post(time.Minute, &mcv1.AnalysisMessage{Seq: 2, Role: mcv1.AnalysisMessage_Member, UserId: "user:a", Text: "why RR?"})
+			post(time.Minute, &mcv1.AnalysisChatMessage{Seq: 2, Role: mcv1.AnalysisChatMessage_Member, UserId: "user:a", Text: "why RR?"})
 			// An agent's reply is never handed on; a message signalled
 			// twice is handed once.
-			post(2*time.Minute, &mcv1.AnalysisMessage{Seq: 3, Role: mcv1.AnalysisMessage_Agent, Text: "because"},
-				&mcv1.AnalysisMessage{Seq: 4, Role: mcv1.AnalysisMessage_Member, UserId: "user:b", Text: "and OR?"})
+			post(2*time.Minute, &mcv1.AnalysisChatMessage{Seq: 3, Role: mcv1.AnalysisChatMessage_Agent, Text: "because"},
+				&mcv1.AnalysisChatMessage{Seq: 4, Role: mcv1.AnalysisChatMessage_Member, UserId: "user:b", Text: "and OR?"})
 			env.RegisterDelayedCallback(func() {
-				env.SignalWorkflow(MessageSignalName, &mcv1.AnalysisMessageListRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetAnalysisSpecId(), After: 3})
+				env.SignalWorkflow(MessageSignalName, &mcv1.AnalysisChatMessageListRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetAnalysisSpecId(), After: 3})
 			}, 3*time.Minute)
-			post(4*time.Minute, &mcv1.AnalysisMessage{Seq: 5, Role: mcv1.AnalysisMessage_Member, UserId: "user:a", Text: "thanks"})
+			post(4*time.Minute, &mcv1.AnalysisChatMessage{Seq: 5, Role: mcv1.AnalysisChatMessage_Member, UserId: "user:a", Text: "thanks"})
 			env.RegisterDelayedCallback(env.CancelWorkflow, 5*time.Minute)
 
 			env.ExecuteWorkflow(ConversePythonName, spec)
@@ -148,11 +148,11 @@ func TestConverse_ContinuesAsNew(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			spec := &mcv1.AnalysisMessageListRequest{TopicId: "topic:bcg", AnalysisSpecId: "analysisspec:bcg"}
-			var messages []*mcv1.AnalysisMessage
+			spec := &mcv1.AnalysisChatMessageListRequest{TopicId: "topic:bcg", AnalysisSpecId: "analysisspec:bcg"}
+			var messages []*mcv1.AnalysisChatMessage
 			var notes []string
-			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
-				out := &mcv1.AnalysisMessageList{}
+			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
+				out := &mcv1.AnalysisChatMessageList{}
 				for _, m := range messages {
 					if m.GetSeq() > in.GetAfter() {
 						out.Items = append(out.Items, m)
@@ -160,24 +160,24 @@ func TestConverse_ContinuesAsNew(t *testing.T) {
 				}
 				return out, nil
 			})
-			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisMessageReplyRequest) (*mcv1.AnalysisMessage, error) {
+			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
 				notes = append(notes, in.GetText())
-				return &mcv1.AnalysisMessage{}, nil
+				return &mcv1.AnalysisChatMessage{}, nil
 			})
-			env.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ *mcv1.AnalysisMessageListRequest) error {
+			env.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ *mcv1.AnalysisChatMessageListRequest) error {
 				return workflow.Await(ctx, func() bool { return false })
 			}, workflow.RegisterOptions{Name: AnswerPythonName})
 			Conversation{Name: ConversePythonName, Answerer: AnswerPythonName}.Register(env)
 			for i := range signalsPerRun {
 				seq := uint32(i + 1)
 				env.RegisterDelayedCallback(func() {
-					messages = append(messages, &mcv1.AnalysisMessage{Seq: seq, Role: mcv1.AnalysisMessage_Member, Text: "q"})
-					env.SignalWorkflow(MessageSignalName, &mcv1.AnalysisMessageListRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetAnalysisSpecId(), After: seq - 1})
+					messages = append(messages, &mcv1.AnalysisChatMessage{Seq: seq, Role: mcv1.AnalysisChatMessage_Member, Text: "q"})
+					env.SignalWorkflow(MessageSignalName, &mcv1.AnalysisChatMessageListRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetAnalysisSpecId(), After: seq - 1})
 				}, time.Duration(i+1)*time.Second)
 			}
 			if tt.replyAfter > 0 {
 				env.RegisterDelayedCallback(func() {
-					messages = append(messages, &mcv1.AnalysisMessage{Seq: signalsPerRun + 1, Role: mcv1.AnalysisMessage_Agent, Text: "a"})
+					messages = append(messages, &mcv1.AnalysisChatMessage{Seq: signalsPerRun + 1, Role: mcv1.AnalysisChatMessage_Agent, Text: "a"})
 				}, time.Duration(signalsPerRun)*time.Second+tt.replyAfter)
 			}
 
@@ -186,7 +186,7 @@ func TestConverse_ContinuesAsNew(t *testing.T) {
 			var next *workflow.ContinueAsNewError
 			require.ErrorAs(t, env.GetWorkflowError(), &next)
 			require.Equal(t, ConversePythonName, next.WorkflowType.Name)
-			var in *mcv1.AnalysisMessageListRequest
+			var in *mcv1.AnalysisChatMessageListRequest
 			require.NoError(t, converter.GetDefaultDataConverter().FromPayloads(next.Input, &in))
 			require.Equal(t, uint32(signalsPerRun), in.GetAfter())
 			require.Equal(t, tt.wantNotes, notes)
@@ -211,20 +211,20 @@ func TestConverse_ContinuedRunAnswersWhatArrivedAsItContinued(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			// Seq 5 was handed on by the last run; 6 arrived as it continued.
-			messages := []*mcv1.AnalysisMessage{
-				{Seq: 5, Role: mcv1.AnalysisMessage_Member, UserId: "user:a", Text: "handed"},
-				{Seq: 6, Role: mcv1.AnalysisMessage_Member, UserId: "user:a", Text: "while you continued"},
+			messages := []*mcv1.AnalysisChatMessage{
+				{Seq: 5, Role: mcv1.AnalysisChatMessage_Member, UserId: "user:a", Text: "handed"},
+				{Seq: 6, Role: mcv1.AnalysisChatMessage_Member, UserId: "user:a", Text: "while you continued"},
 			}
 			var notes []string
-			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisMessageReplyRequest) (*mcv1.AnalysisMessage, error) {
+			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
 				notes = append(notes, in.GetText())
-				return &mcv1.AnalysisMessage{}, nil
+				return &mcv1.AnalysisChatMessage{}, nil
 			})
-			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
+			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
 				if tt.listErr != nil {
 					return nil, tt.listErr
 				}
-				out := &mcv1.AnalysisMessageList{}
+				out := &mcv1.AnalysisChatMessageList{}
 				for _, m := range messages {
 					if m.GetSeq() > in.GetAfter() {
 						out.Items = append(out.Items, m)
@@ -233,7 +233,7 @@ func TestConverse_ContinuedRunAnswersWhatArrivedAsItContinued(t *testing.T) {
 				return out, nil
 			})
 			var handed []string
-			env.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ *mcv1.AnalysisMessageListRequest) error {
+			env.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ *mcv1.AnalysisChatMessageListRequest) error {
 				id := workflow.GetInfo(ctx).WorkflowExecution.ID
 				id = id[len(id)-len("answer-6"):]
 				ch := workflow.GetSignalChannel(ctx, operant.MessageSignalName)
@@ -255,7 +255,7 @@ func TestConverse_ContinuedRunAnswersWhatArrivedAsItContinued(t *testing.T) {
 			}
 			env.RegisterDelayedCallback(env.CancelWorkflow, time.Minute)
 
-			env.ExecuteWorkflow(ConversePythonName, &mcv1.AnalysisMessageListRequest{TopicId: "topic:bcg", AnalysisSpecId: "analysisspec:bcg", After: 5})
+			env.ExecuteWorkflow(ConversePythonName, &mcv1.AnalysisChatMessageListRequest{TopicId: "topic:bcg", AnalysisSpecId: "analysisspec:bcg", After: 5})
 
 			require.True(t, env.IsWorkflowCompleted())
 			require.Equal(t, tt.wantHanded, handed)
@@ -304,16 +304,16 @@ func TestRefusal(t *testing.T) {
 
 func TestConverse_MessageAboutAFinding(t *testing.T) {
 	const topic, analysisID = "topic:bcg", "analysis:1"
-	spec := &mcv1.AnalysisMessageListRequest{TopicId: topic, AnalysisSpecId: "analysisspec:bcg"}
+	spec := &mcv1.AnalysisChatMessageListRequest{TopicId: topic, AnalysisSpecId: "analysisspec:bcg"}
 	analysis := &mcv1.Analysis{
 		Id:       analysisID,
 		Findings: []*mcv1.AnalysisFinding{{PooledEstimate: &mcv1.AnalysisPooledEstimate{Step: "pool", Estimate: "pool/estimate"}}},
 		Receipt:  &mcv1.AnalysisReceipt{Values: []*mcv1.AnalysisReceipt_Value{{Ref: "pool/estimate", Value: "1.25"}}},
 	}
-	about := &mcv1.AnalysisMessage_About{AnalysisId: analysisID, Step: "pool"}
+	about := &mcv1.AnalysisChatMessage_About{AnalysisId: analysisID, Step: "pool"}
 	tests := []struct {
 		name    string
-		about   *mcv1.AnalysisMessage_About
+		about   *mcv1.AnalysisChatMessage_About
 		readErr error
 		// want is checked as the handed text's prefix and, when contains is
 		// set, as what it holds.
@@ -328,11 +328,11 @@ func TestConverse_MessageAboutAFinding(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			messages := []*mcv1.AnalysisMessage{}
+			messages := []*mcv1.AnalysisChatMessage{}
 			var handed []string
 			reads := 0
-			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
-				out := &mcv1.AnalysisMessageList{}
+			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
+				out := &mcv1.AnalysisChatMessageList{}
 				for _, m := range messages {
 					if m.GetSeq() > in.GetAfter() {
 						out.Items = append(out.Items, m)
@@ -346,10 +346,10 @@ func TestConverse_MessageAboutAFinding(t *testing.T) {
 				require.Equal(t, analysisID, in.GetAnalysisId())
 				return analysis, tt.readErr
 			})
-			register(env, ReplyName, func(context.Context, *mcv1.AnalysisMessageReplyRequest) (*mcv1.AnalysisMessage, error) {
-				return &mcv1.AnalysisMessage{}, nil
+			register(env, ReplyName, func(context.Context, *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
+				return &mcv1.AnalysisChatMessage{}, nil
 			})
-			env.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ *mcv1.AnalysisMessageListRequest) error {
+			env.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ *mcv1.AnalysisChatMessageListRequest) error {
 				ch := workflow.GetSignalChannel(ctx, operant.MessageSignalName)
 				for {
 					var in *operantv1.MessageInput
@@ -365,8 +365,8 @@ func TestConverse_MessageAboutAFinding(t *testing.T) {
 			}, workflow.RegisterOptions{Name: AnswerPythonName})
 			Conversation{Name: ConversePythonName, Answerer: AnswerPythonName}.Register(env)
 			env.RegisterDelayedCallback(func() {
-				messages = append(messages, &mcv1.AnalysisMessage{Seq: 1, Role: mcv1.AnalysisMessage_Member, UserId: "user:a", Text: "explain this", About: tt.about})
-				env.SignalWorkflow(MessageSignalName, &mcv1.AnalysisMessageListRequest{TopicId: topic, AnalysisSpecId: spec.GetAnalysisSpecId()})
+				messages = append(messages, &mcv1.AnalysisChatMessage{Seq: 1, Role: mcv1.AnalysisChatMessage_Member, UserId: "user:a", Text: "explain this", About: tt.about})
+				env.SignalWorkflow(MessageSignalName, &mcv1.AnalysisChatMessageListRequest{TopicId: topic, AnalysisSpecId: spec.GetAnalysisSpecId()})
 			}, time.Minute)
 			env.RegisterDelayedCallback(env.CancelWorkflow, 2*time.Minute)
 
@@ -390,19 +390,19 @@ func TestConverse_MessageAboutAFinding(t *testing.T) {
 }
 
 func TestConverse_EndsWhenIdle(t *testing.T) {
-	member := func(seq uint32, text string) *mcv1.AnalysisMessage {
-		return &mcv1.AnalysisMessage{Seq: seq, Role: mcv1.AnalysisMessage_Member, UserId: "user:a", Text: text}
+	member := func(seq uint32, text string) *mcv1.AnalysisChatMessage {
+		return &mcv1.AnalysisChatMessage{Seq: seq, Role: mcv1.AnalysisChatMessage_Member, UserId: "user:a", Text: text}
 	}
 	tests := []struct {
 		name string
 		// before replays a run from before idleEndChange.
 		before bool
 		// earlier is the conversation the run starts over.
-		earlier []*mcv1.AnalysisMessage
+		earlier []*mcv1.AnalysisChatMessage
 		// posts are the signalled messages, each at its time.
 		posts []struct {
 			at time.Duration
-			m  *mcv1.AnalysisMessage
+			m  *mcv1.AnalysisChatMessage
 		}
 		// cancelAt cancels the run.
 		cancelAt   time.Duration
@@ -416,7 +416,7 @@ func TestConverse_EndsWhenIdle(t *testing.T) {
 			name: "success - a session idle for idleEnd completes, posts nothing, and cancels its answerer",
 			posts: []struct {
 				at time.Duration
-				m  *mcv1.AnalysisMessage
+				m  *mcv1.AnalysisChatMessage
 			}{{time.Minute, member(1, "why RR?")}},
 			cancelAt:      3 * idleEnd,
 			wantHanded:    []string{"answer-1:why RR?"},
@@ -427,7 +427,7 @@ func TestConverse_EndsWhenIdle(t *testing.T) {
 			name: "success - a message just before the end starts the period again",
 			posts: []struct {
 				at time.Duration
-				m  *mcv1.AnalysisMessage
+				m  *mcv1.AnalysisChatMessage
 			}{{time.Minute, member(1, "why RR?")}, {time.Minute + idleEnd - time.Second, member(2, "and OR?")}},
 			cancelAt:      4 * idleEnd,
 			wantHanded:    []string{"answer-1:why RR?", "answer-1:and OR?"},
@@ -436,10 +436,10 @@ func TestConverse_EndsWhenIdle(t *testing.T) {
 		},
 		{
 			name:    "success - the next message after an end starts a fresh answerer",
-			earlier: []*mcv1.AnalysisMessage{member(1, "before"), {Seq: 2, Role: mcv1.AnalysisMessage_Agent, Text: "because"}},
+			earlier: []*mcv1.AnalysisChatMessage{member(1, "before"), {Seq: 2, Role: mcv1.AnalysisChatMessage_Agent, Text: "because"}},
 			posts: []struct {
 				at time.Duration
-				m  *mcv1.AnalysisMessage
+				m  *mcv1.AnalysisChatMessage
 			}{{time.Minute, member(3, "and OR?")}},
 			cancelAt:      3 * idleEnd,
 			wantHanded:    []string{"answer-3:and OR?"},
@@ -451,7 +451,7 @@ func TestConverse_EndsWhenIdle(t *testing.T) {
 			before: true,
 			posts: []struct {
 				at time.Duration
-				m  *mcv1.AnalysisMessage
+				m  *mcv1.AnalysisChatMessage
 			}{{time.Minute, member(1, "why RR?")}},
 			cancelAt:      2 * idleEnd,
 			wantHanded:    []string{"answer-1:why RR?"},
@@ -461,12 +461,12 @@ func TestConverse_EndsWhenIdle(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			spec := &mcv1.AnalysisMessageListRequest{TopicId: "topic:bcg", AnalysisSpecId: "analysisspec:bcg"}
+			spec := &mcv1.AnalysisChatMessageListRequest{TopicId: "topic:bcg", AnalysisSpecId: "analysisspec:bcg"}
 			messages := slices.Clone(tt.earlier)
 			var handed, notes []string
 			cancelled := 0
-			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
-				out := &mcv1.AnalysisMessageList{}
+			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
+				out := &mcv1.AnalysisChatMessageList{}
 				for _, m := range messages {
 					if m.GetSeq() > in.GetAfter() {
 						out.Items = append(out.Items, m)
@@ -474,11 +474,11 @@ func TestConverse_EndsWhenIdle(t *testing.T) {
 				}
 				return out, nil
 			})
-			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisMessageReplyRequest) (*mcv1.AnalysisMessage, error) {
+			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
 				notes = append(notes, in.GetText())
-				return &mcv1.AnalysisMessage{}, nil
+				return &mcv1.AnalysisChatMessage{}, nil
 			})
-			env.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ *mcv1.AnalysisMessageListRequest) error {
+			env.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ *mcv1.AnalysisChatMessageListRequest) error {
 				id := workflow.GetInfo(ctx).WorkflowExecution.ID
 				id = id[strings.LastIndex(id, "/")+1:]
 				ch := workflow.GetSignalChannel(ctx, operant.MessageSignalName)
@@ -506,7 +506,7 @@ func TestConverse_EndsWhenIdle(t *testing.T) {
 						after = messages[len(messages)-1].GetSeq()
 					}
 					messages = append(messages, p.m)
-					env.SignalWorkflow(MessageSignalName, &mcv1.AnalysisMessageListRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetAnalysisSpecId(), After: after})
+					env.SignalWorkflow(MessageSignalName, &mcv1.AnalysisChatMessageListRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetAnalysisSpecId(), After: after})
 				}, p.at)
 			}
 			env.RegisterDelayedCallback(env.CancelWorkflow, tt.cancelAt)

@@ -28,7 +28,7 @@ import (
 	"github.com/metacensus/workers-stats/internal/api"
 )
 
-var conversation = &mcv1.AnalysisMessageListRequest{TopicId: "topic:bcg", AnalysisSpecId: "analysisspec:bcg"}
+var conversation = &mcv1.AnalysisChatMessageListRequest{TopicId: "topic:bcg", AnalysisSpecId: "analysisspec:bcg"}
 
 func TestPrepareAnswer(t *testing.T) {
 	tests := []struct {
@@ -47,16 +47,16 @@ func TestPrepareAnswer(t *testing.T) {
 				require.Zero(t, in.GetRevision())
 				return &mcv1.AnalysisSpec{Id: in.GetAnalysisSpecId(), Revision: 4}, nil
 			})
-			list := &mcv1.AnalysisMessageList{Items: []*mcv1.AnalysisMessage{{Seq: 1, Text: "why RR?"}}}
+			list := &mcv1.AnalysisChatMessageList{Items: []*mcv1.AnalysisChatMessage{{Seq: 1, Text: "why RR?"}}}
 			transcript, err := pretty(list)
 			require.NoError(t, err)
 			var read []string
-			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
+			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
 				require.Zero(t, in.GetAfter())
 				read = append(read, ListMessagesName)
 				return list, nil
 			})
-			register(env, TranscriptName, func(_ context.Context, in *mcv1.AnalysisMessageListRequest) ([]byte, error) {
+			register(env, TranscriptName, func(_ context.Context, in *mcv1.AnalysisChatMessageListRequest) ([]byte, error) {
 				require.Zero(t, in.GetAfter())
 				read = append(read, TranscriptName)
 				return transcript, nil
@@ -84,9 +84,9 @@ func TestPrepareAnswer(t *testing.T) {
 
 func TestReadTranscript_TheNewestMessagesThatFit(t *testing.T) {
 	// Twenty messages of 100 KiB each: about twice what a file may move.
-	list := &mcv1.AnalysisMessageList{}
+	list := &mcv1.AnalysisChatMessageList{}
 	for seq := uint32(1); seq <= 20; seq++ {
-		list.Items = append(list.Items, &mcv1.AnalysisMessage{Seq: seq, Role: mcv1.AnalysisMessage_Member, Text: strings.Repeat("x", 100<<10)})
+		list.Items = append(list.Items, &mcv1.AnalysisChatMessage{Seq: seq, Role: mcv1.AnalysisChatMessage_Member, Text: strings.Repeat("x", 100<<10)})
 	}
 	body, err := protojson.Marshal(list)
 	require.NoError(t, err)
@@ -100,7 +100,7 @@ func TestReadTranscript_TheNewestMessagesThatFit(t *testing.T) {
 
 	require.NoError(t, err)
 	require.LessOrEqual(t, len(got), handle.MaxFileBytes)
-	staged := &mcv1.AnalysisMessageList{}
+	staged := &mcv1.AnalysisChatMessageList{}
 	require.NoError(t, protojson.Unmarshal(got, staged))
 	var seqs []uint32
 	for _, m := range staged.GetItems() {
@@ -118,8 +118,8 @@ func TestAfterAnswer(t *testing.T) {
 		// fails reading it.
 		missing  string
 		getErr   error
-		about    *mcv1.AnalysisMessage_About
-		proposal *mcv1.AnalysisMessage_Proposal
+		about    *mcv1.AnalysisChatMessage_About
+		proposal *mcv1.AnalysisChatMessage_Proposal
 		// unchecked replays a run from before proposals were held to Plan.
 		unchecked bool
 		// unmeasured replays one from before proposalMeasureChange.
@@ -172,7 +172,7 @@ func TestAfterAnswer(t *testing.T) {
 		{
 			name: "success - a proposal whose plan reads the staged rows, which stats-run accepts, posts",
 			text: "x",
-			proposal: &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{
+			proposal: &mcv1.AnalysisChatMessage_Proposal{Plan: []*mcv1.AnalysisStep{{
 				Step: "s1", Call: "effect_sizes", Params: []*mcv1.AnalysisStep_Param{{Name: "input", Value: rowsInput}},
 			}}},
 			checked:   true,
@@ -182,7 +182,7 @@ func TestAfterAnswer(t *testing.T) {
 		{
 			name: "success - a run from before the check posts a proposal as it did",
 			text: "x",
-			proposal: &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{
+			proposal: &mcv1.AnalysisChatMessage_Proposal{Plan: []*mcv1.AnalysisStep{{
 				Step: "s1", Call: "effect_sizes", Params: []*mcv1.AnalysisStep_Param{{Name: "input", Value: "studies.csv"}},
 			}}},
 			unchecked: true,
@@ -192,7 +192,7 @@ func TestAfterAnswer(t *testing.T) {
 		{
 			name:      "success - in stats-r, a proposal stats-run accepts posts",
 			text:      "x",
-			proposal:  &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "pool"}}},
+			proposal:  &mcv1.AnalysisChatMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "pool"}}},
 			sandbox:   RSandbox,
 			checked:   true,
 			wantText:  "x",
@@ -201,7 +201,7 @@ func TestAfterAnswer(t *testing.T) {
 		{
 			name:      "success - a run that recorded the Plan check alone posts without stats-run",
 			text:      "x",
-			proposal:  &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "pool"}}},
+			proposal:  &mcv1.AnalysisChatMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "pool"}}},
 			version:   1,
 			wantText:  "x",
 			wantPosts: 1,
@@ -209,7 +209,7 @@ func TestAfterAnswer(t *testing.T) {
 		{
 			name:      "success - a run in stats-r from before its stats-run check posts without it",
 			text:      "x",
-			proposal:  &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "pool"}}},
+			proposal:  &mcv1.AnalysisChatMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "pool"}}},
 			sandbox:   RSandbox,
 			rBefore:   true,
 			wantText:  "x",
@@ -218,7 +218,7 @@ func TestAfterAnswer(t *testing.T) {
 		{
 			name:      "error - stats-run failing other than by refusal ends the Operant",
 			text:      "x",
-			proposal:  &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "pool"}}},
+			proposal:  &mcv1.AnalysisChatMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "pool"}}},
 			checked:   true,
 			checkExit: 127,
 			wantEnds:  "stats-run --check",
@@ -226,7 +226,7 @@ func TestAfterAnswer(t *testing.T) {
 		{
 			name:         "error - a proposal stats-run refuses is feedback",
 			text:         "x",
-			proposal:     &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "effect_size_2proportions"}}},
+			proposal:     &mcv1.AnalysisChatMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "effect_size_2proportions"}}},
 			checked:      true,
 			checkExit:    1,
 			wantFeedback: "stats-run refused the proposal's plan:\nstats-run: step 's1': unknown call",
@@ -234,7 +234,7 @@ func TestAfterAnswer(t *testing.T) {
 		{
 			name:         "error - in stats-r, a proposal stats-run refuses is feedback",
 			text:         "x",
-			proposal:     &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "effect_size_2proportions"}}},
+			proposal:     &mcv1.AnalysisChatMessage_Proposal{Plan: []*mcv1.AnalysisStep{{Step: "s1", Call: "effect_size_2proportions"}}},
 			sandbox:      RSandbox,
 			checked:      true,
 			checkExit:    1,
@@ -243,7 +243,7 @@ func TestAfterAnswer(t *testing.T) {
 		{
 			name: "error - a proposal whose plan reads another input than the staged rows is feedback",
 			text: "x",
-			proposal: &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{
+			proposal: &mcv1.AnalysisChatMessage_Proposal{Plan: []*mcv1.AnalysisStep{{
 				Step: "s1", Call: "effect_sizes", Params: []*mcv1.AnalysisStep_Param{{Name: "input", Value: "studies.csv"}},
 			}}},
 			wantFeedback: "step s1 of the plan reads studies.csv, which is not the studies' rows. An effect_sizes step reads " + rowsInput,
@@ -251,7 +251,7 @@ func TestAfterAnswer(t *testing.T) {
 		{
 			name: "error - a proposal whose plan is over the size an analysis holds is feedback without the rows hint",
 			text: "x",
-			proposal: &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{
+			proposal: &mcv1.AnalysisChatMessage_Proposal{Plan: []*mcv1.AnalysisStep{{
 				Step: "s1", Call: "effect_sizes", Why: strings.Repeat("x", handle.MaxFileBytes),
 			}}},
 			wantFeedback: "the proposal's plan: the plan is ",
@@ -260,7 +260,7 @@ func TestAfterAnswer(t *testing.T) {
 		{
 			name: "error - a proposal whose plan computes another measure than its selection's is feedback",
 			text: "x",
-			proposal: &mcv1.AnalysisMessage_Proposal{
+			proposal: &mcv1.AnalysisChatMessage_Proposal{
 				Selection: &mcv1.AnalysisSelection{Measure: mcv1.AnalysisMeasure_OddsRatio},
 				Plan:      effectSizes("risk_ratio"),
 			},
@@ -269,7 +269,7 @@ func TestAfterAnswer(t *testing.T) {
 		{
 			name: "success - a run from before proposals were held to their measure posts one as it did",
 			text: "x",
-			proposal: &mcv1.AnalysisMessage_Proposal{
+			proposal: &mcv1.AnalysisChatMessage_Proposal{
 				Selection: &mcv1.AnalysisSelection{Measure: mcv1.AnalysisMeasure_OddsRatio},
 				Plan:      effectSizes("risk_ratio"),
 			},
@@ -324,7 +324,7 @@ func TestAfterAnswer(t *testing.T) {
 		{
 			name:         "error - a 404 of the about's Analysis is feedback",
 			text:         "x",
-			about:        &mcv1.AnalysisMessage_About{AnalysisId: "analysisspec:bcg"},
+			about:        &mcv1.AnalysisChatMessage_About{AnalysisId: "analysisspec:bcg"},
 			replyErr:     temporal.NewNonRetryableApplicationError("404 not_found: analysis", "not_found", nil),
 			wantFeedback: `about.analysisId "analysisspec:bcg" names no Analysis`,
 			wantPosts:    1,
@@ -368,13 +368,13 @@ func TestAfterAnswer(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			var posted []*mcv1.AnalysisMessageReplyRequest
-			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisMessageReplyRequest) (*mcv1.AnalysisMessage, error) {
+			var posted []*mcv1.AnalysisChatMessageReplyRequest
+			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
 				posted = append(posted, in)
-				return &mcv1.AnalysisMessage{}, tt.replyErr
+				return &mcv1.AnalysisChatMessage{}, tt.replyErr
 			})
-			register(env, ListMessagesName, func(context.Context, *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
-				return &mcv1.AnalysisMessageList{}, nil
+			register(env, ListMessagesName, func(context.Context, *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
+				return &mcv1.AnalysisChatMessageList{}, nil
 			})
 			register(env, sandboxv1.GetFileActivityName, func(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
 				data, ok := tt.artifacts[in.GetPath()]
@@ -393,7 +393,7 @@ func TestAfterAnswer(t *testing.T) {
 			if tt.missing != "" {
 				paths = append(paths, tt.missing)
 			}
-			result := &operant.Result[*mcv1.AnalysisMessageReplyRequest]{Output: &mcv1.AnalysisMessageReplyRequest{TopicId: "other", Text: tt.text, About: tt.about, Proposal: tt.proposal}, Artifacts: paths}
+			result := &operant.Result[*mcv1.AnalysisChatMessageReplyRequest]{Output: &mcv1.AnalysisChatMessageReplyRequest{TopicId: "other", Text: tt.text, About: tt.about, Proposal: tt.proposal}, Artifacts: paths}
 
 			var checked []byte
 			register(env, sandboxv1.PutFileActivityName, func(_ context.Context, in *sandboxv1.PutFileInput) (*sandboxv1.PutFileResult, error) {
@@ -460,10 +460,10 @@ func TestAfterAnswer(t *testing.T) {
 
 // marking proposes countsSpec, changed by leave, with a plan that marks
 // paper-a's row as not poolable.
-func marking(leave func(*mcv1.AnalysisSpec)) *mcv1.AnalysisMessage_Proposal {
+func marking(leave func(*mcv1.AnalysisSpec)) *mcv1.AnalysisChatMessage_Proposal {
 	spec := countsSpec()
 	leave(spec)
-	return &mcv1.AnalysisMessage_Proposal{
+	return &mcv1.AnalysisChatMessage_Proposal{
 		Selection: spec.GetSelection(), Comparability: spec.GetComparability(),
 		Plan: append(effectSizes("risk_ratio"), &mcv1.AnalysisStep{Step: "s2", Call: "not_poolable", Params: []*mcv1.AnalysisStep_Param{
 			{Name: "effect_sizes", Value: "s1"}, {Name: "reason", Value: "declined"}, {Name: "row", Value: "a-exp"},
@@ -482,48 +482,48 @@ func TestAnswerer_EachSandboxIsToldOfStatsRun(t *testing.T) {
 }
 
 func TestAfterAnswer_About(t *testing.T) {
-	asked := &mcv1.AnalysisMessage_About{AnalysisId: "analysis:1", Step: "s2", Ref: "s2/estimate"}
-	own := &mcv1.AnalysisMessage_About{AnalysisId: "analysis:2"}
-	member := func(seq uint32, about *mcv1.AnalysisMessage_About) *mcv1.AnalysisMessage {
-		return &mcv1.AnalysisMessage{Seq: seq, Role: mcv1.AnalysisMessage_Member, About: about}
+	asked := &mcv1.AnalysisChatMessage_About{AnalysisId: "analysis:1", Step: "s2", Ref: "s2/estimate"}
+	own := &mcv1.AnalysisChatMessage_About{AnalysisId: "analysis:2"}
+	member := func(seq uint32, about *mcv1.AnalysisChatMessage_About) *mcv1.AnalysisChatMessage {
+		return &mcv1.AnalysisChatMessage{Seq: seq, Role: mcv1.AnalysisChatMessage_Member, About: about}
 	}
-	agent := &mcv1.AnalysisMessage{Seq: 2, Role: mcv1.AnalysisMessage_Agent}
+	agent := &mcv1.AnalysisChatMessage{Seq: 2, Role: mcv1.AnalysisChatMessage_Agent}
 	tests := []struct {
 		name     string
-		messages []*mcv1.AnalysisMessage
-		about    *mcv1.AnalysisMessage_About
+		messages []*mcv1.AnalysisChatMessage
+		about    *mcv1.AnalysisChatMessage_About
 		before   bool
 		listErr  error
 		wantList bool
-		want     *mcv1.AnalysisMessage_About
+		want     *mcv1.AnalysisChatMessage_About
 	}{
-		{name: "success - an omitted about is the newest member message's", messages: []*mcv1.AnalysisMessage{member(1, nil), agent, member(3, nil), member(4, asked)}, wantList: true, want: asked},
-		{name: "success - an empty about is dropped and the newest member message's applies", messages: []*mcv1.AnalysisMessage{member(1, asked)}, about: &mcv1.AnalysisMessage_About{}, wantList: true, want: asked},
-		{name: "success - the model's own about is kept", messages: []*mcv1.AnalysisMessage{member(1, asked)}, about: own, want: own},
-		{name: "success - no member message with an about leaves the reply unchanged", messages: []*mcv1.AnalysisMessage{member(1, nil), member(2, nil)}, wantList: true},
-		{name: "success - an omitted about skips a later message with none", messages: []*mcv1.AnalysisMessage{member(3, asked), member(4, nil)}, wantList: true, want: asked},
-		{name: "success - an omitted about is the later of two messages with one", messages: []*mcv1.AnalysisMessage{member(3, asked), member(4, own)}, wantList: true, want: own},
+		{name: "success - an omitted about is the newest member message's", messages: []*mcv1.AnalysisChatMessage{member(1, nil), agent, member(3, nil), member(4, asked)}, wantList: true, want: asked},
+		{name: "success - an empty about is dropped and the newest member message's applies", messages: []*mcv1.AnalysisChatMessage{member(1, asked)}, about: &mcv1.AnalysisChatMessage_About{}, wantList: true, want: asked},
+		{name: "success - the model's own about is kept", messages: []*mcv1.AnalysisChatMessage{member(1, asked)}, about: own, want: own},
+		{name: "success - no member message with an about leaves the reply unchanged", messages: []*mcv1.AnalysisChatMessage{member(1, nil), member(2, nil)}, wantList: true},
+		{name: "success - an omitted about skips a later message with none", messages: []*mcv1.AnalysisChatMessage{member(3, asked), member(4, nil)}, wantList: true, want: asked},
+		{name: "success - an omitted about is the later of two messages with one", messages: []*mcv1.AnalysisChatMessage{member(3, asked), member(4, own)}, wantList: true, want: own},
 		{name: "success - a list that fails posts the reply without an about", listErr: errors.New("down"), wantList: true},
-		{name: "success - an about already answered is not the reply's", messages: []*mcv1.AnalysisMessage{member(1, asked), {Seq: 2, Role: mcv1.AnalysisMessage_Agent}, member(3, nil)}, wantList: true},
-		{name: "success - a run from before answerAboutChange posts the reply as written", messages: []*mcv1.AnalysisMessage{member(1, asked)}, about: &mcv1.AnalysisMessage_About{}, before: true, want: &mcv1.AnalysisMessage_About{}},
+		{name: "success - an about already answered is not the reply's", messages: []*mcv1.AnalysisChatMessage{member(1, asked), {Seq: 2, Role: mcv1.AnalysisChatMessage_Agent}, member(3, nil)}, wantList: true},
+		{name: "success - a run from before answerAboutChange posts the reply as written", messages: []*mcv1.AnalysisChatMessage{member(1, asked)}, about: &mcv1.AnalysisChatMessage_About{}, before: true, want: &mcv1.AnalysisChatMessage_About{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			var posted []*mcv1.AnalysisMessageReplyRequest
+			var posted []*mcv1.AnalysisChatMessageReplyRequest
 			var listed bool
-			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisMessageReplyRequest) (*mcv1.AnalysisMessage, error) {
+			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
 				posted = append(posted, in)
-				return &mcv1.AnalysisMessage{}, nil
+				return &mcv1.AnalysisChatMessage{}, nil
 			})
-			register(env, ListMessagesName, func(context.Context, *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
+			register(env, ListMessagesName, func(context.Context, *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
 				listed = true
-				return &mcv1.AnalysisMessageList{Items: tt.messages}, tt.listErr
+				return &mcv1.AnalysisChatMessageList{Items: tt.messages}, tt.listErr
 			})
 			if tt.before {
 				env.OnGetVersion(answerAboutChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
-			result := &operant.Result[*mcv1.AnalysisMessageReplyRequest]{Output: &mcv1.AnalysisMessageReplyRequest{Text: "x", About: tt.about}}
+			result := &operant.Result[*mcv1.AnalysisChatMessageReplyRequest]{Output: &mcv1.AnalysisChatMessageReplyRequest{Text: "x", About: tt.about}}
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				return afterAnswer(ctx, conversation, result, nil, PythonSandbox)
 			})

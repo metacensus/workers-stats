@@ -27,7 +27,7 @@ import (
 const (
 	ConversePythonName = "ConverseSpecPython"
 	ConverseRName      = "ConverseSpecR"
-	// MessageSignalName takes an AnalysisMessageListRequest whose after is
+	// MessageSignalName takes an AnalysisChatMessageListRequest whose after is
 	// the seq before the new messages.
 	MessageSignalName = "message"
 )
@@ -71,7 +71,7 @@ func (c Conversation) Register(w worker.WorkflowRegistry) {
 
 type session struct {
 	Conversation
-	spec *mcv1.AnalysisMessageListRequest
+	spec *mcv1.AnalysisChatMessageListRequest
 	// seen is the newest seq handed on; it rides continue-as-new as after.
 	seen     uint32
 	answerer workflow.ChildWorkflowFuture
@@ -81,7 +81,7 @@ type session struct {
 	noting bool
 }
 
-func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisMessageListRequest) error {
+func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisChatMessageListRequest) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
 		StartToCloseTimeout: time.Minute,
 		RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 5},
@@ -104,7 +104,7 @@ func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisMessageListRe
 	for {
 		sel := workflow.NewSelector(ctx)
 		sel.AddReceive(signals, func(ch workflow.ReceiveChannel, _ bool) {
-			var in *mcv1.AnalysisMessageListRequest
+			var in *mcv1.AnalysisChatMessageListRequest
 			ch.Receive(ctx, &in)
 			received++
 			s.answer(ctx, in.GetAfter())
@@ -133,7 +133,7 @@ func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisMessageListRe
 			return nil
 		}
 		if polling && signals.Len() == 0 && s.drained(ctx, waited) {
-			next := &mcv1.AnalysisMessageListRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetAnalysisSpecId(), After: s.seen}
+			next := &mcv1.AnalysisChatMessageListRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetAnalysisSpecId(), After: s.seen}
 			return workflow.NewContinueAsNewError(ctx, c.Name, next)
 		}
 	}
@@ -153,24 +153,24 @@ func (s *session) answer(ctx workflow.Context, after uint32) {
 
 // fresh reads the member messages after both after and the last handed on,
 // oldest first.
-func (s *session) fresh(ctx workflow.Context, after uint32) ([]*mcv1.AnalysisMessage, error) {
-	var list *mcv1.AnalysisMessageList
-	req := &mcv1.AnalysisMessageListRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), After: max(after, s.seen)}
+func (s *session) fresh(ctx workflow.Context, after uint32) ([]*mcv1.AnalysisChatMessage, error) {
+	var list *mcv1.AnalysisChatMessageList
+	req := &mcv1.AnalysisChatMessageListRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), After: max(after, s.seen)}
 	if err := workflow.ExecuteActivity(ctx, ListMessagesName, req).Get(ctx, &list); err != nil {
 		return nil, err
 	}
-	var fresh []*mcv1.AnalysisMessage
+	var fresh []*mcv1.AnalysisChatMessage
 	for _, m := range list.GetItems() {
-		if m.GetSeq() > req.GetAfter() && m.GetRole() == mcv1.AnalysisMessage_Member {
+		if m.GetSeq() > req.GetAfter() && m.GetRole() == mcv1.AnalysisChatMessage_Member {
 			fresh = append(fresh, m)
 		}
 	}
-	slices.SortFunc(fresh, func(a, b *mcv1.AnalysisMessage) int { return cmp.Compare(a.GetSeq(), b.GetSeq()) })
+	slices.SortFunc(fresh, func(a, b *mcv1.AnalysisChatMessage) int { return cmp.Compare(a.GetSeq(), b.GetSeq()) })
 	return fresh, nil
 }
 
 // hand hands the answerer fresh, starting one if none runs.
-func (s *session) hand(ctx workflow.Context, fresh []*mcv1.AnalysisMessage) {
+func (s *session) hand(ctx workflow.Context, fresh []*mcv1.AnalysisChatMessage) {
 	if len(fresh) == 0 {
 		return
 	}
@@ -191,7 +191,7 @@ func (s *session) hand(ctx workflow.Context, fresh []*mcv1.AnalysisMessage) {
 }
 
 // explain is the block of the finding a message is about.
-func (s *session) explain(ctx workflow.Context, about *mcv1.AnalysisMessage_About) string {
+func (s *session) explain(ctx workflow.Context, about *mcv1.AnalysisChatMessage_About) string {
 	if about.GetAnalysisId() == "" || workflow.GetVersion(ctx, explainAboutChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
 		return ""
 	}
@@ -221,13 +221,14 @@ func (s *session) explain(ctx workflow.Context, about *mcv1.AnalysisMessage_Abou
 }
 
 // start runs a new answerer, named for the first seq it answers. Continuing
-// as new, or completing when idle, cancels it, and its cancellation releases its sandbox.
+// as new, or completing when idle, cancels it, and its cancellation releases
+// its sandbox.
 func (s *session) start(ctx workflow.Context, seq uint32) error {
 	opts := workflow.ChildWorkflowOptions{
 		WorkflowID:        fmt.Sprintf("%s/answer-%d", workflow.GetInfo(ctx).WorkflowExecution.ID, seq),
 		ParentClosePolicy: enums.PARENT_CLOSE_POLICY_REQUEST_CANCEL,
 	}
-	charter := &mcv1.AnalysisMessageListRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId()}
+	charter := &mcv1.AnalysisChatMessageListRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId()}
 	child := workflow.ExecuteChildWorkflow(workflow.WithChildOptions(ctx, opts), s.Answerer, charter)
 	if err := child.GetChildWorkflowExecution().Get(ctx, nil); err != nil {
 		return err
@@ -253,7 +254,7 @@ func (s *session) note(ctx workflow.Context, what string, err error) {
 		text, category = RefusedNote, c
 	}
 	workflow.GetLogger(ctx).Error(what, "error", err, "refusalCategory", category)
-	reply := &mcv1.AnalysisMessageReplyRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), Text: text}
+	reply := &mcv1.AnalysisChatMessageReplyRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), Text: text}
 	if err := workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil); err != nil {
 		workflow.GetLogger(ctx).Error("failure note not posted", "error", err)
 	}
@@ -295,10 +296,10 @@ func (s *session) replied(ctx workflow.Context) bool {
 	if s.answerer == nil || s.seen == 0 {
 		return true
 	}
-	var list *mcv1.AnalysisMessageList
-	req := &mcv1.AnalysisMessageListRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), After: s.seen}
+	var list *mcv1.AnalysisChatMessageList
+	req := &mcv1.AnalysisChatMessageListRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), After: s.seen}
 	if err := workflow.ExecuteActivity(ctx, ListMessagesName, req).Get(ctx, &list); err != nil {
 		return false
 	}
-	return slices.ContainsFunc(list.GetItems(), func(m *mcv1.AnalysisMessage) bool { return m.GetRole() == mcv1.AnalysisMessage_Agent })
+	return slices.ContainsFunc(list.GetItems(), func(m *mcv1.AnalysisChatMessage) bool { return m.GetRole() == mcv1.AnalysisChatMessage_Agent })
 }
