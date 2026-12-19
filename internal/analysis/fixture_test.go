@@ -55,7 +55,6 @@ func fixtureSpec(t *testing.T) *mcv1.AnalysisSpec {
 	return spec
 }
 
-// exclude leaves papers out of a spec, which still lists their studies.
 func exclude(papers ...string) func(*mcv1.AnalysisSpec) {
 	return func(s *mcv1.AnalysisSpec) {
 		for _, p := range papers {
@@ -64,8 +63,6 @@ func exclude(papers ...string) func(*mcv1.AnalysisSpec) {
 	}
 }
 
-// overlap drops a paper that reports kept's patients from a spec, which still
-// lists its study.
 func overlap(kept, dropped string) func(*mcv1.AnalysisSpec) {
 	return func(s *mcv1.AnalysisSpec) {
 		s.Comparability.Overlaps = append(s.Comparability.Overlaps, &mcv1.AnalysisComparability_Overlap{KeptPaperId: kept, DroppedPaperId: dropped})

@@ -307,11 +307,11 @@ func TestResultRows_Rows(t *testing.T) {
 				require.NoError(t, val.Get(&got))
 				require.Equal(t, tt.want, got)
 				require.Equal(t, 1, lists)
-				var read []string
+				var fetched []string
 				for _, row := range tt.want {
-					read = append(read, strings.Replace(row.PaperID, "paper-", "result:", 1))
+					fetched = append(fetched, strings.Replace(row.PaperID, "paper-", "result:", 1))
 				}
-				require.ElementsMatch(t, read, gets)
+				require.ElementsMatch(t, fetched, gets)
 				return
 			}
 			require.ErrorContains(t, err, tt.error)

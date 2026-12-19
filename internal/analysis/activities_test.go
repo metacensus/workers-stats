@@ -25,29 +25,51 @@ type rowsFunc func() ([]Row, error)
 func (f rowsFunc) Rows(context.Context, *mcv1.AnalysisSpec) ([]Row, error) { return f() }
 
 func TestReadRows(t *testing.T) {
-	all := func(r []Row) ([]Row, error) { return r, nil }
-	// rest is the rows without the last study's, comstock-1976's.
-	rest := func(r []Row) ([]Row, error) { return r[:12], nil }
+	first := func(n int) func([]Row) ([]Row, error) {
+		return func(r []Row) ([]Row, error) { return r[:n], nil }
+	}
+	unread := func([]Row) ([]Row, error) { return nil, errors.New("read") }
 	var papers []string
 	for _, r := range fixtureRows(t) {
 		papers = append(papers, r.PaperID)
 	}
 	tests := []struct {
 		name  string
-		spec  func(*mcv1.AnalysisSpec) // leaves out comstock-1976, when it succeeds
+		spec  func(*mcv1.AnalysisSpec)
 		rows  func([]Row) ([]Row, error)
+		want  int // how many of the fixture's rows, from its first
 		error string
 	}{
 		{
 			name:  "error - every study left out, and no row read",
 			spec:  exclude(papers...),
-			rows:  func([]Row) ([]Row, error) { return nil, errors.New("read") },
+			rows:  unread,
 			error: "every study the spec names is left out",
 		},
-		{name: "success - one row per study", rows: all},
-		{name: "success - no row for an excluded paper's study", spec: exclude("comstock-1976"), rows: rest},
-		{name: "success - no row for an overlap's dropped paper's study", spec: overlap("comstock-1974", "comstock-1976"), rows: rest},
-		{name: "error - a left-out study's row", spec: exclude("comstock-1976"), rows: all, error: "13 rows for 12 studies"},
+		{
+			name:  "error - a plan step naming a left-out study's row",
+			spec:  exclude("tpt-madras-1980"),
+			rows:  unread,
+			error: "step s8 marks row bcg-08 as not poolable, but the spec leaves out its study, tpt-madras-1980",
+		},
+		{name: "success - one row per study", rows: first(13), want: 13},
+		{name: "success - no row for an excluded paper's study", spec: exclude("comstock-1976"), rows: first(12), want: 12},
+		{name: "success - no row for an overlap's dropped paper's study", spec: overlap("comstock-1974", "comstock-1976"), rows: first(12), want: 12},
+		{
+			name: "success - no row for an overlap's dropped paper's study, its kept paper excluded too",
+			spec: func(s *mcv1.AnalysisSpec) {
+				exclude("comstock-1976")(s)
+				overlap("comstock-1976", "comstock-webster-1969")(s)
+			},
+			rows: first(11),
+			want: 11,
+		},
+		{
+			name: "success - a spec that names no study leaves none out",
+			spec: func(s *mcv1.AnalysisSpec) { s.Comparability.Studies = nil },
+			rows: first(0),
+		},
+		{name: "error - a left-out study's row", spec: exclude("comstock-1976"), rows: first(13), error: "13 rows for 12 studies"},
 		{name: "error - a study without its row", rows: func(r []Row) ([]Row, error) { return r[1:], nil }, error: "12 rows for 13 studies"},
 		{
 			name: "error - a row another study's",
@@ -63,10 +85,9 @@ func TestReadRows(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			rows := fixtureRows(t)
 			a := &Activities{Rows: rowsFunc(func() ([]Row, error) { return tt.rows(rows) })}
-			spec, want := fixtureSpec(t), string(read(t, "inputs/bcg.csv"))
+			spec := fixtureSpec(t)
 			if tt.spec != nil {
 				tt.spec(spec)
-				want, _, _ = strings.Cut(want, "bcg-13,")
 			}
 			got, err := a.ReadRows(context.Background(), spec)
 			if tt.error != "" {
@@ -74,7 +95,7 @@ func TestReadRows(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, want, string(got))
+			require.Equal(t, strings.Join(strings.SplitAfter(string(read(t, "inputs/bcg.csv")), "\n")[:1+tt.want], ""), string(got))
 		})
 	}
 }

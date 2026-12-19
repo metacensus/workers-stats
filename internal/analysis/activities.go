@@ -60,8 +60,11 @@ func (a *Activities) ReadSpec(ctx context.Context, in *mcv1.AnalysisSpecGetReque
 // ReadRows answers RowsFile's bytes: each remaining study's row, and no other.
 func (a *Activities) ReadRows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]byte, error) {
 	studies := remaining(spec)
-	if len(studies) == 0 {
+	if len(studies) == 0 && len(spec.GetComparability().GetStudies()) > 0 {
 		return nil, notStudies("no study remains: every study the spec names is left out")
+	}
+	if err := planNamesRemaining(spec); err != nil {
+		return nil, err
 	}
 	rows, err := a.Rows.Rows(ctx, spec)
 	if err != nil {

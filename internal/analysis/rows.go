@@ -22,7 +22,7 @@ type ResultRows struct {
 	API *api.Client
 }
 
-// readingRows is ReadRows' options: it reads every study paper's results,
+// readingRows is ReadRows' options: it reads every remaining study's results,
 // heartbeating after each call, which may take the API client's whole minute.
 func readingRows(ctx workflow.Context) workflow.Context {
 	opts := workflow.GetActivityOptions(ctx)
@@ -42,6 +42,26 @@ func remaining(spec *mcv1.AnalysisSpec) []*mcv1.AnalysisComparability_Study {
 		leftOut[o.GetDroppedPaperId()] = true
 	}
 	return slices.DeleteFunc(slices.Clone(c.GetStudies()), func(s *mcv1.AnalysisComparability_Study) bool { return leftOut[s.GetPaperId()] })
+}
+
+// planNamesRemaining refuses a plan step that marks a left-out study's row:
+// stats-run would refuse it too, knowing only that the row is not there.
+func planNamesRemaining(spec *mcv1.AnalysisSpec) error {
+	papers := map[string]string{}
+	for _, s := range spec.GetComparability().GetStudies() {
+		papers[s.GetExposedRowId()] = s.GetPaperId()
+	}
+	for _, s := range remaining(spec) {
+		delete(papers, s.GetExposedRowId())
+	}
+	for _, step := range spec.GetPlan() {
+		for _, p := range step.GetParams() {
+			if paper, leftOut := papers[p.GetValue()]; leftOut && step.GetCall() == "not_poolable" && p.GetName() == "row" {
+				return notStudies("step %s marks row %s as not poolable, but the spec leaves out its study, %s", step.GetStep(), p.GetValue(), paper)
+			}
+		}
+	}
+	return nil
 }
 
 func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, error) {
