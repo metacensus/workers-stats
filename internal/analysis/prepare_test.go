@@ -150,6 +150,15 @@ func TestPrepare(t *testing.T) {
 			hidden:   "'b'",
 		},
 		{
+			name:     "error - a refusal quoting values with escaped quotes logs none of them",
+			exit:     1,
+			output:   `stats-run: input rows.csv: 'it\'s' is not "say \"hi\"" but 'c'` + "\n" + footer,
+			wantPut:  []string{PlanFile, RowsFile, ChecksumsFile},
+			wantFail: notTheSpec,
+			wantLog:  "input rows.csv: '…' is not '…' but '…'",
+			hidden:   "hi",
+		},
+		{
 			name:     "error - a runner that dies mid-step posts a fault with its exit",
 			exit:     137,
 			output:   "stats-run: step 's5': half a line\n" + footer,
