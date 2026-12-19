@@ -37,6 +37,22 @@ func TestFailUnsealed(t *testing.T) {
 			wantLog:  "the stats sandbox is not sealed: tcp 1.1.1.1:443 got out",
 		},
 		{
+			name: "error - a not-sealed denial worded otherwise posts the reason it carries",
+			err: temporal.NewNonRetryableApplicationError("sandbox lease denied: egress open to 1.1.1.1 (type: SandboxNotSealed, retryable: false)", operant.LeaseDeniedType, nil,
+				operant.LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_NOT_SEALED}),
+			wantType: "AnalysisFailed",
+			wantFail: notTheSpec,
+			wantLog:  "the stats sandbox is not sealed: egress open to 1.1.1.1",
+		},
+		{
+			name: "error - a not-sealed denial with neither prefix posts its whole message",
+			err: temporal.NewNonRetryableApplicationError("egress open to 1.1.1.1", operant.LeaseDeniedType, nil,
+				operant.LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_NOT_SEALED}),
+			wantType: "AnalysisFailed",
+			wantFail: notTheSpec,
+			wantLog:  "the stats sandbox is not sealed: egress open to 1.1.1.1",
+		},
+		{
 			name: "error - a lease denied for another cause fails as it was",
 			err: temporal.NewNonRetryableApplicationError("sandbox lease denied: sandbox did not start", operant.LeaseDeniedType, nil,
 				operant.LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_START_FAILED}),

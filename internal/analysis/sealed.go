@@ -44,7 +44,13 @@ func failUnsealed(ctx workflow.Context, raw converter.RawValue, err error) error
 	if app.Details(&denied) != nil || denied.Cause != sandboxv1.DenyCause_DENY_CAUSE_NOT_SEALED {
 		return err
 	}
-	_, reason, _ := strings.Cut(app.Message(), "sandbox not sealed: ")
+	// The reason is what follows the library's prefix; a denial worded
+	// otherwise carries it after the lease's, or is the whole message.
+	reason, found := strings.CutPrefix(app.Message(), "sandbox lease denied: ")
+	if !found {
+		reason = app.Message()
+	}
+	reason = strings.TrimPrefix(reason, "sandbox not sealed: ")
 	reason, _, _ = strings.Cut(reason, " (type: ")
 	var charter *mcv1.AnalysisGetRequest
 	if converter.GetDefaultDataConverter().FromPayload(raw.Payload(), &charter) != nil {

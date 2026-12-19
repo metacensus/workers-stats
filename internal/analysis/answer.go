@@ -203,7 +203,10 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 	if v := workflow.GetVersion(ctx, planProposalChange, workflow.DefaultVersion, 2); v >= 1 {
 		plan, err := Plan(reply.GetProposal().GetPlan())
 		if err != nil {
-			return feedback(fmt.Sprintf("the proposal's plan: %v. An effect_sizes step reads %s", err, rowsInput))
+			if errors.Is(err, errOtherInput) {
+				return feedback(fmt.Sprintf("the proposal's plan: %v. An effect_sizes step reads %s", err, rowsInput))
+			}
+			return feedback(fmt.Sprintf("the proposal's plan: %v", err))
 		}
 		if p := reply.GetProposal(); p != nil && workflow.GetVersion(ctx, proposalMeasureChange, workflow.DefaultVersion, 1) == 1 {
 			if err := measures(p.GetPlan(), p.GetSelection().GetMeasure()); err != nil {

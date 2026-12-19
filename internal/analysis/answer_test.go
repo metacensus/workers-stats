@@ -139,6 +139,7 @@ func TestAfterAnswer(t *testing.T) {
 		replyErr     error
 		wantText     string
 		wantFeedback string
+		noFeedback   string // not in the feedback
 		wantEnds     string
 		wantPosts    int
 	}{
@@ -246,6 +247,15 @@ func TestAfterAnswer(t *testing.T) {
 				Step: "s1", Call: "effect_sizes", Params: []*mcv1.AnalysisStep_Param{{Name: "input", Value: "studies.csv"}},
 			}}},
 			wantFeedback: "step s1 of the plan reads studies.csv, which is not the studies' rows. An effect_sizes step reads " + rowsInput,
+		},
+		{
+			name: "error - a proposal whose plan is over the size an analysis holds is feedback without the rows hint",
+			text: "x",
+			proposal: &mcv1.AnalysisMessage_Proposal{Plan: []*mcv1.AnalysisStep{{
+				Step: "s1", Call: "effect_sizes", Why: strings.Repeat("x", handle.MaxFileBytes),
+			}}},
+			wantFeedback: "the proposal's plan: the plan is ",
+			noFeedback:   "An effect_sizes step reads",
 		},
 		{
 			name: "error - a proposal whose plan computes another measure than its selection's is feedback",
@@ -429,6 +439,9 @@ func TestAfterAnswer(t *testing.T) {
 				require.ErrorAs(t, err, &app)
 				require.Equal(t, "FindingsRefused", app.Type())
 				require.Contains(t, app.Message(), tt.wantFeedback)
+				if tt.noFeedback != "" {
+					require.NotContains(t, app.Message(), tt.noFeedback)
+				}
 			case tt.wantEnds != "":
 				require.Error(t, err)
 				require.Contains(t, err.Error(), tt.wantEnds)

@@ -66,7 +66,11 @@ func (a analyzer) prepare(ctx workflow.Context, charter *mcv1.AnalysisGetRequest
 	}
 	plan, err := Plan(spec.GetPlan())
 	if err != nil {
-		return fail(ctx, charter, err.Error()+". Ask the agent to fix it")
+		// Only a refusal a change to the plan fixes is the member's.
+		if errors.Is(err, errOtherInput) || errors.Is(err, errTooLarge) {
+			return fail(ctx, charter, err.Error()+". Ask the agent to fix it")
+		}
+		return fault(ctx, charter, err.Error())
 	}
 	var rows []byte
 	if err := workflow.ExecuteActivity(readingRows(ctx), ReadRowsName, spec, charter.GetAnalysisId()).Get(ctx, &rows); err != nil {
@@ -119,7 +123,7 @@ func refusedStep(exit *handle.Exit) (string, bool) {
 }
 
 // quoted is what stats-run quotes on a line: the ids and values it read.
-var quoted = regexp.MustCompile(`['"].*['"]`)
+var quoted = regexp.MustCompile(`'[^']*'|"[^"]*"`)
 
 // masked is stats-run's output without what it quotes, for the worker's log.
 func masked(output string) string { return quoted.ReplaceAllString(output, "'…'") }

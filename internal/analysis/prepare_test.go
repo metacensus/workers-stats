@@ -20,6 +20,7 @@ import (
 
 	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 	sandboxmocks "github.com/metacensus/library-agents/mocks/sandbox/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
@@ -74,6 +75,11 @@ func TestPrepare(t *testing.T) {
 			name:     "error - a plan reading another input posts Failed",
 			spec:     func(s *mcv1.AnalysisSpec) { s.Plan[0].Params[0].Value = "bcg.csv" },
 			wantFail: "step s1 of the plan reads bcg.csv, which is not the studies' rows. Ask the agent to fix it",
+		},
+		{
+			name:     "error - a plan over the size an analysis holds posts Failed with what to change",
+			spec:     func(s *mcv1.AnalysisSpec) { s.Plan[1].Why = strings.Repeat("x", handle.MaxFileBytes) },
+			wantFail: "the plan is 1051368 bytes, over the 1048576 an analysis can hold. Ask the agent to fix it",
 		},
 		{
 			name:     "error - rows the run cannot use post Failed with what to change",
@@ -131,8 +137,17 @@ func TestPrepare(t *testing.T) {
 			output:   "stats-run: input rows.csv line 3 column 'control_events': '7.5' is not a count\n" + footer,
 			wantPut:  []string{PlanFile, RowsFile, ChecksumsFile},
 			wantFail: notTheSpec,
-			wantLog:  "input rows.csv line 3 column '…' is not a count",
+			wantLog:  "input rows.csv line 3 column '…': '…' is not a count",
 			hidden:   "7.5",
+		},
+		{
+			name:     "error - a refusal quoting two values logs the text between them",
+			exit:     1,
+			output:   "stats-run: input rows.csv: 'a' is not 'b' but 'c'\n" + footer,
+			wantPut:  []string{PlanFile, RowsFile, ChecksumsFile},
+			wantFail: notTheSpec,
+			wantLog:  "input rows.csv: '…' is not '…' but '…'",
+			hidden:   "'b'",
 		},
 		{
 			name:     "error - a runner that dies mid-step posts a fault with its exit",
