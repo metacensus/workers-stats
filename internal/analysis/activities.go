@@ -27,9 +27,10 @@ const (
 )
 
 // Rows reads the rows a spec revision's remaining studies stand for, one per
-// study in the studies' order.
+// study in the studies' order. It logs the absent values it lets through under
+// analysisID, unless that is empty.
 type Rows interface {
-	Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, error)
+	Rows(ctx context.Context, spec *mcv1.AnalysisSpec, analysisID string) ([]Row, error)
 }
 
 type Activities struct {
@@ -58,7 +59,8 @@ func (a *Activities) ReadSpec(ctx context.Context, in *mcv1.AnalysisSpecGetReque
 }
 
 // ReadRows answers RowsFile's bytes: each remaining study's row, and no other.
-func (a *Activities) ReadRows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]byte, error) {
+// prepare alone names analysisID, so after's reading logs no second line.
+func (a *Activities) ReadRows(ctx context.Context, spec *mcv1.AnalysisSpec, analysisID string) ([]byte, error) {
 	studies := remaining(spec)
 	if len(studies) == 0 && len(spec.GetComparability().GetStudies()) > 0 {
 		return nil, notStudies("no study remains: every study the spec names is left out")
@@ -66,7 +68,7 @@ func (a *Activities) ReadRows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]b
 	if err := planNamesLeftOut(spec); err != nil {
 		return nil, err
 	}
-	rows, err := a.Rows.Rows(ctx, spec)
+	rows, err := a.Rows.Rows(ctx, spec, analysisID)
 	if err != nil {
 		return nil, err
 	}

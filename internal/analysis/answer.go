@@ -68,6 +68,10 @@ const planProposalChange = "plan-proposal"
 // RSandbox.
 const planProposalRChange = "plan-proposal-r"
 
+// proposalMeasureChange gates holding a proposal's plan to its selection's
+// measure.
+const proposalMeasureChange = "proposal-measure"
+
 // answerAboutChange gates the reply's about.
 const answerAboutChange = "answer-about"
 
@@ -163,9 +167,9 @@ func newest(messages *mcv1.AnalysisMessageList) ([]byte, error) {
 
 // afterAnswer posts the agent's reply, each artifact it names appended as
 // text, read here before the sandbox is released. An artifact the sandbox
-// does not hold or a reply cannot carry, and a reply Plan, stats-run or the
-// API refuses as invalid, are feedback to the agent. The reply posts at most
-// once: Reply retries only a failure that proves nothing was written, and any
+// does not hold or a reply cannot carry, and a reply Plan, measures, stats-run
+// or the API refuses as invalid, are feedback to the agent. The reply posts at
+// most once: Reply retries only a failure that proves nothing was written, and any
 // other failure, a retryable artifact read among them, ends the Operant, and
 // the session notes it.
 func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest, result *operant.Result[*mcv1.AnalysisMessageReplyRequest], sandbox *sandboxv1.Handle, sandboxName string) error {
@@ -196,6 +200,11 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 		plan, err := Plan(reply.GetProposal().GetPlan())
 		if err != nil {
 			return feedback("the proposal's plan: " + err.Error())
+		}
+		if p := reply.GetProposal(); p != nil && workflow.GetVersion(ctx, proposalMeasureChange, workflow.DefaultVersion, 1) == 1 {
+			if err := measures(p.GetPlan(), p.GetSelection().GetMeasure()); err != nil {
+				return feedback("the proposal: " + err.Error())
+			}
 		}
 		if reply.GetProposal() != nil && checksProposals(ctx, sandboxName, v) {
 			if err := handle.Put(ctx, sandbox, ProposalFile, plan); err != nil {
