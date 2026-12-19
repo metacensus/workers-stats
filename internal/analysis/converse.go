@@ -45,15 +45,21 @@ const (
 	// answerer's reply, so continue-as-new cancels no answer in flight.
 	replyPoll = time.Minute
 	replyWait = 30 * time.Minute
+	// idleEnd is how long a session waits with no message before it completes
+	// and cancels its answerer. A quiet chat's model context leaves
+	// Temporal's history the namespace's retention after it.
+	idleEnd = 12 * time.Hour
 	// noteDroppedChange gates noting the answer continue-as-new cancels, and
 	// a continued run's reading what arrived as it continued.
 	noteDroppedChange = "note-dropped-answer"
 	// explainAboutChange gates appending the finding a message is about.
 	explainAboutChange = "explain-about"
+	// idleEndChange gates the session's ending when idle.
+	idleEndChange = "idle-end"
 )
 
 // Conversation is a ConverseSpec workflow, which hands each new member
-// message to one long-lived Operant, Answerer, that replies itself.
+// message to one Operant, Answerer, that replies itself.
 type Conversation struct {
 	Name     string
 	Answerer string
@@ -82,6 +88,7 @@ func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisMessageListRe
 	})
 	s := &session{Conversation: c, spec: spec, seen: spec.GetAfter()}
 	s.noting = workflow.GetVersion(ctx, noteDroppedChange, workflow.DefaultVersion, 1) == 1
+	ending := workflow.GetVersion(ctx, idleEndChange, workflow.DefaultVersion, 1) == 1
 	// A continued run answers any message signalled while the last drained;
 	// a read that fails here is only logged, since no one may be waiting.
 	if s.noting && spec.GetAfter() > 0 {
@@ -111,10 +118,19 @@ func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisMessageListRe
 		if polling {
 			sel.AddFuture(workflow.NewTimer(timerCtx, replyPoll), func(workflow.Future) { waited += replyPoll })
 		}
+		idle := false
+		if ending {
+			sel.AddFuture(workflow.NewTimer(timerCtx, idleEnd), func(workflow.Future) { idle = true })
+		}
 		sel.Select(ctx)
 		cancelTimer()
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		// Completing cancels the answerer, so ended never runs and nothing
+		// is posted; the next message starts a new run and answerer.
+		if idle && signals.Len() == 0 {
+			return nil
 		}
 		if polling && signals.Len() == 0 && s.drained(ctx, waited) {
 			next := &mcv1.AnalysisMessageListRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetAnalysisSpecId(), After: s.seen}
@@ -205,7 +221,7 @@ func (s *session) explain(ctx workflow.Context, about *mcv1.AnalysisMessage_Abou
 }
 
 // start runs a new answerer, named for the first seq it answers. Continuing
-// as new cancels it, and its cancellation releases its sandbox.
+// as new, or completing when idle, cancels it, and its cancellation releases its sandbox.
 func (s *session) start(ctx workflow.Context, seq uint32) error {
 	opts := workflow.ChildWorkflowOptions{
 		WorkflowID:        fmt.Sprintf("%s/answer-%d", workflow.GetInfo(ctx).WorkflowExecution.ID, seq),
