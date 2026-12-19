@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,12 +25,29 @@ type rowsFunc func() ([]Row, error)
 func (f rowsFunc) Rows(context.Context, *mcv1.AnalysisSpec) ([]Row, error) { return f() }
 
 func TestReadRows(t *testing.T) {
+	all := func(r []Row) ([]Row, error) { return r, nil }
+	// rest is the rows without the last study's, comstock-1976's.
+	rest := func(r []Row) ([]Row, error) { return r[:12], nil }
+	var papers []string
+	for _, r := range fixtureRows(t) {
+		papers = append(papers, r.PaperID)
+	}
 	tests := []struct {
 		name  string
+		spec  func(*mcv1.AnalysisSpec) // leaves out comstock-1976, when it succeeds
 		rows  func([]Row) ([]Row, error)
 		error string
 	}{
-		{name: "success - one row per study", rows: func(r []Row) ([]Row, error) { return r, nil }},
+		{
+			name:  "error - every study left out, and no row read",
+			spec:  exclude(papers...),
+			rows:  func([]Row) ([]Row, error) { return nil, errors.New("read") },
+			error: "every study the spec names is left out",
+		},
+		{name: "success - one row per study", rows: all},
+		{name: "success - no row for an excluded paper's study", spec: exclude("comstock-1976"), rows: rest},
+		{name: "success - no row for an overlap's dropped paper's study", spec: overlap("comstock-1974", "comstock-1976"), rows: rest},
+		{name: "error - a left-out study's row", spec: exclude("comstock-1976"), rows: all, error: "13 rows for 12 studies"},
 		{name: "error - a study without its row", rows: func(r []Row) ([]Row, error) { return r[1:], nil }, error: "12 rows for 13 studies"},
 		{
 			name: "error - a row another study's",
@@ -45,13 +63,18 @@ func TestReadRows(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			rows := fixtureRows(t)
 			a := &Activities{Rows: rowsFunc(func() ([]Row, error) { return tt.rows(rows) })}
-			got, err := a.ReadRows(context.Background(), fixtureSpec(t))
+			spec, want := fixtureSpec(t), string(read(t, "inputs/bcg.csv"))
+			if tt.spec != nil {
+				tt.spec(spec)
+				want, _, _ = strings.Cut(want, "bcg-13,")
+			}
+			got, err := a.ReadRows(context.Background(), spec)
 			if tt.error != "" {
 				require.ErrorContains(t, err, tt.error)
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, string(read(t, "inputs/bcg.csv")), string(got))
+			require.Equal(t, want, string(got))
 		})
 	}
 }
