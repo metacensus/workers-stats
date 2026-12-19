@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,12 +20,14 @@ func TestPlan(t *testing.T) {
 		name  string
 		spec  func(*mcv1.AnalysisSpec)
 		error string
+		cause error // what the error wraps; none when unset
 	}{
 		{name: "success - the fixture's steps"},
 		{
 			name:  "error - an input other than the staged rows",
 			spec:  func(s *mcv1.AnalysisSpec) { s.Plan[0].Params[0].Value = "bcg.csv" },
 			error: "step s1 of the plan reads bcg.csv, which is not the studies' rows",
+			cause: errOtherInput,
 		},
 		{
 			name: "error - over the file cap",
@@ -32,6 +35,12 @@ func TestPlan(t *testing.T) {
 				s.Plan[1].Why = strings.Repeat("x", handle.MaxFileBytes)
 			},
 			error: "over the 1048576",
+			cause: errTooLarge,
+		},
+		{
+			name:  "error - a step protojson cannot marshal wraps no cause a change fixes",
+			spec:  func(s *mcv1.AnalysisSpec) { s.Plan[1].Why = "\xff" },
+			error: "invalid UTF-8",
 		},
 	}
 	for _, tt := range tests {
@@ -43,6 +52,9 @@ func TestPlan(t *testing.T) {
 			got, err := Plan(spec.GetPlan())
 			if tt.error != "" {
 				require.ErrorContains(t, err, tt.error)
+				for _, cause := range []error{errOtherInput, errTooLarge} {
+					require.Equal(t, cause == tt.cause, errors.Is(err, cause), "wraps %v", cause)
+				}
 				return
 			}
 			require.NoError(t, err)

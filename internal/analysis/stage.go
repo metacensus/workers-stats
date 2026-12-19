@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -36,6 +37,22 @@ type Row struct {
 	ControlEvents, ControlTotal     uint64
 }
 
+// errOtherInput and errTooLarge are what Plan's refusals a change to the
+// plan fixes wrap; any other error Plan returns is a fault.
+var (
+	errOtherInput = errors.New("a step reads another input")
+	errTooLarge   = errors.New("over the size an analysis holds")
+)
+
+// planRefusal is an error's text with the cause a caller tells it by.
+type planRefusal struct {
+	text  string
+	cause error
+}
+
+func (r planRefusal) Error() string { return r.text }
+func (r planRefusal) Unwrap() error { return r.cause }
+
 // Plan is a plan as stats-run reads it: a JSON list of its steps in
 // protojson form, indented, the same bytes for the same steps in any build.
 // It refuses an effect_sizes step that reads another input than RowsFile.
@@ -45,7 +62,7 @@ func Plan(plan []*mcv1.AnalysisStep) ([]byte, error) {
 		if s.GetCall() == "effect_sizes" {
 			for _, p := range s.GetParams() {
 				if p.GetName() == "input" && p.GetValue() != rowsInput {
-					return nil, fmt.Errorf("step %s of the plan reads %s, which is not the studies' rows", s.GetStep(), p.GetValue())
+					return nil, planRefusal{fmt.Sprintf("step %s of the plan reads %s, which is not the studies' rows", s.GetStep(), p.GetValue()), errOtherInput}
 				}
 			}
 		}
@@ -93,7 +110,7 @@ func Checksums(files map[string][]byte) []byte {
 
 func sized(what string, data []byte) ([]byte, error) {
 	if len(data) > handle.MaxFileBytes {
-		return nil, fmt.Errorf("%s is %d bytes, over the %d an analysis can hold", what, len(data), handle.MaxFileBytes)
+		return nil, planRefusal{fmt.Sprintf("%s is %d bytes, over the %d an analysis can hold", what, len(data), handle.MaxFileBytes), errTooLarge}
 	}
 	return data, nil
 }
