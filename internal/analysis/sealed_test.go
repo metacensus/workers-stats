@@ -1,11 +1,14 @@
 package analysis
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
@@ -23,13 +26,15 @@ func TestFailUnsealed(t *testing.T) {
 		err      error
 		wantType string
 		wantFail string
+		wantLog  string
 	}{
 		{
-			name: "error - a lease denied as not sealed posts Failed naming the seal",
+			name: "error - a lease denied as not sealed posts a fault",
 			err: temporal.NewNonRetryableApplicationError("sandbox lease denied: sandbox not sealed: tcp 1.1.1.1:443 got out (type: SandboxNotSealed, retryable: false)", operant.LeaseDeniedType, nil,
 				operant.LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_NOT_SEALED}),
 			wantType: "AnalysisFailed",
-			wantFail: "the stats sandbox is not sealed: tcp 1.1.1.1:443 got out",
+			wantFail: notTheSpec,
+			wantLog:  "the stats sandbox is not sealed: tcp 1.1.1.1:443 got out",
 		},
 		{
 			name: "error - a lease denied for another cause fails as it was",
@@ -53,7 +58,10 @@ func TestFailUnsealed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			var logged bytes.Buffer
+			suite := &testsuite.WorkflowTestSuite{}
+			suite.SetLogger(log.NewStructuredLogger(slog.New(slog.NewJSONHandler(&logged, nil))))
+			env := suite.NewTestWorkflowEnvironment()
 			var posted []*mcv1.AnalysisUpdateRequest
 			register(env, PostAnalysisName, func(_ context.Context, in *mcv1.AnalysisUpdateRequest) (*mcv1.Analysis, error) {
 				posted = append(posted, in)
@@ -68,6 +76,7 @@ func TestFailUnsealed(t *testing.T) {
 			env.ExecuteWorkflow(AnalyzePythonName, converter.NewRawValue(payload), (*operantv1.Resume)(nil))
 			err = env.GetWorkflowError()
 
+			requireFault(t, logged.String(), tt.wantLog, "")
 			if tt.wantType == "" {
 				require.NoError(t, err)
 				require.Empty(t, posted)

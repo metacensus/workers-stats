@@ -60,7 +60,7 @@ func planNamesLeftOut(spec *mcv1.AnalysisSpec) error {
 		}
 		for _, p := range step.GetParams() {
 			if paper, leftOut := papers[p.GetValue()]; leftOut && p.GetName() == "row" {
-				return notStudies("step %s marks row %s as not poolable, but the spec leaves out its study, %s", step.GetStep(), p.GetValue(), paper)
+				return fmt.Errorf("step %s of the plan marks row %s as not poolable, but the spec leaves out its study, %s. Remove the mark, or keep the study", step.GetStep(), p.GetValue(), paper)
 			}
 		}
 	}
@@ -69,8 +69,8 @@ func planNamesLeftOut(spec *mcv1.AnalysisSpec) error {
 
 func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec, analysisID string) ([]Row, error) {
 	sel := spec.GetSelection()
-	if sel.GetCounts() == nil {
-		return nil, temporal.NewNonRetryableApplicationError("stats-run pools from counts; the selection sets none", "RowsNotCounts", nil)
+	if c := sel.GetCounts(); c.GetEvents() == "" || c.GetTotal() == "" {
+		return nil, temporal.NewNonRetryableApplicationError("an analysis pools from counts, and the selection sets none. Choose the fields that hold the events and the total", "RowsNotCounts", nil)
 	}
 	if err := agrees(spec); err != nil {
 		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "SpecRefused", nil)
@@ -125,7 +125,7 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec, analysisI
 func arm(byKey map[string][]*mcv1.ResultRow, label, key, paper string, fit *fitting) (events, total uint64, err error) {
 	sel, found := fit.sel, byKey[key]
 	if len(found) != 1 {
-		return 0, 0, notStudies("%s arm row %s of %s: %d rows at schema %s, not one", label, key, paper, len(found), sel.GetSchemaVersion())
+		return 0, 0, notStudies("the %s arm of %s is row %s, which the run's results at schema version %s hold %d times, not once. Choose another row for the study", label, paper, key, sel.GetSchemaVersion(), len(found))
 	}
 	if err = fit.fits(byKey, found[0], label, paper); err != nil {
 		return 0, 0, err
@@ -138,7 +138,7 @@ func arm(byKey map[string][]*mcv1.ResultRow, label, key, paper string, fit *fitt
 		return 0, 0, err
 	}
 	if total == 0 || events > total {
-		return 0, 0, notStudies("row %s of %s: %s is not positive and at least %s", key, paper, counts.GetTotal(), counts.GetEvents())
+		return 0, 0, notStudies("row %s of %s: %s is not positive and at least %s. Choose other fields, or leave the study out", key, paper, counts.GetTotal(), counts.GetEvents())
 	}
 	return events, total, nil
 }
@@ -151,6 +151,7 @@ func integer(row *mcv1.ResultRow, field, paper string, derived bool) (uint64, er
 	refuse := func(why string) (uint64, error) {
 		return 0, notStudies("row %s of %s: field %s %s", row.GetKey(), paper, field, why)
 	}
+	const notInteger = "is not one non-negative integer. Choose another field or row, or leave the study out"
 	var cells []*mcv1.ResultCell
 	for _, c := range row.GetCells() {
 		if c.GetField() == field {
@@ -158,10 +159,10 @@ func integer(row *mcv1.ResultRow, field, paper string, derived bool) (uint64, er
 		}
 	}
 	if len(cells) != 1 || len(cells[0].GetValues()) != 1 {
-		return refuse("is not one non-negative integer")
+		return refuse(notInteger)
 	}
 	if !derived && len(cells[0].GetEvidenceKeys()) == 0 {
-		return refuse("is derived, and the selection keeps reported values only")
+		return refuse("is derived, and the selection keeps reported values only. Include derived values, or leave the study out")
 	}
 	v := cells[0].GetValues()[0]
 	switch v.GetKind() {
@@ -177,7 +178,7 @@ func integer(row *mcv1.ResultRow, field, paper string, derived bool) (uint64, er
 			return n, nil
 		}
 	}
-	return refuse("is not one non-negative integer")
+	return refuse(notInteger)
 }
 
 func notStudies(format string, args ...any) error {

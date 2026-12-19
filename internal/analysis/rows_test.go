@@ -142,7 +142,13 @@ func TestResultRows_Rows(t *testing.T) {
 			name:  "error - a selection without counts",
 			spec:  func(s *mcv1.AnalysisSpec) { s.Selection.Counts = nil },
 			kind:  "RowsNotCounts",
-			error: "stats-run pools from counts; the selection sets none",
+			error: "an analysis pools from counts, and the selection sets none. Choose the fields that hold the events and the total",
+		},
+		{
+			name:  "error - a selection whose counts name no total",
+			spec:  func(s *mcv1.AnalysisSpec) { s.Selection.Counts.Total = "" },
+			kind:  "RowsNotCounts",
+			error: "an analysis pools from counts, and the selection sets none",
 		},
 		{
 			name: "error - variants, which the worker does not read",
@@ -340,7 +346,7 @@ func TestResultRows_Rows(t *testing.T) {
 			name:    "error - an arm row not in the results",
 			results: func(r map[string][]*mcv1.Result) { r["paper-b"][0].Rows = r["paper-b"][0].Rows[:2] },
 			kind:    "RowsNotStudies",
-			error:   "comparator arm row b-cmp of paper-b: 0 rows at schema v2, not one",
+			error:   "the comparator arm of paper-b is row b-cmp, which the run's results at schema version v2 hold 0 times, not once. Choose another row for the study",
 		},
 		{
 			name: "error - two rows for one key",
@@ -350,32 +356,32 @@ func TestResultRows_Rows(t *testing.T) {
 				}})
 			},
 			kind:  "RowsNotStudies",
-			error: "exposed arm row a-exp of paper-a: 2 rows at schema v2, not one",
+			error: "the exposed arm of paper-a is row a-exp, which the run's results at schema version v2 hold 2 times, not once. Choose another row for the study",
 		},
 		{
 			name:    "error - a missing cell",
 			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells = aExp(r).Cells[:1] },
 			kind:    "RowsNotStudies",
-			error:   "row a-exp of paper-a: field n_total is not one non-negative integer",
+			error:   "row a-exp of paper-a: field n_total is not one non-negative integer. Choose another field or row, or leave the study out",
 		},
 		{
 			name:    "error - a derived count, where the selection keeps reported values",
 			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[1].EvidenceKeys = nil },
 			kind:    "RowsNotStudies",
-			error:   "row a-exp of paper-a: field n_total is derived, and the selection keeps reported values only",
+			error:   "row a-exp of paper-a: field n_total is derived, and the selection keeps reported values only. Include derived values, or leave the study out",
 		},
 		{
 			name:    "error - a decimal count",
 			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[0].Values[0] = number("2.5") },
 			kind:    "RowsNotStudies",
-			error:   "row a-exp of paper-a: field n_events is not one non-negative integer",
+			error:   "row a-exp of paper-a: field n_events is not one non-negative integer. Choose another field or row, or leave the study out",
 			hidden:  "2.5",
 		},
 		{
 			name:    "error - a negative count",
 			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[0].Values[0] = number("-4") },
 			kind:    "RowsNotStudies",
-			error:   "row a-exp of paper-a: field n_events is not one non-negative integer",
+			error:   "row a-exp of paper-a: field n_events is not one non-negative integer. Choose another field or row, or leave the study out",
 			hidden:  "-4",
 		},
 		{
@@ -386,13 +392,13 @@ func TestResultRows_Rows(t *testing.T) {
 				}}
 			},
 			kind:  "RowsNotStudies",
-			error: "row a-exp of paper-a: field n_total is not one non-negative integer",
+			error: "row a-exp of paper-a: field n_total is not one non-negative integer. Choose another field or row, or leave the study out",
 		},
 		{
 			name:    "error - a bound printed as a count",
 			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[0].Values[0] = quantity("<5", "5") },
 			kind:    "RowsNotStudies",
-			error:   "row a-exp of paper-a: field n_events is not one non-negative integer",
+			error:   "row a-exp of paper-a: field n_events is not one non-negative integer. Choose another field or row, or leave the study out",
 			hidden:  "<5",
 		},
 		{
@@ -403,7 +409,7 @@ func TestResultRows_Rows(t *testing.T) {
 				aExp(r).Cells[0].Values[0] = v
 			},
 			kind:   "RowsNotStudies",
-			error:  "row a-exp of paper-a: field n_events is not one non-negative integer",
+			error:  "row a-exp of paper-a: field n_events is not one non-negative integer. Choose another field or row, or leave the study out",
 			hidden: "5%",
 		},
 		{
@@ -414,7 +420,7 @@ func TestResultRows_Rows(t *testing.T) {
 				aExp(r).Cells[0].Values[0] = v
 			},
 			kind:  "RowsNotStudies",
-			error: "row a-exp of paper-a: field n_events is not one non-negative integer",
+			error: "row a-exp of paper-a: field n_events is not one non-negative integer. Choose another field or row, or leave the study out",
 		},
 		{
 			name: "error - two values in a cell",
@@ -422,7 +428,7 @@ func TestResultRows_Rows(t *testing.T) {
 				aExp(r).Cells[0].Values = append(aExp(r).Cells[0].Values, number("4"))
 			},
 			kind:  "RowsNotStudies",
-			error: "row a-exp of paper-a: field n_events is not one non-negative integer",
+			error: "row a-exp of paper-a: field n_events is not one non-negative integer. Choose another field or row, or leave the study out",
 		},
 		{
 			name: "error - a count as text",
@@ -430,13 +436,13 @@ func TestResultRows_Rows(t *testing.T) {
 				aExp(r).Cells[0].Values[0] = &mcv1.Value{Kind: mcv1.Value_Text, Text: "3"}
 			},
 			kind:  "RowsNotStudies",
-			error: "row a-exp of paper-a: field n_events is not one non-negative integer",
+			error: "row a-exp of paper-a: field n_events is not one non-negative integer. Choose another field or row, or leave the study out",
 		},
 		{
 			name:    "error - more events than the total",
 			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[0].Values[0] = number("2000") },
 			kind:    "RowsNotStudies",
-			error:   "row a-exp of paper-a: n_total is not positive and at least n_events",
+			error:   "row a-exp of paper-a: n_total is not positive and at least n_events. Choose other fields, or leave the study out",
 			hidden:  "2000",
 		},
 		{
@@ -445,7 +451,7 @@ func TestResultRows_Rows(t *testing.T) {
 				aExp(r).Cells[0].Values[0], aExp(r).Cells[1].Values[0] = number("0"), number("0")
 			},
 			kind:  "RowsNotStudies",
-			error: "row a-exp of paper-a: n_total is not positive and at least n_events",
+			error: "row a-exp of paper-a: n_total is not positive and at least n_events. Choose other fields, or leave the study out",
 		},
 		{
 			name:   "error - a refusal does not retry, typed by its code",
