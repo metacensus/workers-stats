@@ -122,8 +122,9 @@ func refusedStep(exit *handle.Exit) (string, bool) {
 	return head(why, reasonMax) + ". Ask the agent to fix it", true
 }
 
-// quoted is what stats-run quotes on a line: the ids and values it read.
-var quoted = regexp.MustCompile(`'[^']*'|"[^"]*"`)
+// quoted is what stats-run quotes on a line: the ids and values it read, a
+// backslash-escaped quote inside one belonging to it.
+var quoted = regexp.MustCompile(`'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"`)
 
 // masked is stats-run's output without what it quotes, for the worker's log.
 func masked(output string) string { return quoted.ReplaceAllString(output, "'…'") }
