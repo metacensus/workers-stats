@@ -3,6 +3,7 @@ package analysis
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,20 @@ func readingRows(ctx workflow.Context) workflow.Context {
 	return workflow.WithActivityOptions(ctx, opts)
 }
 
+// remaining is the studies a spec combines: those whose paper it neither
+// excludes nor drops for an overlap. Its studies may still list either.
+func remaining(spec *mcv1.AnalysisSpec) []*mcv1.AnalysisComparability_Study {
+	c := spec.GetComparability()
+	leftOut := map[string]bool{}
+	for _, e := range c.GetExclusions() {
+		leftOut[e.GetPaperId()] = true
+	}
+	for _, o := range c.GetOverlaps() {
+		leftOut[o.GetDroppedPaperId()] = true
+	}
+	return slices.DeleteFunc(slices.Clone(c.GetStudies()), func(s *mcv1.AnalysisComparability_Study) bool { return leftOut[s.GetPaperId()] })
+}
+
 func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, error) {
 	sel := spec.GetSelection()
 	if sel.GetCounts() == nil {
@@ -46,7 +61,7 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 		}
 	}
 	papers := map[string]map[string][]*mcv1.ResultRow{}
-	studies := spec.GetComparability().GetStudies()
+	studies := remaining(spec)
 	rows := make([]Row, 0, len(studies))
 	for _, s := range studies {
 		byKey, read := papers[s.GetPaperId()]

@@ -26,8 +26,8 @@ const (
 	TranscriptName   = "stats.v1.ReadTranscript"
 )
 
-// Rows reads the rows a spec revision's studies stand for, one per study in
-// the studies' order.
+// Rows reads the rows a spec revision's remaining studies stand for, one per
+// study in the studies' order.
 type Rows interface {
 	Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, error)
 }
@@ -57,13 +57,16 @@ func (a *Activities) ReadSpec(ctx context.Context, in *mcv1.AnalysisSpecGetReque
 	return spec, refused(a.API.Call(ctx, "GetAnalysisSpec", in, spec))
 }
 
-// ReadRows answers RowsFile's bytes: each study's row, and no other.
+// ReadRows answers RowsFile's bytes: each remaining study's row, and no other.
 func (a *Activities) ReadRows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]byte, error) {
+	studies := remaining(spec)
+	if len(studies) == 0 {
+		return nil, notStudies("no study remains: every study the spec names is left out")
+	}
 	rows, err := a.Rows.Rows(ctx, spec)
 	if err != nil {
 		return nil, err
 	}
-	studies := spec.GetComparability().GetStudies()
 	if len(rows) != len(studies) {
 		return nil, notStudies("%d rows for %d studies", len(rows), len(studies))
 	}
