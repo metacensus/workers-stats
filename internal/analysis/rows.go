@@ -3,6 +3,7 @@ package analysis
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,7 +22,7 @@ type ResultRows struct {
 	API *api.Client
 }
 
-// readingRows is ReadRows' options: it reads every study paper's results,
+// readingRows is ReadRows' options: it reads every remaining study's results,
 // heartbeating after each call, which may take the API client's whole minute.
 func readingRows(ctx workflow.Context) workflow.Context {
 	opts := workflow.GetActivityOptions(ctx)
@@ -29,10 +30,50 @@ func readingRows(ctx workflow.Context) workflow.Context {
 	return workflow.WithActivityOptions(ctx, opts)
 }
 
-func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, error) {
+// remaining is the studies a spec combines: those whose paper it neither
+// excludes nor drops for an overlap. Its studies may still list either.
+func remaining(spec *mcv1.AnalysisSpec) []*mcv1.AnalysisComparability_Study {
+	c := spec.GetComparability()
+	leftOut := map[string]bool{}
+	for _, e := range c.GetExclusions() {
+		leftOut[e.GetPaperId()] = true
+	}
+	for _, o := range c.GetOverlaps() {
+		leftOut[o.GetDroppedPaperId()] = true
+	}
+	return slices.DeleteFunc(slices.Clone(c.GetStudies()), func(s *mcv1.AnalysisComparability_Study) bool { return leftOut[s.GetPaperId()] })
+}
+
+// planNamesLeftOut refuses a plan step that marks a left-out study's row as
+// not poolable.
+func planNamesLeftOut(spec *mcv1.AnalysisSpec) error {
+	papers := map[string]string{}
+	for _, s := range spec.GetComparability().GetStudies() {
+		papers[s.GetExposedRowId()] = s.GetPaperId()
+	}
+	for _, s := range remaining(spec) {
+		delete(papers, s.GetExposedRowId())
+	}
+	for _, step := range spec.GetPlan() {
+		if step.GetCall() != "not_poolable" {
+			continue
+		}
+		for _, p := range step.GetParams() {
+			if paper, leftOut := papers[p.GetValue()]; leftOut && p.GetName() == "row" {
+				return notStudies("step %s marks row %s as not poolable, but the spec leaves out its study, %s", step.GetStep(), p.GetValue(), paper)
+			}
+		}
+	}
+	return nil
+}
+
+func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec, analysisID string) ([]Row, error) {
 	sel := spec.GetSelection()
 	if sel.GetCounts() == nil {
 		return nil, temporal.NewNonRetryableApplicationError("stats-run pools from counts; the selection sets none", "RowsNotCounts", nil)
+	}
+	if err := agrees(spec); err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "SpecRefused", nil)
 	}
 	list := &mcv1.ResultList{}
 	if err := r.API.Call(ctx, "ListResults", &mcv1.ResultListRequest{TopicId: spec.GetTopicId(), RunId: sel.GetRunId()}, list); err != nil {
@@ -46,7 +87,8 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 		}
 	}
 	papers := map[string]map[string][]*mcv1.ResultRow{}
-	studies := spec.GetComparability().GetStudies()
+	fit := &fitting{sel: sel, absent: map[string]int{}}
+	studies := remaining(spec)
 	rows := make([]Row, 0, len(studies))
 	for _, s := range studies {
 		byKey, read := papers[s.GetPaperId()]
@@ -66,21 +108,27 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 		}
 		row := Row{RowID: s.GetExposedRowId(), PaperID: s.GetPaperId()}
 		var err error
-		if row.TreatmentEvents, row.TreatmentTotal, err = arm(byKey, "exposed", s.GetExposedRowId(), s.GetPaperId(), sel); err != nil {
+		if row.TreatmentEvents, row.TreatmentTotal, err = arm(byKey, "exposed", s.GetExposedRowId(), s.GetPaperId(), fit); err != nil {
 			return nil, err
 		}
-		if row.ControlEvents, row.ControlTotal, err = arm(byKey, "comparator", s.GetComparatorRowId(), s.GetPaperId(), sel); err != nil {
+		if row.ControlEvents, row.ControlTotal, err = arm(byKey, "comparator", s.GetComparatorRowId(), s.GetPaperId(), fit); err != nil {
 			return nil, err
 		}
 		rows = append(rows, row)
 	}
+	if analysisID != "" && len(fit.absent) > 0 {
+		activity.GetLogger(ctx).Warn("arm rows let through without a value for a clause's field", "analysisId", analysisID, "absent", fit.absent)
+	}
 	return rows, nil
 }
 
-func arm(byKey map[string][]*mcv1.ResultRow, label, key, paper string, sel *mcv1.AnalysisSelection) (events, total uint64, err error) {
-	found := byKey[key]
+func arm(byKey map[string][]*mcv1.ResultRow, label, key, paper string, fit *fitting) (events, total uint64, err error) {
+	sel, found := fit.sel, byKey[key]
 	if len(found) != 1 {
 		return 0, 0, notStudies("%s arm row %s of %s: %d rows at schema %s, not one", label, key, paper, len(found), sel.GetSchemaVersion())
+	}
+	if err = fit.fits(byKey, found[0], label, paper); err != nil {
+		return 0, 0, err
 	}
 	counts := sel.GetCounts()
 	if events, err = integer(found[0], counts.GetEvents(), paper, sel.GetIncludeDerived()); err != nil {

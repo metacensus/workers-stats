@@ -20,6 +20,7 @@ import (
 func TestAfter(t *testing.T) {
 	tests := []struct {
 		name     string
+		spec     func(*mcv1.AnalysisSpec)
 		sandbox  func(files map[string][]byte)
 		output   func(*mcv1.AnalysisUpdateRequest)
 		postErr  error
@@ -44,6 +45,11 @@ func TestAfter(t *testing.T) {
 				o.Findings[0].PooledEstimate.Rows[0].RowId = "bcg-99"
 				byArm(o.Findings[4].NotPoolable.Studies[0], "bcg-08")
 			},
+		},
+		{
+			name:   "success - an estimate naming a left-out study's row is not given its arm rows",
+			spec:   exclude("aronson-1948"),
+			posted: func(o *mcv1.AnalysisUpdateRequest) { byArm(o.Findings[4].NotPoolable.Studies[0], "bcg-08") },
 		},
 		{
 			name:     "error - rows rewritten in the sandbox are feedback",
@@ -82,6 +88,9 @@ func TestAfter(t *testing.T) {
 			now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 			env.SetStartTime(now)
 			spec := fixtureSpec(t)
+			if tt.spec != nil {
+				tt.spec(spec)
+			}
 			plan, err := Plan(spec.GetPlan())
 			require.NoError(t, err)
 			rows := read(t, "inputs/bcg.csv")
@@ -94,7 +103,10 @@ func TestAfter(t *testing.T) {
 				return &mcv1.Analysis{Id: in.GetAnalysisId(), TopicId: in.GetTopicId(), AnalysisSpecId: spec.GetId(), SpecRevision: spec.GetRevision(), Sandbox: mcv1.AnalysisSandbox_StatsPython}, nil
 			})
 			register(env, ReadSpecName, func(context.Context, *mcv1.AnalysisSpecGetRequest) (*mcv1.AnalysisSpec, error) { return spec, nil })
-			register(env, ReadRowsName, func(context.Context, *mcv1.AnalysisSpec) ([]byte, error) { return rows, nil })
+			register(env, ReadRowsName, func(_ context.Context, _ *mcv1.AnalysisSpec, analysisID string) ([]byte, error) {
+				require.Empty(t, analysisID, "prepare logged the absent values")
+				return rows, nil
+			})
 			register(env, PostAnalysisName, func(_ context.Context, in *mcv1.AnalysisUpdateRequest) (*mcv1.Analysis, error) {
 				posted = append(posted, in)
 				return &mcv1.Analysis{}, tt.postErr

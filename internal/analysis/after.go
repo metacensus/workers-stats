@@ -38,7 +38,7 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 		return err
 	}
 	var rows []byte
-	if err := workflow.ExecuteActivity(readingRows(ctx), ReadRowsName, spec).Get(ctx, &rows); err != nil {
+	if err := workflow.ExecuteActivity(readingRows(ctx), ReadRowsName, spec, "").Get(ctx, &rows); err != nil {
 		return ends(err)
 	}
 
@@ -77,10 +77,11 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 // byArms names each study estimate by its study's arm rows: the API refuses
 // one naming row_id under counts, and the agent names studies by rows.csv's
 // row_id, the exposed arm row's key, so After fills `from` with the arm
-// rows' count cells, which rows.csv does not name.
+// rows' count cells, which rows.csv does not name. An estimate naming a
+// left-out study keeps its row_id, which the API refuses.
 func byArms(post *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec) {
 	studies := map[string]*mcv1.AnalysisComparability_Study{}
-	for _, s := range spec.GetComparability().GetStudies() {
+	for _, s := range remaining(spec) {
 		studies[s.GetExposedRowId()] = s
 	}
 	counts := spec.GetSelection().GetCounts()

@@ -68,6 +68,13 @@ const planProposalChange = "plan-proposal"
 // RSandbox.
 const planProposalRChange = "plan-proposal-r"
 
+// proposalMeasureChange gates holding a proposal's plan to its selection's
+// measure.
+const proposalMeasureChange = "proposal-measure"
+
+// answerAboutChange gates the reply's about.
+const answerAboutChange = "answer-about"
+
 // bounded retries an activity a few times over about a minute.
 var bounded = &temporal.RetryPolicy{InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 30 * time.Second, MaximumAttempts: 5}
 
@@ -160,9 +167,9 @@ func newest(messages *mcv1.AnalysisMessageList) ([]byte, error) {
 
 // afterAnswer posts the agent's reply, each artifact it names appended as
 // text, read here before the sandbox is released. An artifact the sandbox
-// does not hold or a reply cannot carry, and a reply Plan, stats-run or the
-// API refuses as invalid, are feedback to the agent. The reply posts at most
-// once: Reply retries only a failure that proves nothing was written, and any
+// does not hold or a reply cannot carry, and a reply Plan, measures, stats-run
+// or the API refuses as invalid, are feedback to the agent. The reply posts at
+// most once: Reply retries only a failure that proves nothing was written, and any
 // other failure, a retryable artifact read among them, ends the Operant, and
 // the session notes it.
 func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest, result *operant.Result[*mcv1.AnalysisMessageReplyRequest], sandbox *sandboxv1.Handle, sandboxName string) error {
@@ -194,6 +201,11 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 		if err != nil {
 			return feedback("the proposal's plan: " + err.Error())
 		}
+		if p := reply.GetProposal(); p != nil && workflow.GetVersion(ctx, proposalMeasureChange, workflow.DefaultVersion, 1) == 1 {
+			if err := measures(p.GetPlan(), p.GetSelection().GetMeasure()); err != nil {
+				return feedback("the proposal: " + err.Error())
+			}
+		}
 		if reply.GetProposal() != nil && checksProposals(ctx, sandboxName, v) {
 			if err := handle.Put(ctx, sandbox, ProposalFile, plan); err != nil {
 				return ends(err)
@@ -212,6 +224,13 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 			}
 		}
 	}
+	if workflow.GetVersion(ctx, answerAboutChange, workflow.DefaultVersion, 1) == 1 && proto.Size(reply.GetAbout()) == 0 {
+		about, err := unansweredAbout(ctx, charter)
+		if err != nil {
+			workflow.GetLogger(ctx).Error("about not read for the reply", "error", err)
+		}
+		reply.About = about
+	}
 	err := workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil)
 	var app *temporal.ApplicationError
 	if errors.As(err, &app) && app.Type() == "not_found" && reply.GetAbout().GetAnalysisId() != "" {
@@ -221,6 +240,31 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 		return feedback(app.Message())
 	}
 	return ends(err)
+}
+
+// unansweredAbout is the about of the newest member message after the last
+// Agent reply that has one, nil when none does.
+func unansweredAbout(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessage_About, error) {
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
+	var list *mcv1.AnalysisMessageList
+	req := &mcv1.AnalysisMessageListRequest{TopicId: charter.GetTopicId(), AnalysisSpecId: charter.GetAnalysisSpecId()}
+	if err := workflow.ExecuteActivity(ctx, ListMessagesName, req).Get(ctx, &list); err != nil {
+		return nil, err
+	}
+	var replied, seq uint32
+	var about *mcv1.AnalysisMessage_About
+	for _, m := range list.GetItems() {
+		switch {
+		case m.GetRole() == mcv1.AnalysisMessage_Agent:
+			replied = max(replied, m.GetSeq())
+		case m.GetRole() == mcv1.AnalysisMessage_Member && m.GetSeq() > seq && proto.Size(m.GetAbout()) > 0:
+			seq, about = m.GetSeq(), m.GetAbout()
+		}
+	}
+	if seq < replied {
+		return nil, nil
+	}
+	return about, nil
 }
 
 // checksProposals reports whether stats-run checks a proposal's plan in

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -43,13 +44,14 @@ func TestE2E(t *testing.T) {
 	}
 
 	t.Run("success - the fixture's findings post Complete, every reference and cell resolving", func(t *testing.T) {
-		got := runE2E(t, image, findings())
+		got := runE2E(t, image, findings(), nil)
 		require.NoError(t, got.err)
 		require.Len(t, got.posted, 1)
 		post := got.posted[0]
 		require.Equal(t, mcv1.Analysis_Complete, post.GetStatus())
 
-		results := fixtureResults(t)
+		results, err := ParseResults(got.results)
+		require.NoError(t, err)
 		receipt := post.GetReceipt()
 		require.Equal(t, Receipt(read(t, "inputs/bcg.csv"), results, 2, time.Time{}).GetManifest(), receipt.GetManifest())
 		require.Equal(t, results.Library, receipt.GetLibrary())
@@ -64,8 +66,32 @@ func TestE2E(t *testing.T) {
 		for _, ref := range refsOf(post) {
 			require.Contains(t, values, ref)
 		}
-		require.Equal(t, string(read(t, "results.json")), string(got.results))
+		// s1 to s6 are the fixture's own risk-ratio steps.
+		for _, v := range fixtureResults(t).Values {
+			if step, _, _ := strings.Cut(v.Ref, "/"); slices.Contains([]string{"s1", "s2", "s3", "s4", "s5", "s6"}, step) {
+				require.Equal(t, v.Value, values[v.Ref], v.Ref)
+			}
+		}
 	})
+
+	unlisted := func(s *mcv1.AnalysisSpec) { s.Comparability.Studies = s.Comparability.Studies[:12] }
+	for _, tt := range []struct {
+		name  string
+		leave func(*mcv1.AnalysisSpec)
+	}{
+		{"success - an excluded study leaves the estimate of the rest alone", exclude("comstock-1976")},
+		{"success - an overlap's dropped study leaves the estimate of the rest alone", overlap("comstock-1974", "comstock-1976")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, rest := runE2E(t, image, findings(), tt.leave), runE2E(t, image, findings(), unlisted)
+			require.NoError(t, got.err)
+			require.NoError(t, rest.err)
+			require.Equal(t, string(rest.results), string(got.results))
+			require.Len(t, got.posted, 1)
+			require.Len(t, rest.posted, 1)
+			require.True(t, proto.Equal(rest.posted[0], got.posted[0]), "posted %v", got.posted[0])
+		})
+	}
 
 	tests := []struct {
 		name     string
@@ -92,7 +118,7 @@ func TestE2E(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			out := findings()
 			tt.change(out)
-			got := runE2E(t, image, out)
+			got := runE2E(t, image, out, nil)
 			var app *temporal.ApplicationError
 			require.ErrorAs(t, got.err, &app)
 			require.True(t, app.NonRetryable())
@@ -111,10 +137,23 @@ type ran struct {
 	err     error
 }
 
-func runE2E(t *testing.T, image string, out *mcv1.AnalysisUpdateRequest) *ran {
+func runE2E(t *testing.T, image string, out *mcv1.AnalysisUpdateRequest, change func(*mcv1.AnalysisSpec)) *ran {
 	t.Helper()
 	spec := fixtureSpec(t)
-	spec.Selection.RunId, spec.Selection.SchemaVersion = "run:1", "v1"
+	if change != nil {
+		change(spec)
+	}
+	sel := spec.Selection
+	sel.RunId, sel.SchemaVersion = "run:1", "v1"
+	sel.Outcome, sel.Exposure, sel.Comparator = keepIn("outcome", "tuberculosis"), keepIn("group", "vaccinated"), keepIn("group", "unvaccinated")
+	// The fixture's s7 computes odds ratios, which a risk-ratio spec may not.
+	for _, step := range spec.Plan {
+		for _, p := range step.GetParams() {
+			if p.GetName() == "measure" {
+				p.Value = "risk_ratio"
+			}
+		}
+	}
 	fake := &fakeAPI{t: t, spec: spec, results: map[string]*mcv1.Result{}}
 	for _, r := range fixtureRows(t) {
 		fake.add(r)
@@ -167,17 +206,15 @@ type fakeAPI struct {
 }
 
 func (f *fakeAPI) add(r Row) {
-	arm := func(key string, events, total uint64) *mcv1.ResultRow {
-		cell := func(field string, n uint64) *mcv1.ResultCell {
-			return &mcv1.ResultCell{Field: field, EvidenceKeys: []string{"e1"}, Values: []*mcv1.Value{{Kind: mcv1.Value_Number, Number: count(n)}}}
-		}
-		return &mcv1.ResultRow{Entity: "arm", Key: key, Cells: []*mcv1.ResultCell{cell("n_events", events), cell("n_total", total)}}
+	study := studyRow(r.RowID+"-study", "tuberculosis")
+	arm := func(key, group string, events, total uint64) *mcv1.ResultRow {
+		return armRow(key, study.GetKey(), group, number(count(events)), number(count(total)))
 	}
 	id := "result:" + r.PaperID
 	f.results[id] = &mcv1.Result{
 		Id: id, TopicId: f.spec.GetTopicId(), RunId: f.spec.GetSelection().GetRunId(), PaperId: r.PaperID,
 		SchemaVersion: f.spec.GetSelection().GetSchemaVersion(),
-		Rows:          []*mcv1.ResultRow{arm(r.RowID, r.TreatmentEvents, r.TreatmentTotal), arm(r.RowID+"-c", r.ControlEvents, r.ControlTotal)},
+		Rows:          []*mcv1.ResultRow{study, arm(r.RowID, "vaccinated", r.TreatmentEvents, r.TreatmentTotal), arm(r.RowID+"-c", "unvaccinated", r.ControlEvents, r.ControlTotal)},
 	}
 }
 
