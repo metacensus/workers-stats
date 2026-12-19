@@ -63,7 +63,7 @@ func (a *Activities) ReadRows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]b
 	if len(studies) == 0 && len(spec.GetComparability().GetStudies()) > 0 {
 		return nil, notStudies("no study remains: every study the spec names is left out")
 	}
-	if err := planNamesRemaining(spec); err != nil {
+	if err := planNamesLeftOut(spec); err != nil {
 		return nil, err
 	}
 	rows, err := a.Rows.Rows(ctx, spec)

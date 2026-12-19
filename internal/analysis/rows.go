@@ -44,9 +44,9 @@ func remaining(spec *mcv1.AnalysisSpec) []*mcv1.AnalysisComparability_Study {
 	return slices.DeleteFunc(slices.Clone(c.GetStudies()), func(s *mcv1.AnalysisComparability_Study) bool { return leftOut[s.GetPaperId()] })
 }
 
-// planNamesRemaining refuses a plan step that marks a left-out study's row:
-// stats-run would refuse it too, knowing only that the row is not there.
-func planNamesRemaining(spec *mcv1.AnalysisSpec) error {
+// planNamesLeftOut refuses a plan step that marks a left-out study's row as
+// not poolable.
+func planNamesLeftOut(spec *mcv1.AnalysisSpec) error {
 	papers := map[string]string{}
 	for _, s := range spec.GetComparability().GetStudies() {
 		papers[s.GetExposedRowId()] = s.GetPaperId()
@@ -55,8 +55,11 @@ func planNamesRemaining(spec *mcv1.AnalysisSpec) error {
 		delete(papers, s.GetExposedRowId())
 	}
 	for _, step := range spec.GetPlan() {
+		if step.GetCall() != "not_poolable" {
+			continue
+		}
 		for _, p := range step.GetParams() {
-			if paper, leftOut := papers[p.GetValue()]; leftOut && step.GetCall() == "not_poolable" && p.GetName() == "row" {
+			if paper, leftOut := papers[p.GetValue()]; leftOut && p.GetName() == "row" {
 				return notStudies("step %s marks row %s as not poolable, but the spec leaves out its study, %s", step.GetStep(), p.GetValue(), paper)
 			}
 		}
