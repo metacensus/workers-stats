@@ -3,11 +3,11 @@ module github.com/metacensus/workers-stats
 go 1.27.5
 
 require (
-	github.com/metacensus/library-agents v0.2.2
+	github.com/metacensus/library-agents v0.2.10
 	github.com/metacensus/library-api v0.41.0
 	github.com/stretchr/testify v1.12.1
-	go.temporal.io/api v1.64.3
-	go.temporal.io/sdk v1.52.0
+	go.temporal.io/api v1.64.4
+	go.temporal.io/sdk v1.53.0
 	go.uber.org/fx v1.24.0
 	google.golang.org/protobuf v1.36.12
 )
@@ -25,7 +25,7 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/clbanning/mxj/v2 v2.7.0 // indirect
 	github.com/cludden/benthos/v4 v4.24.0-no-otel.2 // indirect
-	github.com/cludden/protoc-gen-go-temporal v1.17.7 // indirect
+	github.com/cludden/protoc-gen-go-temporal v1.25.2 // indirect
 	github.com/facebookgo/clock v0.0.0-20150410010913-600d898af40a // indirect
 	github.com/generikvault/gvalstrings v0.0.0-20180926130504-471f38f0112a // indirect
 	github.com/go-faker/faker/v4 v4.2.0 // indirect
@@ -38,7 +38,7 @@ require (
 	github.com/gorilla/css v1.0.1 // indirect
 	github.com/gosimple/slug v1.13.1 // indirect
 	github.com/gosimple/unidecode v1.0.1 // indirect
-	github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.2 // indirect
+	github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.3 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.29.0 // indirect
 	github.com/invopop/jsonschema v0.14.0 // indirect
 	github.com/itchyny/timefmt-go v0.1.5 // indirect

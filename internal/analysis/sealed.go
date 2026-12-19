@@ -12,6 +12,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
@@ -24,24 +25,26 @@ func RegisterAnalyzer(w worker.WorkflowRegistry, name, sandbox string, kind mcv1
 type sealed struct{ worker.WorkflowRegistry }
 
 func (s sealed) RegisterWorkflowWithOptions(w any, options workflow.RegisterOptions) {
-	run, ok := w.(func(workflow.Context, converter.RawValue, *operantv1.Resume) error)
+	run, ok := w.(func(workflow.Context, converter.RawValue, *operantv1.Resume) (*operantv1.Result, error))
 	if !ok {
-		panic(fmt.Sprintf("operant %q: workflow is %T, not func(workflow.Context, converter.RawValue, *operantv1.Resume) error", options.Name, w))
+		panic(fmt.Sprintf("operant %q: workflow is %T, not func(workflow.Context, converter.RawValue, *operantv1.Resume) (*operantv1.Result, error)", options.Name, w))
 	}
-	s.WorkflowRegistry.RegisterWorkflowWithOptions(func(ctx workflow.Context, charter converter.RawValue, resume *operantv1.Resume) error {
-		return failUnsealed(ctx, charter, run(ctx, charter, resume))
+	s.WorkflowRegistry.RegisterWorkflowWithOptions(func(ctx workflow.Context, charter converter.RawValue, resume *operantv1.Resume) (*operantv1.Result, error) {
+		result, err := run(ctx, charter, resume)
+		return result, failUnsealed(ctx, charter, err)
 	}, options)
 }
 
 func failUnsealed(ctx workflow.Context, raw converter.RawValue, err error) error {
 	var app *temporal.ApplicationError
-	if !errors.As(err, &app) || app.Type() != "SandboxLeaseDenied" {
+	if !errors.As(err, &app) || app.Type() != operant.LeaseDeniedType {
 		return err
 	}
-	_, reason, ok := strings.Cut(app.Message(), "sandbox not sealed: ")
-	if !ok {
+	var denied operant.LeaseDenied
+	if app.Details(&denied) != nil || denied.Cause != sandboxv1.DenyCause_DENY_CAUSE_NOT_SEALED {
 		return err
 	}
+	_, reason, _ := strings.Cut(app.Message(), "sandbox not sealed: ")
 	reason, _, _ = strings.Cut(reason, " (type: ")
 	var charter *mcv1.AnalysisGetRequest
 	if converter.GetDefaultDataConverter().FromPayload(raw.Payload(), &charter) != nil {

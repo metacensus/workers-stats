@@ -15,6 +15,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
 
@@ -27,16 +29,23 @@ func TestFailUnsealed(t *testing.T) {
 		wantLog  string
 	}{
 		{
-			name:     "error - a lease denied as not sealed posts a fault",
-			err:      temporal.NewNonRetryableApplicationError("sandbox lease denied: sandbox not sealed: tcp 1.1.1.1:443 got out (type: SandboxNotSealed, retryable: false)", "SandboxLeaseDenied", nil),
+			name: "error - a lease denied as not sealed posts a fault",
+			err: temporal.NewNonRetryableApplicationError("sandbox lease denied: sandbox not sealed: tcp 1.1.1.1:443 got out (type: SandboxNotSealed, retryable: false)", operant.LeaseDeniedType, nil,
+				operant.LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_NOT_SEALED}),
 			wantType: "AnalysisFailed",
 			wantFail: notTheSpec,
 			wantLog:  "the stats sandbox is not sealed: tcp 1.1.1.1:443 got out",
 		},
 		{
-			name:     "error - a lease denied for another reason fails as it was",
-			err:      temporal.NewNonRetryableApplicationError("sandbox lease denied: seal probe did not run: ", "SandboxLeaseDenied", nil),
-			wantType: "SandboxLeaseDenied",
+			name: "error - a lease denied for another cause fails as it was",
+			err: temporal.NewNonRetryableApplicationError("sandbox lease denied: sandbox did not start", operant.LeaseDeniedType, nil,
+				operant.LeaseDenied{Cause: sandboxv1.DenyCause_DENY_CAUSE_START_FAILED}),
+			wantType: operant.LeaseDeniedType,
+		},
+		{
+			name:     "error - a lease denied with no cause fails as it was",
+			err:      temporal.NewNonRetryableApplicationError("sandbox lease denied: sandbox not sealed: tcp 1.1.1.1:443 got out", operant.LeaseDeniedType, nil),
+			wantType: operant.LeaseDeniedType,
 		},
 		{
 			name:     "error - another error naming the seal fails as it was",
@@ -58,8 +67,8 @@ func TestFailUnsealed(t *testing.T) {
 				posted = append(posted, in)
 				return &mcv1.Analysis{}, nil
 			})
-			sealed{env}.RegisterWorkflowWithOptions(func(workflow.Context, converter.RawValue, *operantv1.Resume) error {
-				return tt.err
+			sealed{env}.RegisterWorkflowWithOptions(func(workflow.Context, converter.RawValue, *operantv1.Resume) (*operantv1.Result, error) {
+				return nil, tt.err
 			}, workflow.RegisterOptions{Name: AnalyzePythonName})
 			payload, err := converter.GetDefaultDataConverter().ToPayload(charter)
 			require.NoError(t, err)
