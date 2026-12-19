@@ -42,7 +42,7 @@ const (
 	artifactMax = 64 << 10
 )
 
-// replyInvalid is the codes of ReplyAnalysisMessage's refusals of the reply
+// replyInvalid is the codes of ReplyAnalysisChatMessage's refusals of the reply
 // itself. A not_found is one only when the reply names an Analysis in its
 // about; any other ends the Operant.
 var replyInvalid = []string{"message_invalid", "stale_revision", "sandbox_changed", "invalid_content"}
@@ -92,8 +92,8 @@ var answerRunnerPrompt string
 
 // Answerer is the Operant that answers a spec's conversation in sandbox,
 // whose stats-run checks a proposal's plan before it posts.
-func Answerer(name, sandbox string) operant.Operant[*mcv1.AnalysisMessageListRequest, *mcv1.AnalysisMessageReplyRequest] {
-	return operant.Operant[*mcv1.AnalysisMessageListRequest, *mcv1.AnalysisMessageReplyRequest]{
+func Answerer(name, sandbox string) operant.Operant[*mcv1.AnalysisChatMessageListRequest, *mcv1.AnalysisChatMessageReplyRequest] {
+	return operant.Operant[*mcv1.AnalysisChatMessageListRequest, *mcv1.AnalysisChatMessageReplyRequest]{
 		Name: name,
 		Agent: agent.Def{
 			Provider: "anthropic",
@@ -106,7 +106,7 @@ func Answerer(name, sandbox string) operant.Operant[*mcv1.AnalysisMessageListReq
 			},
 		},
 		Prepare: prepareAnswer,
-		After: func(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest, result *operant.Result[*mcv1.AnalysisMessageReplyRequest], sb *sandboxv1.Handle) error {
+		After: func(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest, result *operant.Result[*mcv1.AnalysisChatMessageReplyRequest], sb *sandboxv1.Handle) error {
 			return afterAnswer(ctx, charter, result, sb, sandbox)
 		},
 	}
@@ -115,17 +115,17 @@ func Answerer(name, sandbox string) operant.Operant[*mcv1.AnalysisMessageListReq
 // prepareAnswer stages the spec's latest revision and its conversation so
 // far, the newest messages that fit in a file. It overwrites both, so it runs
 // again on each new sandbox.
-func prepareAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest, sandbox *sandboxv1.Handle) error {
+func prepareAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest, sandbox *sandboxv1.Handle) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
 	var spec *mcv1.AnalysisSpec
 	read := &mcv1.AnalysisSpecGetRequest{TopicId: charter.GetTopicId(), AnalysisSpecId: charter.GetAnalysisSpecId()}
 	if err := workflow.ExecuteActivity(ctx, ReadSpecName, read).Get(ctx, &spec); err != nil {
 		return err
 	}
-	list := &mcv1.AnalysisMessageListRequest{TopicId: charter.GetTopicId(), AnalysisSpecId: charter.GetAnalysisSpecId()}
+	list := &mcv1.AnalysisChatMessageListRequest{TopicId: charter.GetTopicId(), AnalysisSpecId: charter.GetAnalysisSpecId()}
 	var messagesData []byte
 	if workflow.GetVersion(ctx, transcriptChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
-		var messages *mcv1.AnalysisMessageList
+		var messages *mcv1.AnalysisChatMessageList
 		if err := workflow.ExecuteActivity(ctx, ListMessagesName, list).Get(ctx, &messages); err != nil {
 			return err
 		}
@@ -152,11 +152,11 @@ func pretty(m proto.Message) ([]byte, error) {
 }
 
 // newest stages the longest tail of the conversation that fits in a file.
-func newest(messages *mcv1.AnalysisMessageList) ([]byte, error) {
+func newest(messages *mcv1.AnalysisChatMessageList) ([]byte, error) {
 	items := messages.GetItems()
 	var failed error
 	from := sort.Search(len(items)+1, func(from int) bool {
-		data, err := pretty(&mcv1.AnalysisMessageList{Items: items[from:]})
+		data, err := pretty(&mcv1.AnalysisChatMessageList{Items: items[from:]})
 		if err != nil {
 			failed = err
 			return true
@@ -166,7 +166,7 @@ func newest(messages *mcv1.AnalysisMessageList) ([]byte, error) {
 	if failed != nil {
 		return nil, failed
 	}
-	return pretty(&mcv1.AnalysisMessageList{Items: items[from:]})
+	return pretty(&mcv1.AnalysisChatMessageList{Items: items[from:]})
 }
 
 // afterAnswer posts the agent's reply, each artifact it names appended as
@@ -176,9 +176,9 @@ func newest(messages *mcv1.AnalysisMessageList) ([]byte, error) {
 // the agent. The reply posts at most once: Reply retries only a failure that
 // proves nothing was written, and any other failure, a retryable artifact read
 // among them, ends the Operant, and the session notes it.
-func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest, result *operant.Result[*mcv1.AnalysisMessageReplyRequest], sandbox *sandboxv1.Handle, sandboxName string) error {
+func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest, result *operant.Result[*mcv1.AnalysisChatMessageReplyRequest], sandbox *sandboxv1.Handle, sandboxName string) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
-	reply := proto.Clone(result.Output).(*mcv1.AnalysisMessageReplyRequest)
+	reply := proto.Clone(result.Output).(*mcv1.AnalysisChatMessageReplyRequest)
 	reply.TopicId, reply.AnalysisSpecId = charter.GetTopicId(), charter.GetAnalysisSpecId()
 	var text strings.Builder
 	text.WriteString(reply.GetText())
@@ -256,20 +256,20 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest,
 
 // unansweredAbout is the about of the newest member message after the last
 // Agent reply that has one, nil when none does.
-func unansweredAbout(ctx workflow.Context, charter *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessage_About, error) {
+func unansweredAbout(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessage_About, error) {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
-	var list *mcv1.AnalysisMessageList
-	req := &mcv1.AnalysisMessageListRequest{TopicId: charter.GetTopicId(), AnalysisSpecId: charter.GetAnalysisSpecId()}
+	var list *mcv1.AnalysisChatMessageList
+	req := &mcv1.AnalysisChatMessageListRequest{TopicId: charter.GetTopicId(), AnalysisSpecId: charter.GetAnalysisSpecId()}
 	if err := workflow.ExecuteActivity(ctx, ListMessagesName, req).Get(ctx, &list); err != nil {
 		return nil, err
 	}
 	var replied, seq uint32
-	var about *mcv1.AnalysisMessage_About
+	var about *mcv1.AnalysisChatMessage_About
 	for _, m := range list.GetItems() {
 		switch {
-		case m.GetRole() == mcv1.AnalysisMessage_Agent:
+		case m.GetRole() == mcv1.AnalysisChatMessage_Agent:
 			replied = max(replied, m.GetSeq())
-		case m.GetRole() == mcv1.AnalysisMessage_Member && m.GetSeq() > seq && proto.Size(m.GetAbout()) > 0:
+		case m.GetRole() == mcv1.AnalysisChatMessage_Member && m.GetSeq() > seq && proto.Size(m.GetAbout()) > 0:
 			seq, about = m.GetSeq(), m.GetAbout()
 		}
 	}

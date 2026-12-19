@@ -25,31 +25,31 @@ func TestExplainBlock(t *testing.T) {
 	}
 	tests := []struct {
 		name     string
-		about    *mcv1.AnalysisMessage_About
+		about    *mcv1.AnalysisChatMessage_About
 		want     []string
 		wantNone []string
 	}{
 		{
 			name:     "success - a pooled estimate by step holds its finding and its values alone",
-			about:    &mcv1.AnalysisMessage_About{AnalysisId: "analysis:1", Step: "pool"},
+			about:    &mcv1.AnalysisChatMessage_About{AnalysisId: "analysis:1", Step: "pool"},
 			want:     []string{`"pool/estimate"`, `"1.25"`, `"0.75"`, `"stats-0.1.0"`},
 			wantNone: []string{"9.99", "2.50", "paper:x"},
 		},
 		{
 			name:     "success - a ref inside a not-poolable study holds that finding by its refs",
-			about:    &mcv1.AnalysisMessage_About{AnalysisId: "analysis:1", Step: "split", Ref: "split/estimate/paper:x"},
+			about:    &mcv1.AnalysisChatMessage_About{AnalysisId: "analysis:1", Step: "split", Ref: "split/estimate/paper:x"},
 			want:     []string{`"paper:x"`, `"2.50"`},
 			wantNone: []string{"1.25"},
 		},
 		{
 			name:     "success - a step no finding holds says so",
-			about:    &mcv1.AnalysisMessage_About{AnalysisId: "analysis:1", Step: "nothing"},
+			about:    &mcv1.AnalysisChatMessage_About{AnalysisId: "analysis:1", Step: "nothing"},
 			want:     []string{"analysis:1 has no finding for step"},
 			wantNone: []string{"1.25"},
 		},
 		{
 			name:  "success - the Analysis id alone names no step",
-			about: &mcv1.AnalysisMessage_About{AnalysisId: "analysis:1"},
+			about: &mcv1.AnalysisChatMessage_About{AnalysisId: "analysis:1"},
 			want:  []string{"names no step"},
 		},
 	}
@@ -90,7 +90,7 @@ func TestExplainBlock_Size(t *testing.T) {
 			}
 			add("other", tt.others)
 			add("pool", tt.under)
-			got, err := explainBlock(analysis, &mcv1.AnalysisMessage_About{AnalysisId: "analysis:1", Step: "pool"})
+			got, err := explainBlock(analysis, &mcv1.AnalysisChatMessage_About{AnalysisId: "analysis:1", Step: "pool"})
 			if tt.wantErr {
 				require.Error(t, err)
 				return

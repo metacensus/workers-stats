@@ -11,7 +11,7 @@ import (
 )
 
 // explainBlock is the text appended to a member's message about a finding: that finding and the receipt values under its step, as contract JSON.
-func explainBlock(analysis *mcv1.Analysis, about *mcv1.AnalysisMessage_About) (string, error) {
+func explainBlock(analysis *mcv1.Analysis, about *mcv1.AnalysisChatMessage_About) (string, error) {
 	step := about.GetStep()
 	if step == "" {
 		step, _, _ = strings.Cut(about.GetRef(), "/")

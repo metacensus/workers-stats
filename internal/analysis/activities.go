@@ -111,9 +111,9 @@ func (a *Activities) PostAnalysis(ctx context.Context, in *mcv1.AnalysisUpdateRe
 }
 
 // ListMessages reads a spec's conversation after in.after, oldest first.
-func (a *Activities) ListMessages(ctx context.Context, in *mcv1.AnalysisMessageListRequest) (*mcv1.AnalysisMessageList, error) {
-	out := &mcv1.AnalysisMessageList{}
-	return out, refused(a.API.Call(ctx, "ListAnalysisMessages", in, out))
+func (a *Activities) ListMessages(ctx context.Context, in *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
+	out := &mcv1.AnalysisChatMessageList{}
+	return out, refused(a.API.Call(ctx, "ListAnalysisChatMessages", in, out))
 }
 
 // Reply posts the agent's message to a spec's conversation, at most once: a
@@ -122,9 +122,9 @@ func (a *Activities) ListMessages(ctx context.Context, in *mcv1.AnalysisMessageL
 // other failure non-retryable as Ambiguous. An activity timeout, a worker
 // killed mid-call, is the one failure it cannot see: Temporal retries it,
 // though the call may have written.
-func (a *Activities) Reply(ctx context.Context, in *mcv1.AnalysisMessageReplyRequest) (*mcv1.AnalysisMessage, error) {
-	out := &mcv1.AnalysisMessage{}
-	err := a.API.Call(ctx, "ReplyAnalysisMessage", in, out)
+func (a *Activities) Reply(ctx context.Context, in *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
+	out := &mcv1.AnalysisChatMessage{}
+	err := a.API.Call(ctx, "ReplyAnalysisChatMessage", in, out)
 	if err == nil || unwritten(err) {
 		return out, err
 	}
@@ -161,7 +161,7 @@ func unwritten(err error) bool {
 // ReadTranscript answers MessagesFile's bytes: the newest of the
 // conversation's messages that fit in a file. The whole list stays in the
 // activity, which may be past what a workflow's payload carries.
-func (a *Activities) ReadTranscript(ctx context.Context, in *mcv1.AnalysisMessageListRequest) ([]byte, error) {
+func (a *Activities) ReadTranscript(ctx context.Context, in *mcv1.AnalysisChatMessageListRequest) ([]byte, error) {
 	list, err := a.ListMessages(ctx, in)
 	if err != nil {
 		return nil, err
