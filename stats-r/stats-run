@@ -1,4 +1,4 @@
 #!/bin/sh
-# R loads packages only from the image's libraries, whatever HOME is: no R_LIBS, and a user library on the read-only root that does not exist.
+# R's library path is the image's own, whatever HOME is.
 unset R_LIBS R_LIBS_SITE
 R_LIBS_USER=/opt/stats-r/no-user-library exec Rscript --vanilla /opt/stats-r/stats-run.R "$@"
