@@ -83,13 +83,13 @@ func TestFailUnsealed(t *testing.T) {
 				posted = append(posted, in)
 				return &mcv1.Analysis{}, nil
 			})
-			sealed{env}.RegisterWorkflowWithOptions(func(workflow.Context, converter.RawValue, *operantv1.Resume) (*operantv1.Result, error) {
+			sealed{env}.RegisterWorkflowWithOptions(func(workflow.Context, converter.RawValue, *operantv1.Resume, *operantv1.Origin) (*operantv1.Result, error) {
 				return nil, tt.err
 			}, workflow.RegisterOptions{Name: AnalyzePythonName})
 			payload, err := converter.GetDefaultDataConverter().ToPayload(charter)
 			require.NoError(t, err)
 
-			env.ExecuteWorkflow(AnalyzePythonName, converter.NewRawValue(payload), (*operantv1.Resume)(nil))
+			env.ExecuteWorkflow(AnalyzePythonName, converter.NewRawValue(payload), (*operantv1.Resume)(nil), (*operantv1.Origin)(nil))
 			err = env.GetWorkflowError()
 
 			requireFault(t, logged.String(), tt.wantLog, "")

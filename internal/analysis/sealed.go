@@ -25,12 +25,12 @@ func RegisterAnalyzer(w worker.WorkflowRegistry, name, sandbox string, kind mcv1
 type sealed struct{ worker.WorkflowRegistry }
 
 func (s sealed) RegisterWorkflowWithOptions(w any, options workflow.RegisterOptions) {
-	run, ok := w.(func(workflow.Context, converter.RawValue, *operantv1.Resume) (*operantv1.Result, error))
+	run, ok := w.(func(workflow.Context, converter.RawValue, *operantv1.Resume, *operantv1.Origin) (*operantv1.Result, error))
 	if !ok {
-		panic(fmt.Sprintf("operant %q: workflow is %T, not func(workflow.Context, converter.RawValue, *operantv1.Resume) (*operantv1.Result, error)", options.Name, w))
+		panic(fmt.Sprintf("operant %q: workflow is %T, not func(workflow.Context, converter.RawValue, *operantv1.Resume, *operantv1.Origin) (*operantv1.Result, error)", options.Name, w))
 	}
-	s.WorkflowRegistry.RegisterWorkflowWithOptions(func(ctx workflow.Context, charter converter.RawValue, resume *operantv1.Resume) (*operantv1.Result, error) {
-		result, err := run(ctx, charter, resume)
+	s.WorkflowRegistry.RegisterWorkflowWithOptions(func(ctx workflow.Context, charter converter.RawValue, resume *operantv1.Resume, origin *operantv1.Origin) (*operantv1.Result, error) {
+		result, err := run(ctx, charter, resume, origin)
 		return result, failUnsealed(ctx, charter, err)
 	}, options)
 }
