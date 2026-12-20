@@ -1,4 +1,4 @@
 #!/bin/sh
-# R's library path is the image's own, whatever HOME is.
+# R's library path is the image's own, whatever HOME is; the user library names a path that does not exist.
 unset R_LIBS R_LIBS_SITE
 R_LIBS_USER=/opt/stats-r/no-user-library exec Rscript --vanilla /opt/stats-r/stats-run.R "$@"
