@@ -63,9 +63,11 @@ func Analyzer(name, sandbox string, kind mcv1.AnalysisSandbox_Kind) operant.Oper
 		},
 		Prepare: a.prepare,
 		After:   after,
-		Gates: []operant.Gate[*mcv1.AnalysisGetRequest]{
-			operant.Command[*mcv1.AnalysisGetRequest]("rerun", rerunGate),
-			operant.Command[*mcv1.AnalysisGetRequest]("rows", rowsGate),
-		},
+		Conclude: []operant.Stage[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateRequest]{{
+			Gates: []operant.Gate[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateRequest]{
+				operant.Command[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateRequest]("rerun", rerunGate),
+				operant.Command[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateRequest]("rows", rowsGate),
+			},
+		}},
 	}
 }
