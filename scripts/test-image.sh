@@ -64,6 +64,11 @@ RS'
   # R's stats-run holds to the library's results, refusals and calls.
   run 'Rscript --vanilla /tests/parity.R /fixtures && Rscript --vanilla /tests/refused.R /fixtures && stats-run --calls | cmp - /fixtures/calls.json' \
     -v "$fixtures:/fixtures:ro" -v "$(cd "$(dirname "$0")/../stats-r/tests" && pwd):/tests:ro"
+  # stats-run loads only the image's libraries: a package in R's default user library, under the writable HOME, is never read.
+  run 'u=$(Rscript --vanilla -e "cat(path.expand(strsplit(Sys.getenv(\"R_LIBS_USER\"), \":\")[[1]][1]))") \
+    && mkdir -p "$u/jsonlite" && printf "Package: jsonlite\nVersion: 0.0.0\n" > "$u/jsonlite/DESCRIPTION" \
+    && ! Rscript --vanilla -e "loadNamespace(\"jsonlite\")" 2>/dev/null \
+    && stats-run --calls | cmp - /fixtures/calls.json' -v "$fixtures:/fixtures:ro"
   # The operant's rerun gate passes over the fixture run in /workspace.
   run 'mkdir /workspace/inputs && cp /fixtures/bcg/plan.json /workspace/ && cp /fixtures/bcg/inputs/bcg.csv /workspace/inputs/ \
     && stats-run /workspace/plan.json /workspace/inputs /workspace/out \
