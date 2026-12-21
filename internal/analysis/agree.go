@@ -47,26 +47,22 @@ type clause struct {
 	*mcv1.AnalysisFilter
 }
 
-// fitting holds arm rows to a selection's clauses.
-type fitting struct {
-	sel *mcv1.AnalysisSelection
-}
-
 // fits refuses a side's arm row the outcome, a filter or the side's own clause
-// does not keep, as the contract's AnalysisFilter says: In keeps a row whose
-// field holds one of its values, so a row with none fails it; NotIn keeps a
-// row whose field holds none of its values, so a row with none passes.
-func (f *fitting) fits(byKey map[string][]*mcv1.ResultRow, row *mcv1.ResultRow, side, paper string) error {
-	own := clause{"exposure", f.sel.GetExposure()}
+// does not keep: a row with no value fails In and passes NotIn.
+func fits(sel *mcv1.AnalysisSelection, byKey map[string][]*mcv1.ResultRow, row *mcv1.ResultRow, side, paper string) error {
+	own := clause{"exposure", sel.GetExposure()}
 	if side == "comparator" {
-		own = clause{"comparator", f.sel.GetComparator()}
+		own = clause{"comparator", sel.GetComparator()}
 	}
-	clauses := []clause{{"outcome", f.sel.GetOutcome()}, own}
-	for _, filter := range f.sel.GetFilters() {
+	clauses := []clause{{"outcome", sel.GetOutcome()}, own}
+	for _, filter := range sel.GetFilters() {
 		clauses = append(clauses, clause{"filter", filter})
 	}
 	for _, c := range clauses {
-		held := entries(byKey, row, c.GetField())
+		held, err := entries(byKey, row, c.GetField(), paper)
+		if err != nil {
+			return err
+		}
 		if len(held) == 0 && c.GetOperator() == mcv1.AnalysisFilter_In {
 			return notStudies("the %s arm of %s, row %s, has no value for %s, which the %s keeps only by a value. Choose another row for the study, or change the %[5]s", side, paper, row.GetKey(), c.GetField(), c.name)
 		}
@@ -80,8 +76,9 @@ func (f *fitting) fits(byKey map[string][]*mcv1.ResultRow, row *mcv1.ResultRow, 
 
 // entries is the vocabulary entries, which a filter's values are, that a row
 // names for a field, or else its nearest ancestor that names one. A Missing
-// value, a pending term and a value of no vocabulary name none.
-func entries(byKey map[string][]*mcv1.ResultRow, row *mcv1.ResultRow, field string) []string {
+// value, a pending term and a value of no vocabulary name none. A parent key
+// the paper's rows hold other than once is refused.
+func entries(byKey map[string][]*mcv1.ResultRow, row *mcv1.ResultRow, field, paper string) ([]string, error) {
 	// No chain of ancestors is longer than the paper's rows.
 	for range byKey {
 		var ids []string
@@ -93,10 +90,13 @@ func entries(byKey map[string][]*mcv1.ResultRow, row *mcv1.ResultRow, field stri
 			}
 		}
 		parent := byKey[row.GetParentKey()]
-		if len(ids) > 0 || len(parent) != 1 {
-			return ids
+		if len(ids) > 0 || row.GetParentKey() == "" || len(parent) == 0 {
+			return ids, nil
+		}
+		if len(parent) > 1 {
+			return nil, notStudies("row %s of %s has parent %s, which the run's results hold %d times, not once. Choose another row for the study", row.GetKey(), paper, row.GetParentKey(), len(parent))
 		}
 		row = parent[0]
 	}
-	return nil
+	return nil, nil
 }

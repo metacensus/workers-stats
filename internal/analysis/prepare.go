@@ -73,7 +73,7 @@ func (a analyzer) prepare(ctx workflow.Context, charter *mcv1.AnalysisGetRequest
 		return fault(ctx, charter, err.Error())
 	}
 	var rows []byte
-	if err := workflow.ExecuteActivity(readingRows(ctx), ReadRowsName, spec, "").Get(ctx, &rows); err != nil {
+	if err := workflow.ExecuteActivity(readingRows(ctx), ReadRowsName, spec).Get(ctx, &rows); err != nil {
 		var app *temporal.ApplicationError
 		if errors.As(err, &app) && app.NonRetryable() {
 			if slices.Contains(specFaults, app.Type()) {

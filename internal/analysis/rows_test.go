@@ -289,6 +289,15 @@ func TestResultRows_Rows(t *testing.T) {
 			error: "the exposed arm of paper-a, row a-exp, has no value for design, which the filter keeps only by a value",
 		},
 		{
+			name: "error - a parent key two rows hold",
+			results: func(r map[string][]*mcv1.Result) {
+				aStudy(r).Cells = nil
+				r["paper-a"][0].Rows = append(r["paper-a"][0].Rows, studyRow("a-study", "death"))
+			},
+			kind:  "RowsNotStudies",
+			error: "row a-exp of paper-a has parent a-study, which the run's results hold 2 times, not once. Choose another row for the study",
+		},
+		{
 			name: "error - two arms under different parents",
 			results: func(r map[string][]*mcv1.Result) {
 				aExp(r).ParentKey, aCmp(r).ParentKey = "a-g1", "a-g2"

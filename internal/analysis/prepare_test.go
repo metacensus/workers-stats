@@ -208,7 +208,7 @@ func TestPrepare(t *testing.T) {
 					}
 					return spec, nil
 				})
-				register(env, ReadRowsName, func(_ context.Context, _ *mcv1.AnalysisSpec, _ string) ([]byte, error) {
+				register(env, ReadRowsName, func(_ context.Context, _ *mcv1.AnalysisSpec) ([]byte, error) {
 					return rows, tt.rowsErr
 				})
 				register(env, PostAnalysisName, func(_ context.Context, in *mcv1.AnalysisUpdateRequest) (*mcv1.Analysis, error) {

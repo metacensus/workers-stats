@@ -116,7 +116,7 @@ func TestReadRows(t *testing.T) {
 			if tt.spec != nil {
 				tt.spec(spec)
 			}
-			got, err := a.ReadRows(context.Background(), spec, "")
+			got, err := a.ReadRows(context.Background(), spec)
 			if tt.error != "" {
 				require.ErrorContains(t, err, tt.error)
 				return

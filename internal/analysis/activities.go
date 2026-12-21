@@ -59,9 +59,7 @@ func (a *Activities) ReadSpec(ctx context.Context, in *mcv1.AnalysisSpecGetReque
 }
 
 // ReadRows answers RowsFile's bytes: each remaining study's row, and no other.
-// Its second argument is read by nothing: a call already scheduled records it,
-// and a changed signature could not replay that call.
-func (a *Activities) ReadRows(ctx context.Context, spec *mcv1.AnalysisSpec, _ string) ([]byte, error) {
+func (a *Activities) ReadRows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]byte, error) {
 	studies := remaining(spec)
 	switch {
 	case len(spec.GetComparability().GetStudies()) == 0:
