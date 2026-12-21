@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -47,7 +48,8 @@ func ParseResults(data []byte) (*Results, error) {
 }
 
 // Receipt is what the run read, ran and recorded: the staged rows' digest,
-// the library, one fit of the spec's revision at now, and every value.
+// the library, one fit of the spec's revision at now, and every value. The
+// service sets each fit's after_result_seen.
 func Receipt(rows []byte, results *Results, revision uint32, now time.Time) *mcv1.AnalysisReceipt {
 	values := make([]*mcv1.AnalysisReceipt_Value, len(results.Values))
 	for i, v := range results.Values {
@@ -56,9 +58,8 @@ func Receipt(rows []byte, results *Results, revision uint32, now time.Time) *mcv
 	return &mcv1.AnalysisReceipt{
 		Manifest: fmt.Sprintf("sha256:%x", sha256.Sum256(rows)),
 		Library:  results.Library,
-		// The plan was confirmed before any number existed.
-		Fits:   []*mcv1.AnalysisReceipt_Fit{{SpecRevision: revision, Time: timestamppb.New(now)}},
-		Values: values,
+		Fits:     []*mcv1.AnalysisReceipt_Fit{{SpecRevision: revision, Time: timestamppb.New(now)}},
+		Values:   values,
 	}
 }
 
@@ -67,17 +68,19 @@ var braces = regexp.MustCompile(`\{([^{}]+)\}`)
 
 // Check answers every way the agent's output fails the run it cites, each a
 // line the agent can act on; nil when it holds. The agent sets findings
-// alone: After fills the rest.
-func Check(out *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec, results *Results) error {
+// alone: After fills the rest. With holdOwnStep, each finding is also held to
+// what its own step computed.
+func Check(out *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec, results *Results, holdOwnStep bool) error {
 	c := &checker{
-		values: map[string]bool{},
-		steps:  map[string]bool{},
+		values:  map[string]bool{},
+		results: results,
+		calls:   map[string]*mcv1.AnalysisStep{},
 	}
 	for _, v := range results.Values {
 		c.values[v.Ref] = true
 	}
 	for _, s := range spec.GetPlan() {
-		c.steps[s.GetStep()] = true
+		c.calls[s.GetStep()] = s
 	}
 	if out.GetTopicId() != "" || out.GetAnalysisId() != "" || out.GetStatus() != mcv1.Analysis_Unspecified || out.GetError() != "" || out.GetReceipt() != nil {
 		c.fail("set only findings; topicId, analysisId, status, error and receipt are filled for you")
@@ -119,6 +122,9 @@ func Check(out *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec, results *Re
 			}
 		}
 	}
+	if holdOwnStep {
+		c.ownSteps(spec, out, results)
+	}
 	var marked []string
 	for _, n := range results.NotPooled {
 		marked = append(marked, n.RowID)
@@ -132,8 +138,10 @@ func Check(out *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec, results *Re
 }
 
 type checker struct {
-	values, steps map[string]bool
-	problems      []error
+	values   map[string]bool
+	results  *Results
+	calls    map[string]*mcv1.AnalysisStep
+	problems []error
 }
 
 func (c *checker) fail(format string, args ...any) {
@@ -162,7 +170,7 @@ func (c *checker) kind(at string, f *mcv1.AnalysisFinding) {
 }
 
 func (c *checker) step(at, step string) {
-	if !c.steps[step] {
+	if c.calls[step] == nil {
 		c.fail("%s: step %q is not in the plan", at, step)
 	}
 }
@@ -213,5 +221,133 @@ func (c *checker) table(at string, t *mcv1.AnalysisTable) {
 			}
 			c.required(where, cell.GetValue())
 		}
+	}
+}
+
+// param is the value of a plan step's named param, empty when it has none.
+func param(s *mcv1.AnalysisStep, name string) string {
+	for _, p := range s.GetParams() {
+		if p.GetName() == name {
+			return p.GetValue()
+		}
+	}
+	return ""
+}
+
+// ownSteps holds each finding to what its own step computed in results.json.
+// An Inclusion finding is refused: a worker bound to one analysis cannot
+// count the topic's papers or candidates.
+func (c *checker) ownSteps(spec *mcv1.AnalysisSpec, out *mcv1.AnalysisUpdateRequest, results *Results) {
+	reported := map[string]bool{}
+	report := func(at, step, call string) bool {
+		switch {
+		case c.calls[step].GetCall() != call:
+			c.fail("%s: step %q is not a %s step", at, step, call)
+			return false
+		case reported[step]:
+			c.fail("%s: step %q is reported twice", at, step)
+			return false
+		}
+		reported[step] = true
+		return true
+	}
+	for i, f := range out.GetFindings() {
+		at := fmt.Sprintf("findings[%d]", i)
+		switch f.GetKind() {
+		case mcv1.AnalysisFinding_Inclusion:
+			c.fail("%s: an Inclusion finding is not yours to write: leave the counts of papers and candidates out", at)
+		case mcv1.AnalysisFinding_PooledEstimate:
+			p := f.GetPooledEstimate()
+			if !report(at, p.GetStep(), "pool") {
+				continue
+			}
+			c.cite(at, "estimate", p.GetEstimate(), p.GetStep()+"/estimate")
+			c.cite(at, "ci95_lower", p.GetCi95Lower(), p.GetStep()+"/ci95_lower")
+			c.cite(at, "ci95_upper", p.GetCi95Upper(), p.GetStep()+"/ci95_upper")
+			c.poolRows(at, p)
+		case mcv1.AnalysisFinding_Heterogeneity:
+			h := f.GetHeterogeneity()
+			if !report(at, h.GetStep(), "heterogeneity") {
+				continue
+			}
+			c.cite(at, "i_squared", h.GetISquared(), h.GetStep()+"/i_squared")
+			c.cite(at, "tau_squared", h.GetTauSquared(), h.GetStep()+"/tau_squared")
+			c.cite(at, "p_value", h.GetPValue(), h.GetStep()+"/p_value")
+		case mcv1.AnalysisFinding_NotPoolable:
+			c.reasons(at, f.GetNotPoolable(), results)
+		}
+	}
+	for _, s := range spec.GetPlan() {
+		if (s.GetCall() == "pool" || s.GetCall() == "heterogeneity") && !reported[s.GetStep()] {
+			c.fail("%s step %q has no finding: report it", s.GetCall(), s.GetStep())
+		}
+	}
+}
+
+// cite holds a reference to the one its step computed.
+func (c *checker) cite(at, name, got, want string) {
+	if got != want {
+		c.fail("%s: %s is %q, not %q", at, name, got, want)
+	}
+}
+
+// poolRows holds a pooled estimate's rows to the papers its pool step
+// weighed and the effect_sizes step it reads.
+func (c *checker) poolRows(at string, p *mcv1.AnalysisPooledEstimate) {
+	step := p.GetStep()
+	source := param(c.calls[step], "effect_sizes")
+	prefix := step + "/weight/"
+	var weighed []string
+	for _, v := range c.results.Values {
+		if paper, ok := strings.CutPrefix(v.Ref, prefix); ok {
+			weighed = append(weighed, paper)
+		}
+	}
+	listed := map[string]bool{}
+	for j, r := range p.GetRows() {
+		where := fmt.Sprintf("%s.rows[%d]", at, j)
+		paper := r.GetPaperId()
+		switch {
+		case listed[paper]:
+			c.fail("%s: paper %q is listed twice", where, paper)
+		case !slices.Contains(weighed, paper):
+			c.fail("%s: step %s did not weigh paper %q", where, step, paper)
+		}
+		listed[paper] = true
+		c.cite(where, "estimate", r.GetEstimate(), source+"/estimate/"+paper)
+		c.cite(where, "ci95_lower", r.GetCi95Lower(), source+"/ci95_lower/"+paper)
+		c.cite(where, "ci95_upper", r.GetCi95Upper(), source+"/ci95_upper/"+paper)
+		c.cite(where, "weight", r.GetWeight(), prefix+paper)
+	}
+	for _, paper := range weighed {
+		if !listed[paper] {
+			c.fail("%s: step %s weighed paper %q: list its row", at, step, paper)
+		}
+	}
+}
+
+// reasons holds the reasons of a not-poolable finding that lists studies to
+// those results.json gives its rows. One listing none, such as a declined
+// question, keeps its own.
+func (c *checker) reasons(at string, n *mcv1.AnalysisNotPoolable, results *Results) {
+	if len(n.GetStudies()) == 0 {
+		return
+	}
+	rows := map[string]bool{}
+	for _, s := range n.GetStudies() {
+		rows[s.GetRowId()] = true
+	}
+	want := map[string]bool{}
+	for _, np := range results.NotPooled {
+		if rows[np.RowID] {
+			want[np.Reason] = true
+		}
+	}
+	got := map[string]bool{}
+	for _, r := range n.GetReasons() {
+		got[r.String()] = true
+	}
+	if !maps.Equal(want, got) {
+		c.fail("%s: reasons %v are not the plan's for its rows: %v", at, slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
 	}
 }

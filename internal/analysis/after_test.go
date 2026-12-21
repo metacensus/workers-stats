@@ -3,6 +3,7 @@ package analysis
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ func TestAfter(t *testing.T) {
 		spec     func(*mcv1.AnalysisSpec)
 		sandbox  func(files map[string][]byte)
 		output   func(*mcv1.AnalysisUpdateRequest)
+		before   bool // replays a run from before findingsOwnStepChange, its findings as then
 		postErr  error
 		posted   func(*mcv1.AnalysisUpdateRequest)
 		feedback string // the refusal the agent reads
@@ -33,23 +35,30 @@ func TestAfter(t *testing.T) {
 			output: func(o *mcv1.AnalysisUpdateRequest) {
 				o.Findings[0].PooledEstimate.Rows[0].From = []*mcv1.AnalysisCell{{RowId: "bcg-01", Field: "guess"}}
 			},
+			posted: func(o *mcv1.AnalysisUpdateRequest) { postedByArms(o, "") },
+		},
+		{
+			name:   "success - a replay from before the own-step check posts its findings as then",
+			before: true,
 			posted: func(o *mcv1.AnalysisUpdateRequest) {
-				byArm(o.Findings[0].PooledEstimate.Rows[0], "bcg-01")
-				byArm(o.Findings[4].NotPoolable.Studies[0], "bcg-08")
+				*o = *asBefore()
+				postedByArms(o, "")
 			},
 		},
 		{
 			name:   "success - an estimate naming no study's row posts as the agent wrote it",
 			output: func(o *mcv1.AnalysisUpdateRequest) { o.Findings[0].PooledEstimate.Rows[0].RowId = "bcg-99" },
 			posted: func(o *mcv1.AnalysisUpdateRequest) {
+				postedByArms(o, "")
 				o.Findings[0].PooledEstimate.Rows[0].RowId = "bcg-99"
-				byArm(o.Findings[4].NotPoolable.Studies[0], "bcg-08")
+				o.Findings[0].PooledEstimate.Rows[0].ExposedRowId, o.Findings[0].PooledEstimate.Rows[0].ComparatorRowId, o.Findings[0].PooledEstimate.Rows[0].From = "", "", nil
 			},
 		},
 		{
+			// Its results are the fixture's, which still hold the paper.
 			name:   "success - an estimate naming a left-out study's row is not given its arm rows",
 			spec:   exclude("aronson-1948"),
-			posted: func(o *mcv1.AnalysisUpdateRequest) { byArm(o.Findings[4].NotPoolable.Studies[0], "bcg-08") },
+			posted: func(o *mcv1.AnalysisUpdateRequest) { postedByArms(o, "bcg-01") },
 		},
 		{
 			name:     "error - rows rewritten in the sandbox are feedback",
@@ -119,6 +128,10 @@ func TestAfter(t *testing.T) {
 				return &sandboxv1.GetFileResult{Data: data}, nil
 			})
 			out := findings()
+			if tt.before {
+				out = asBefore()
+				env.OnGetVersion(findingsOwnStepChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 			if tt.output != nil {
 				tt.output(out)
 			}
@@ -147,6 +160,18 @@ func TestAfter(t *testing.T) {
 				require.True(t, proto.Equal(want, posted[0]), "posted %v", posted[0])
 			}
 		})
+	}
+}
+
+// postedByArms is the findings as After posts them: each study estimate
+// under its arm rows, but for the one naming the left-out row, if any.
+func postedByArms(o *mcv1.AnalysisUpdateRequest, leftOut string) {
+	for _, f := range o.Findings {
+		for _, e := range slices.Concat(f.GetPooledEstimate().GetRows(), f.GetNotPoolable().GetStudies()) {
+			if e.RowId != leftOut {
+				byArm(e, e.RowId)
+			}
+		}
 	}
 }
 
