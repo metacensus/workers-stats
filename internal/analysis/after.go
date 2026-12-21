@@ -38,7 +38,7 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 		return err
 	}
 	var rows []byte
-	if err := workflow.ExecuteActivity(readingRows(ctx), ReadRowsName, spec, "").Get(ctx, &rows); err != nil {
+	if err := workflow.ExecuteActivity(readingRows(ctx), ReadRowsName, spec).Get(ctx, &rows); err != nil {
 		return ends(err)
 	}
 
@@ -58,7 +58,8 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 	if err != nil {
 		return feedback(err.Error())
 	}
-	if err := Check(result.Output, spec, results); err != nil {
+	holdOwnStep := workflow.GetVersion(ctx, findingsOwnStepChange, workflow.DefaultVersion, 1) == 1
+	if err := Check(result.Output, spec, results, holdOwnStep); err != nil {
 		return feedback(err.Error())
 	}
 
@@ -73,6 +74,8 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 	}
 	return ends(err)
 }
+
+const findingsOwnStepChange = "findings-own-step"
 
 // byArms names each study estimate by its study's arm rows: the API refuses
 // one naming row_id under counts, and the agent names studies by rows.csv's

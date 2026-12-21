@@ -23,7 +23,7 @@ import (
 
 type rowsFunc func() ([]Row, error)
 
-func (f rowsFunc) Rows(context.Context, *mcv1.AnalysisSpec, string) ([]Row, error) { return f() }
+func (f rowsFunc) Rows(context.Context, *mcv1.AnalysisSpec) ([]Row, error) { return f() }
 
 func TestReadRows(t *testing.T) {
 	first := func(n int) func([]Row) ([]Row, error) {
@@ -116,7 +116,7 @@ func TestReadRows(t *testing.T) {
 			if tt.spec != nil {
 				tt.spec(spec)
 			}
-			got, err := a.ReadRows(context.Background(), spec, "")
+			got, err := a.ReadRows(context.Background(), spec)
 			if tt.error != "" {
 				require.ErrorContains(t, err, tt.error)
 				return

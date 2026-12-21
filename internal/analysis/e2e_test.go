@@ -83,7 +83,7 @@ func TestE2E(t *testing.T) {
 		{"success - an overlap's dropped study leaves the estimate of the rest alone", overlap("comstock-1974", "comstock-1976")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, rest := runE2E(t, image, findings(), tt.leave), runE2E(t, image, findings(), unlisted)
+			got, rest := runE2E(t, image, findings("comstock-1976"), tt.leave), runE2E(t, image, findings("comstock-1976"), unlisted)
 			require.NoError(t, got.err)
 			require.NoError(t, rest.err)
 			require.Equal(t, string(rest.results), string(got.results))
