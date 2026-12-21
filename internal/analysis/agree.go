@@ -49,12 +49,13 @@ type clause struct {
 
 // fitting holds arm rows to a selection's clauses.
 type fitting struct {
-	sel    *mcv1.AnalysisSelection
-	absent map[string]int // rows letThrough counted, by clause and field
+	sel *mcv1.AnalysisSelection
 }
 
-// fits refuses a side's arm row whose value contradicts the outcome, a
-// filter, or the side's own clause.
+// fits refuses a side's arm row the outcome, a filter or the side's own clause
+// does not keep, as the contract's AnalysisFilter says: In keeps a row whose
+// field holds one of its values, so a row with none fails it; NotIn keeps a
+// row whose field holds none of its values, so a row with none passes.
 func (f *fitting) fits(byKey map[string][]*mcv1.ResultRow, row *mcv1.ResultRow, side, paper string) error {
 	own := clause{"exposure", f.sel.GetExposure()}
 	if side == "comparator" {
@@ -66,9 +67,8 @@ func (f *fitting) fits(byKey map[string][]*mcv1.ResultRow, row *mcv1.ResultRow, 
 	}
 	for _, c := range clauses {
 		held := entries(byKey, row, c.GetField())
-		if len(held) == 0 {
-			f.letThrough(c)
-			continue
+		if len(held) == 0 && c.GetOperator() == mcv1.AnalysisFilter_In {
+			return notStudies("the %s arm of %s, row %s, has no value for %s, which the %s keeps only by a value. Choose another row for the study, or change the %[5]s", side, paper, row.GetKey(), c.GetField(), c.name)
 		}
 		holds := slices.ContainsFunc(held, func(id string) bool { return slices.Contains(c.GetValues(), id) })
 		if holds != (c.GetOperator() == mcv1.AnalysisFilter_In) {
@@ -77,10 +77,6 @@ func (f *fitting) fits(byKey map[string][]*mcv1.ResultRow, row *mcv1.ResultRow, 
 	}
 	return nil
 }
-
-// letThrough is the one place that decides a row with no value for a clause's
-// field, on itself or an ancestor: for now it is let through, and counted.
-func (f *fitting) letThrough(c clause) { f.absent[c.name+": "+c.GetField()]++ }
 
 // entries is the vocabulary entries, which a filter's values are, that a row
 // names for a field, or else its nearest ancestor that names one. A Missing

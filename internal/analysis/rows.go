@@ -67,7 +67,7 @@ func planNamesLeftOut(spec *mcv1.AnalysisSpec) error {
 	return nil
 }
 
-func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec, analysisID string) ([]Row, error) {
+func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, error) {
 	sel := spec.GetSelection()
 	if c := sel.GetCounts(); c.GetEvents() == "" || c.GetTotal() == "" {
 		return nil, temporal.NewNonRetryableApplicationError("an analysis pools from counts, and the selection sets none. Choose the fields that hold the events and the total", "RowsNotCounts", nil)
@@ -87,7 +87,7 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec, analysisI
 		}
 	}
 	papers := map[string]map[string][]*mcv1.ResultRow{}
-	fit := &fitting{sel: sel, absent: map[string]int{}}
+	fit := &fitting{sel: sel}
 	studies := remaining(spec)
 	rows := make([]Row, 0, len(studies))
 	for _, s := range studies {
@@ -114,10 +114,10 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec, analysisI
 		if row.ControlEvents, row.ControlTotal, err = arm(byKey, "comparator", s.GetComparatorRowId(), s.GetPaperId(), fit); err != nil {
 			return nil, err
 		}
+		if exp, cmp := byKey[s.GetExposedRowId()][0], byKey[s.GetComparatorRowId()][0]; exp.GetParentKey() != cmp.GetParentKey() {
+			return nil, notStudies("the arms of %s, rows %s and %s, have different parents. Choose two rows under one parent for the study", s.GetPaperId(), exp.GetKey(), cmp.GetKey())
+		}
 		rows = append(rows, row)
-	}
-	if analysisID != "" && len(fit.absent) > 0 {
-		activity.GetLogger(ctx).Warn("arm rows let through without a value for a clause's field", "analysisId", analysisID, "absent", fit.absent)
 	}
 	return rows, nil
 }

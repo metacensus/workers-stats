@@ -1,21 +1,18 @@
 package analysis
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/activity"
-	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
@@ -135,8 +132,6 @@ func TestResultRows_Rows(t *testing.T) {
 		error  string
 		// hidden is a value the error must not carry.
 		hidden string
-		// absent is what the one log line counts; no line when nil.
-		absent map[string]any
 	}{
 		{
 			name:  "error - a selection without counts",
@@ -229,33 +224,15 @@ func TestResultRows_Rows(t *testing.T) {
 			want:    want,
 		},
 		{
-			name:    "success - no cell for the outcome on a row or its parent, let through and counted",
-			results: func(r map[string][]*mcv1.Result) { aStudy(r).Cells = nil },
-			want:    want,
-			absent:  map[string]any{"outcome: outcome": 2.0},
+			name: "success - a NotIn filter keeps a row with no value for its field",
+			spec: filtered(keepNotIn("setting", "clinic")),
+			want: want,
 		},
 		{
-			name: "success - a Missing value for the outcome, let through and counted",
+			name: "success - the outcome on a grandparent, both arms under one group row",
 			results: func(r map[string][]*mcv1.Result) {
-				aStudy(r).Cells[0].Values = []*mcv1.Value{{Kind: mcv1.Value_Missing, Missing: "not_reported"}}
-			},
-			want:   want,
-			absent: map[string]any{"outcome: outcome": 2.0},
-		},
-		{
-			name: "success - a pending term for the outcome, let through and counted",
-			results: func(r map[string][]*mcv1.Result) {
-				aStudy(r).Cells[0].Values = []*mcv1.Value{{Kind: mcv1.Value_Term, Term: &mcv1.ValueTerm{Printed: "died"}}}
-			},
-			want:   want,
-			absent: map[string]any{"outcome: outcome": 2.0},
-		},
-		{
-			name: "success - the outcome on a grandparent, each arm under its own group row",
-			results: func(r map[string][]*mcv1.Result) {
-				aExp(r).ParentKey, aCmp(r).ParentKey = "a-g1", "a-g2"
-				r["paper-a"][0].Rows = append(r["paper-a"][0].Rows,
-					&mcv1.ResultRow{Entity: "group", Key: "a-g1", ParentKey: "a-study"}, &mcv1.ResultRow{Entity: "group", Key: "a-g2", ParentKey: "a-study"})
+				aExp(r).ParentKey, aCmp(r).ParentKey = "a-g1", "a-g1"
+				r["paper-a"][0].Rows = append(r["paper-a"][0].Rows, &mcv1.ResultRow{Entity: "group", Key: "a-g1", ParentKey: "a-study"})
 			},
 			want: want,
 		},
@@ -270,20 +247,56 @@ func TestResultRows_Rows(t *testing.T) {
 			want: want,
 		},
 		{
-			name: "success - values absent for an arm and filters, let through and counted by clause",
-			spec: func(s *mcv1.AnalysisSpec) {
-				filtered(keepIn("design", "trial"))(s)
-				filtered(keepNotIn("setting", "clinic"))(s)
-			},
-			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells = aExp(r).Cells[:2] },
-			want:    want,
-			absent:  map[string]any{"exposure: group": 1.0, "filter: design": 4.0, "filter: setting": 4.0},
-		},
-		{
-			name:    "success - an excluded paper's absent value is not counted",
+			name:    "success - an excluded paper's missing value is not refused",
 			spec:    exclude("paper-a"),
 			results: func(r map[string][]*mcv1.Result) { aStudy(r).Cells = nil },
 			want:    want[1:],
+		},
+		{
+			name:    "error - no cell for the outcome on a row or its parent",
+			results: func(r map[string][]*mcv1.Result) { aStudy(r).Cells = nil },
+			kind:    "RowsNotStudies",
+			error:   "the exposed arm of paper-a, row a-exp, has no value for outcome, which the outcome keeps only by a value. Choose another row for the study, or change the outcome",
+		},
+		{
+			name: "error - a Missing value for the outcome",
+			results: func(r map[string][]*mcv1.Result) {
+				aStudy(r).Cells[0].Values = []*mcv1.Value{{Kind: mcv1.Value_Missing, Missing: "not_reported"}}
+			},
+			kind:   "RowsNotStudies",
+			error:  "row a-exp, has no value for outcome",
+			hidden: "not_reported",
+		},
+		{
+			name: "error - a pending term for the outcome",
+			results: func(r map[string][]*mcv1.Result) {
+				aStudy(r).Cells[0].Values = []*mcv1.Value{{Kind: mcv1.Value_Term, Term: &mcv1.ValueTerm{Printed: "died"}}}
+			},
+			kind:   "RowsNotStudies",
+			error:  "row a-exp, has no value for outcome",
+			hidden: "died",
+		},
+		{
+			name:    "error - no value for the exposure on the exposed row",
+			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells = aExp(r).Cells[:2] },
+			kind:    "RowsNotStudies",
+			error:   "the exposed arm of paper-a, row a-exp, has no value for group, which the exposure keeps only by a value",
+		},
+		{
+			name:  "error - an In filter on a field no row holds",
+			spec:  filtered(keepIn("design", "trial")),
+			kind:  "RowsNotStudies",
+			error: "the exposed arm of paper-a, row a-exp, has no value for design, which the filter keeps only by a value",
+		},
+		{
+			name: "error - two arms under different parents",
+			results: func(r map[string][]*mcv1.Result) {
+				aExp(r).ParentKey, aCmp(r).ParentKey = "a-g1", "a-g2"
+				r["paper-a"][0].Rows = append(r["paper-a"][0].Rows,
+					&mcv1.ResultRow{Entity: "group", Key: "a-g1", ParentKey: "a-study"}, &mcv1.ResultRow{Entity: "group", Key: "a-g2", ParentKey: "a-study"})
+			},
+			kind:  "RowsNotStudies",
+			error: "the arms of paper-a, rows a-exp and a-cmp, have different parents. Choose two rows under one parent for the study",
 		},
 		{
 			name:    "error - another outcome, on the parent",
@@ -360,7 +373,7 @@ func TestResultRows_Rows(t *testing.T) {
 		},
 		{
 			name:    "error - a missing cell",
-			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells = aExp(r).Cells[:1] },
+			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells = slices.Delete(aExp(r).Cells, 1, 2) },
 			kind:    "RowsNotStudies",
 			error:   "row a-exp of paper-a: field n_total is not one non-negative integer. Choose another field or row, or leave the study out",
 		},
@@ -520,17 +533,13 @@ func TestResultRows_Rows(t *testing.T) {
 			defer s.Close()
 			token := filepath.Join(t.TempDir(), "token")
 			require.NoError(t, os.WriteFile(token, []byte("t"), 0o600))
-			var logged bytes.Buffer
-			suite := &testsuite.WorkflowTestSuite{}
-			suite.SetLogger(log.NewStructuredLogger(slog.New(slog.NewJSONHandler(&logged, nil))))
-			act := suite.NewTestActivityEnvironment()
+			act := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
 			act.RegisterActivityWithOptions(ResultRows{API: &api.Client{BaseURL: s.URL, TokenFile: token, HTTP: s.Client()}}.Rows, activity.RegisterOptions{Name: "rows"})
 
-			val, err := act.ExecuteActivity("rows", spec, "analysis:1")
+			val, err := act.ExecuteActivity("rows", spec)
 
 			if tt.error == "" {
 				require.NoError(t, err)
-				requireAbsent(t, logged.String(), tt.absent)
 				var got []Row
 				require.NoError(t, val.Get(&got))
 				require.Equal(t, tt.want, got)
@@ -559,30 +568,6 @@ func TestResultRows_Rows(t *testing.T) {
 			}
 		})
 	}
-}
-
-// requireAbsent holds the log to one line counting want for analysis:1, and
-// naming no paper, row or value; to none when want is nil.
-func requireAbsent(t *testing.T, logged string, want map[string]any) {
-	t.Helper()
-	var lines []map[string]any
-	for line := range strings.Lines(logged) {
-		var entry map[string]any
-		require.NoError(t, json.Unmarshal([]byte(line), &entry))
-		if entry["absent"] != nil {
-			lines = append(lines, entry)
-			for _, private := range []string{"paper-", "a-exp", "a-cmp", "a-study", "death", "died", "not_reported"} {
-				require.NotContains(t, line, private)
-			}
-		}
-	}
-	if want == nil {
-		require.Empty(t, lines)
-		return
-	}
-	require.Len(t, lines, 1)
-	require.Equal(t, "analysis:1", lines[0]["analysisId"])
-	require.Equal(t, want, lines[0]["absent"])
 }
 
 func TestReadingRows_HeartbeatOutlastsACall(t *testing.T) {

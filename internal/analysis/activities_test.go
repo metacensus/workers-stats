@@ -23,7 +23,7 @@ import (
 
 type rowsFunc func() ([]Row, error)
 
-func (f rowsFunc) Rows(context.Context, *mcv1.AnalysisSpec, string) ([]Row, error) { return f() }
+func (f rowsFunc) Rows(context.Context, *mcv1.AnalysisSpec) ([]Row, error) { return f() }
 
 func TestReadRows(t *testing.T) {
 	first := func(n int) func([]Row) ([]Row, error) {
