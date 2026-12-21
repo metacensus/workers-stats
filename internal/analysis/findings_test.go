@@ -22,14 +22,14 @@ var fixturePapers = []struct{ paper, row string }{
 }
 
 // pooled is a finding of pool step, over effect_sizes step source, with a
-// row for each paper it weighed: every paper but the one in left.
-func pooled(step, source string, measure mcv1.AnalysisMeasure_Kind, left string) *mcv1.AnalysisFinding {
+// row for each paper it weighed: every paper but those in left.
+func pooled(step, source string, measure mcv1.AnalysisMeasure_Kind, left ...string) *mcv1.AnalysisFinding {
 	p := &mcv1.AnalysisPooledEstimate{
 		Step: step, Measure: measure,
 		Estimate: step + "/estimate", Ci95Lower: step + "/ci95_lower", Ci95Upper: step + "/ci95_upper",
 	}
 	for _, r := range fixturePapers {
-		if r.paper != left {
+		if !slices.Contains(left, r.paper) {
 			p.Rows = append(p.Rows, &mcv1.AnalysisStudyEstimate{
 				PaperId: r.paper, RowId: r.row,
 				Estimate: source + "/estimate/" + r.paper, Ci95Lower: source + "/ci95_lower/" + r.paper, Ci95Upper: source + "/ci95_upper/" + r.paper,
@@ -47,10 +47,11 @@ func heterogeneity(step string) *mcv1.AnalysisFinding {
 }
 
 // findings is an output over the fixture's results that Check passes: each
-// pool and heterogeneity step reported from its own values.
-func findings() *mcv1.AnalysisUpdateRequest {
+// pool and heterogeneity step reported from its own values. A paper in left
+// is one the results do not hold.
+func findings(left ...string) *mcv1.AnalysisUpdateRequest {
 	return &mcv1.AnalysisUpdateRequest{Findings: []*mcv1.AnalysisFinding{
-		pooled("s4", "s1", mcv1.AnalysisMeasure_RiskRatio, ""),
+		pooled("s4", "s1", mcv1.AnalysisMeasure_RiskRatio, left...),
 		heterogeneity("s5"),
 		{Kind: mcv1.AnalysisFinding_Table, Table: &mcv1.AnalysisTable{
 			Step: "s2", Title: "Fixed effect",
@@ -63,9 +64,9 @@ func findings() *mcv1.AnalysisUpdateRequest {
 			Studies: []*mcv1.AnalysisStudyEstimate{{PaperId: "tpt-madras-1980", RowId: "bcg-08", Estimate: "s7/estimate/tpt-madras-1980"}},
 			Unblock: "Fixture: shows a row marked not poolable.",
 		}},
-		pooled("s2", "s1", mcv1.AnalysisMeasure_RiskRatio, ""),
-		pooled("s3", "s1", mcv1.AnalysisMeasure_RiskRatio, ""),
-		pooled("s9", "s7", mcv1.AnalysisMeasure_OddsRatio, "tpt-madras-1980"),
+		pooled("s2", "s1", mcv1.AnalysisMeasure_RiskRatio, left...),
+		pooled("s3", "s1", mcv1.AnalysisMeasure_RiskRatio, left...),
+		pooled("s9", "s7", mcv1.AnalysisMeasure_RiskRatio, slices.Concat(left, []string{"tpt-madras-1980"})...),
 		heterogeneity("s10"),
 	}}
 }
@@ -119,7 +120,7 @@ func TestCheck(t *testing.T) {
 			change: func(o *mcv1.AnalysisUpdateRequest) {
 				o.Findings[0].PooledEstimate.Measure = mcv1.AnalysisMeasure_OddsRatio
 			},
-			error: "measure OddsRatio is not RiskRatio, the measure of step s1 that s4 reads",
+			error: "measure OddsRatio is not the selection's RiskRatio",
 		},
 		{
 			name:   "error - an output before the own-step check, checked with it",
@@ -129,12 +130,12 @@ func TestCheck(t *testing.T) {
 		{
 			name:   "error - a pool step's estimate taken from another pool step",
 			change: func(o *mcv1.AnalysisUpdateRequest) { o.Findings[0].PooledEstimate.Estimate = "s3/estimate" },
-			error:  `estimate is "s3/estimate", not "s4/estimate", step s4's own`,
+			error:  `estimate is "s3/estimate", not "s4/estimate"`,
 		},
 		{
 			name:   "error - a heterogeneity citing another step's statistics",
 			change: func(o *mcv1.AnalysisUpdateRequest) { o.Findings[1].Heterogeneity.ISquared = "s10/i_squared" },
-			error:  `i_squared is "s10/i_squared", not "s5/i_squared", step s5's own`,
+			error:  `i_squared is "s10/i_squared", not "s5/i_squared"`,
 		},
 		{
 			name: "error - a paper the pool weighed left out of its rows",
@@ -146,7 +147,7 @@ func TestCheck(t *testing.T) {
 		{
 			name: "error - a paper the pool left out in its rows",
 			change: func(o *mcv1.AnalysisUpdateRequest) {
-				o.Findings[7] = pooled("s9", "s7", mcv1.AnalysisMeasure_OddsRatio, "")
+				o.Findings[7] = pooled("s9", "s7", mcv1.AnalysisMeasure_RiskRatio)
 			},
 			error: `step s9 did not weigh paper "tpt-madras-1980"`,
 		},
@@ -185,6 +186,21 @@ func TestCheck(t *testing.T) {
 				o.Findings = append(o.Findings, &mcv1.AnalysisFinding{Kind: mcv1.AnalysisFinding_Inclusion, Inclusion: &mcv1.AnalysisInclusion{}})
 			},
 			error: "an Inclusion finding is not yours to write",
+		},
+		{
+			name: "error - a pool step reported twice",
+			change: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings = append(o.Findings, pooled("s4", "s1", mcv1.AnalysisMeasure_RiskRatio))
+			},
+			error: `step "s4" is reported twice`,
+		},
+		{
+			name: "success - a studyless not-poolable finding keeps its reason",
+			change: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings = append(o.Findings, &mcv1.AnalysisFinding{Kind: mcv1.AnalysisFinding_NotPoolable, NotPoolable: &mcv1.AnalysisNotPoolable{
+					Reasons: []mcv1.AnalysisNotPoolable_Reason{mcv1.AnalysisNotPoolable_Declined}, Unblock: "Fixture: a question these studies cannot answer.",
+				}})
+			},
 		},
 		{
 			name: "error - a not-poolable reason other than its rows'",

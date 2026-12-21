@@ -55,6 +55,7 @@ func TestAfter(t *testing.T) {
 			},
 		},
 		{
+			// Its results are the fixture's, which still hold the paper.
 			name:   "success - an estimate naming a left-out study's row is not given its arm rows",
 			spec:   exclude("aronson-1948"),
 			posted: func(o *mcv1.AnalysisUpdateRequest) { postedByArms(o, "bcg-01") },
@@ -162,8 +163,8 @@ func TestAfter(t *testing.T) {
 	}
 }
 
-// postedByArms gives each study estimate its arm rows, as After posts it, but the
-// left-out row's.
+// postedByArms is the findings as After posts them: each study estimate
+// under its arm rows, but for the one naming the left-out row, if any.
 func postedByArms(o *mcv1.AnalysisUpdateRequest, leftOut string) {
 	for _, f := range o.Findings {
 		for _, e := range slices.Concat(f.GetPooledEstimate().GetRows(), f.GetNotPoolable().GetStudies()) {
