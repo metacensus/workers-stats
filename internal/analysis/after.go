@@ -38,7 +38,7 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 		return err
 	}
 	var rows []byte
-	if err := workflow.ExecuteActivity(readingRows(ctx), ReadRowsName, spec, "").Get(ctx, &rows); err != nil {
+	if err := workflow.ExecuteActivity(readingRows(ctx), ReadRowsName, spec).Get(ctx, &rows); err != nil {
 		return ends(err)
 	}
 

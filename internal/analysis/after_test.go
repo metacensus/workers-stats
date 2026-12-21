@@ -112,8 +112,7 @@ func TestAfter(t *testing.T) {
 				return &mcv1.Analysis{Id: in.GetAnalysisId(), TopicId: in.GetTopicId(), AnalysisSpecId: spec.GetId(), SpecRevision: spec.GetRevision(), Sandbox: mcv1.AnalysisSandbox_StatsPython}, nil
 			})
 			register(env, ReadSpecName, func(context.Context, *mcv1.AnalysisSpecGetRequest) (*mcv1.AnalysisSpec, error) { return spec, nil })
-			register(env, ReadRowsName, func(_ context.Context, _ *mcv1.AnalysisSpec, analysisID string) ([]byte, error) {
-				require.Empty(t, analysisID, "prepare logged the absent values")
+			register(env, ReadRowsName, func(_ context.Context, _ *mcv1.AnalysisSpec) ([]byte, error) {
 				return rows, nil
 			})
 			register(env, PostAnalysisName, func(_ context.Context, in *mcv1.AnalysisUpdateRequest) (*mcv1.Analysis, error) {

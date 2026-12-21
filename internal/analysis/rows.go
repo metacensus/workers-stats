@@ -67,7 +67,7 @@ func planNamesLeftOut(spec *mcv1.AnalysisSpec) error {
 	return nil
 }
 
-func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec, analysisID string) ([]Row, error) {
+func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, error) {
 	sel := spec.GetSelection()
 	if c := sel.GetCounts(); c.GetEvents() == "" || c.GetTotal() == "" {
 		return nil, temporal.NewNonRetryableApplicationError("an analysis pools from counts, and the selection sets none. Choose the fields that hold the events and the total", "RowsNotCounts", nil)
@@ -87,7 +87,6 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec, analysisI
 		}
 	}
 	papers := map[string]map[string][]*mcv1.ResultRow{}
-	fit := &fitting{sel: sel, absent: map[string]int{}}
 	studies := remaining(spec)
 	rows := make([]Row, 0, len(studies))
 	for _, s := range studies {
@@ -108,39 +107,40 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec, analysisI
 		}
 		row := Row{RowID: s.GetExposedRowId(), PaperID: s.GetPaperId()}
 		var err error
-		if row.TreatmentEvents, row.TreatmentTotal, err = arm(byKey, "exposed", s.GetExposedRowId(), s.GetPaperId(), fit); err != nil {
+		var exp, cmp *mcv1.ResultRow
+		if exp, row.TreatmentEvents, row.TreatmentTotal, err = arm(sel, byKey, "exposed", s.GetExposedRowId(), s.GetPaperId()); err != nil {
 			return nil, err
 		}
-		if row.ControlEvents, row.ControlTotal, err = arm(byKey, "comparator", s.GetComparatorRowId(), s.GetPaperId(), fit); err != nil {
+		if cmp, row.ControlEvents, row.ControlTotal, err = arm(sel, byKey, "comparator", s.GetComparatorRowId(), s.GetPaperId()); err != nil {
 			return nil, err
+		}
+		if exp.GetParentKey() != cmp.GetParentKey() {
+			return nil, notStudies("the arms of %s, rows %s and %s, have different parents. Choose two rows under one parent for the study", s.GetPaperId(), exp.GetKey(), cmp.GetKey())
 		}
 		rows = append(rows, row)
-	}
-	if analysisID != "" && len(fit.absent) > 0 {
-		activity.GetLogger(ctx).Warn("arm rows let through without a value for a clause's field", "analysisId", analysisID, "absent", fit.absent)
 	}
 	return rows, nil
 }
 
-func arm(byKey map[string][]*mcv1.ResultRow, label, key, paper string, fit *fitting) (events, total uint64, err error) {
-	sel, found := fit.sel, byKey[key]
-	if len(found) != 1 {
-		return 0, 0, notStudies("the %s arm of %s is row %s, which the run's results at schema version %s hold %d times, not once. Choose another row for the study", label, paper, key, sel.GetSchemaVersion(), len(found))
+func arm(sel *mcv1.AnalysisSelection, byKey map[string][]*mcv1.ResultRow, label, key, paper string) (found *mcv1.ResultRow, events, total uint64, err error) {
+	rows := byKey[key]
+	if len(rows) != 1 {
+		return nil, 0, 0, notStudies("the %s arm of %s is row %s, which the run's results at schema version %s hold %d times, not once. Choose another row for the study", label, paper, key, sel.GetSchemaVersion(), len(rows))
 	}
-	if err = fit.fits(byKey, found[0], label, paper); err != nil {
-		return 0, 0, err
+	if err = fits(sel, byKey, rows[0], label, paper); err != nil {
+		return nil, 0, 0, err
 	}
 	counts := sel.GetCounts()
-	if events, err = integer(found[0], counts.GetEvents(), paper, sel.GetIncludeDerived()); err != nil {
-		return 0, 0, err
+	if events, err = integer(rows[0], counts.GetEvents(), paper, sel.GetIncludeDerived()); err != nil {
+		return nil, 0, 0, err
 	}
-	if total, err = integer(found[0], counts.GetTotal(), paper, sel.GetIncludeDerived()); err != nil {
-		return 0, 0, err
+	if total, err = integer(rows[0], counts.GetTotal(), paper, sel.GetIncludeDerived()); err != nil {
+		return nil, 0, 0, err
 	}
 	if total == 0 || events > total {
-		return 0, 0, notStudies("row %s of %s: %s is not positive and at least %s. Choose other fields, or leave the study out", key, paper, counts.GetTotal(), counts.GetEvents())
+		return nil, 0, 0, notStudies("row %s of %s: %s is not positive and at least %s. Choose other fields, or leave the study out", key, paper, counts.GetTotal(), counts.GetEvents())
 	}
-	return events, total, nil
+	return rows[0], events, total, nil
 }
 
 // integer is a row's field as one Number, or one Quantity of scale count
