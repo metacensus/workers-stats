@@ -186,6 +186,15 @@ func TestPrepare(t *testing.T) {
 			hidden:   "zed",
 		},
 		{
+			name:     "error - a fault whose cut lands inside a quoted value logs none of it",
+			exit:     137,
+			output:   "stats-run: input rows.csv: '" + strings.Repeat("a", 2*errorTail) + "' is not 'zed'\n" + footer,
+			wantPut:  []string{PlanFile, RowsFile, ChecksumsFile},
+			wantFail: notTheSpec,
+			wantLog:  "input rows.csv: '…' is not '…'",
+			hidden:   "aaaa",
+		},
+		{
 			name:     "error - a runner that dies mid-step posts a fault with its exit",
 			exit:     137,
 			output:   "stats-run: step 's5': half a line\n" + footer,

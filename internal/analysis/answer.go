@@ -232,7 +232,7 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequ
 			case exited && exit.State.GetExit() == 1:
 				return feedback("stats-run refused the proposal's plan:\n" + tail(exit.Output) + "\nstats-run --calls prints the calls and parameters a plan may use")
 			default:
-				return ends(fmt.Errorf("%s: %s", checkProposal, tail(exit.Output)))
+				return ends(fmt.Errorf("%s: %s", checkProposal, tail(masked(exit.Output))))
 			}
 		}
 	}

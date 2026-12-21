@@ -101,7 +101,7 @@ func (a analyzer) prepare(ctx workflow.Context, charter *mcv1.AnalysisGetRequest
 	if why, ok := refusedStep(exit); ok {
 		return fail(ctx, charter, why)
 	}
-	return fault(ctx, charter, fmt.Sprintf("stats-run ended %v: %s", exit.State, masked(tail(exit.Output))))
+	return fault(ctx, charter, fmt.Sprintf("stats-run ended %v: %s", exit.State, tail(masked(exit.Output))))
 }
 
 // stepRefusal is the line stats-run ends on when a step cannot run, naming
