@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -10,20 +11,47 @@ import (
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
 
-// findings is an output over the fixture's results that Check passes.
+// fixturePapers are the fixture's papers in row order, and the row each stands
+// for.
+var fixturePapers = []struct{ paper, row string }{
+	{"aronson-1948", "bcg-01"}, {"ferguson-simes-1949", "bcg-02"}, {"rosenthal-1960", "bcg-03"},
+	{"hart-sutherland-1977", "bcg-04"}, {"frimodt-moller-1973", "bcg-05"}, {"stein-aronson-1953", "bcg-06"},
+	{"vandiviere-1973", "bcg-07"}, {"tpt-madras-1980", "bcg-08"}, {"coetzee-berjak-1968", "bcg-09"},
+	{"rosenthal-1961", "bcg-10"}, {"comstock-1974", "bcg-11"}, {"comstock-webster-1969", "bcg-12"},
+	{"comstock-1976", "bcg-13"},
+}
+
+// pooled is a finding of pool step, over effect_sizes step source, with a
+// row for each paper it weighed: every paper but the one in left.
+func pooled(step, source string, measure mcv1.AnalysisMeasure_Kind, left string) *mcv1.AnalysisFinding {
+	p := &mcv1.AnalysisPooledEstimate{
+		Step: step, Measure: measure,
+		Estimate: step + "/estimate", Ci95Lower: step + "/ci95_lower", Ci95Upper: step + "/ci95_upper",
+	}
+	for _, r := range fixturePapers {
+		if r.paper != left {
+			p.Rows = append(p.Rows, &mcv1.AnalysisStudyEstimate{
+				PaperId: r.paper, RowId: r.row,
+				Estimate: source + "/estimate/" + r.paper, Ci95Lower: source + "/ci95_lower/" + r.paper, Ci95Upper: source + "/ci95_upper/" + r.paper,
+				Weight: step + "/weight/" + r.paper,
+			})
+		}
+	}
+	return &mcv1.AnalysisFinding{Kind: mcv1.AnalysisFinding_PooledEstimate, PooledEstimate: p}
+}
+
+func heterogeneity(step string) *mcv1.AnalysisFinding {
+	return &mcv1.AnalysisFinding{Kind: mcv1.AnalysisFinding_Heterogeneity, Heterogeneity: &mcv1.AnalysisHeterogeneity{
+		Step: step, ISquared: step + "/i_squared", TauSquared: step + "/tau_squared", PValue: step + "/p_value",
+	}}
+}
+
+// findings is an output over the fixture's results that Check passes: each
+// pool and heterogeneity step reported from its own values.
 func findings() *mcv1.AnalysisUpdateRequest {
 	return &mcv1.AnalysisUpdateRequest{Findings: []*mcv1.AnalysisFinding{
-		{Kind: mcv1.AnalysisFinding_PooledEstimate, PooledEstimate: &mcv1.AnalysisPooledEstimate{
-			Step: "s4", Measure: mcv1.AnalysisMeasure_RiskRatio,
-			Estimate: "s4/estimate", Ci95Lower: "s4/ci95_lower", Ci95Upper: "s4/ci95_upper",
-			Rows: []*mcv1.AnalysisStudyEstimate{{
-				PaperId: "aronson-1948", RowId: "bcg-01",
-				Estimate: "s1/estimate/aronson-1948", Ci95Lower: "s1/ci95_lower/aronson-1948", Ci95Upper: "s1/ci95_upper/aronson-1948", Weight: "s4/weight/aronson-1948",
-			}},
-		}},
-		{Kind: mcv1.AnalysisFinding_Heterogeneity, Heterogeneity: &mcv1.AnalysisHeterogeneity{
-			Step: "s5", ISquared: "s5/i_squared", TauSquared: "s5/tau_squared", PValue: "s5/p_value",
-		}},
+		pooled("s4", "s1", mcv1.AnalysisMeasure_RiskRatio, ""),
+		heterogeneity("s5"),
 		{Kind: mcv1.AnalysisFinding_Table, Table: &mcv1.AnalysisTable{
 			Step: "s2", Title: "Fixed effect",
 			Columns: []*mcv1.AnalysisTable_Column{{Key: "m", Role: mcv1.AnalysisTable_Column_Label}, {Key: "e", Role: mcv1.AnalysisTable_Column_Estimate}},
@@ -35,16 +63,32 @@ func findings() *mcv1.AnalysisUpdateRequest {
 			Studies: []*mcv1.AnalysisStudyEstimate{{PaperId: "tpt-madras-1980", RowId: "bcg-08", Estimate: "s7/estimate/tpt-madras-1980"}},
 			Unblock: "Fixture: shows a row marked not poolable.",
 		}},
+		pooled("s2", "s1", mcv1.AnalysisMeasure_RiskRatio, ""),
+		pooled("s3", "s1", mcv1.AnalysisMeasure_RiskRatio, ""),
+		pooled("s9", "s7", mcv1.AnalysisMeasure_OddsRatio, "tpt-madras-1980"),
+		heterogeneity("s10"),
 	}}
+}
+
+// asBefore is findings() as an agent wrote it before Check held each finding
+// to its own step: one pool, one row, no s2, s3, s9 or s10.
+func asBefore() *mcv1.AnalysisUpdateRequest {
+	out := findings()
+	out.Findings[0].PooledEstimate.Rows = out.Findings[0].PooledEstimate.Rows[:1]
+	out.Findings[0].PooledEstimate.Rows[0].Estimate = "s1/estimate/aronson-1948"
+	out.Findings = out.Findings[:5]
+	return out
 }
 
 func TestCheck(t *testing.T) {
 	tests := []struct {
 		name   string
 		change func(*mcv1.AnalysisUpdateRequest)
+		before bool // the output Check held before findingsOwnStepChange, checked without it
 		error  string
 	}{
 		{name: "success - every reference resolves"},
+		{name: "success - an output before the own-step check, checked without it", before: true},
 		{
 			name:   "error - a receipt set by the agent",
 			change: func(o *mcv1.AnalysisUpdateRequest) { o.Receipt = &mcv1.AnalysisReceipt{} },
@@ -75,7 +119,79 @@ func TestCheck(t *testing.T) {
 			change: func(o *mcv1.AnalysisUpdateRequest) {
 				o.Findings[0].PooledEstimate.Measure = mcv1.AnalysisMeasure_OddsRatio
 			},
-			error: "measure OddsRatio is not the selection's RiskRatio",
+			error: "measure OddsRatio is not RiskRatio, the measure of step s1 that s4 reads",
+		},
+		{
+			name:   "error - an output before the own-step check, checked with it",
+			change: func(o *mcv1.AnalysisUpdateRequest) { *o = *asBefore() },
+			error:  "step s4 weighed paper",
+		},
+		{
+			name:   "error - a pool step's estimate taken from another pool step",
+			change: func(o *mcv1.AnalysisUpdateRequest) { o.Findings[0].PooledEstimate.Estimate = "s3/estimate" },
+			error:  `estimate is "s3/estimate", not "s4/estimate", step s4's own`,
+		},
+		{
+			name:   "error - a heterogeneity citing another step's statistics",
+			change: func(o *mcv1.AnalysisUpdateRequest) { o.Findings[1].Heterogeneity.ISquared = "s10/i_squared" },
+			error:  `i_squared is "s10/i_squared", not "s5/i_squared", step s5's own`,
+		},
+		{
+			name: "error - a paper the pool weighed left out of its rows",
+			change: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings[0].PooledEstimate.Rows = o.Findings[0].PooledEstimate.Rows[1:]
+			},
+			error: `step s4 weighed paper "aronson-1948": list its row`,
+		},
+		{
+			name: "error - a paper the pool left out in its rows",
+			change: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings[7] = pooled("s9", "s7", mcv1.AnalysisMeasure_OddsRatio, "")
+			},
+			error: `step s9 did not weigh paper "tpt-madras-1980"`,
+		},
+		{
+			name: "error - a row's weight from another pool step",
+			change: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings[0].PooledEstimate.Rows[0].Weight = "s3/weight/aronson-1948"
+			},
+			error: `weight is "s3/weight/aronson-1948", not "s4/weight/aronson-1948"`,
+		},
+		{
+			name: "error - a row's estimate from an effect_sizes step the pool does not read",
+			change: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings[0].PooledEstimate.Rows[0].Estimate = "s7/estimate/aronson-1948"
+			},
+			error: `estimate is "s7/estimate/aronson-1948", not "s1/estimate/aronson-1948"`,
+		},
+		{
+			name:   "error - a pool step never reported",
+			change: func(o *mcv1.AnalysisUpdateRequest) { o.Findings = slices.Delete(o.Findings, 6, 7) },
+			error:  `pool step "s3" has no finding`,
+		},
+		{
+			name:   "error - a heterogeneity step never reported",
+			change: func(o *mcv1.AnalysisUpdateRequest) { o.Findings = o.Findings[:8] },
+			error:  `heterogeneity step "s10" has no finding`,
+		},
+		{
+			name:   "error - a pooled estimate of a step that is not a pool",
+			change: func(o *mcv1.AnalysisUpdateRequest) { o.Findings[0].PooledEstimate.Step = "s1" },
+			error:  `step "s1" is not a pool step`,
+		},
+		{
+			name: "error - an Inclusion finding",
+			change: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings = append(o.Findings, &mcv1.AnalysisFinding{Kind: mcv1.AnalysisFinding_Inclusion, Inclusion: &mcv1.AnalysisInclusion{}})
+			},
+			error: "an Inclusion finding is not yours to write",
+		},
+		{
+			name: "error - a not-poolable reason other than its rows'",
+			change: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings[4].NotPoolable.Reasons = []mcv1.AnalysisNotPoolable_Reason{mcv1.AnalysisNotPoolable_MixedAdjustment}
+			},
+			error: `reasons [MixedAdjustment] are not the plan's for its rows: [Declined]`,
 		},
 		{
 			name:   "error - another kind's message",
@@ -110,10 +226,13 @@ func TestCheck(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			out := findings()
+			if tt.before {
+				out = asBefore()
+			}
 			if tt.change != nil {
 				tt.change(out)
 			}
-			err := Check(out, fixtureSpec(t), fixtureResults(t))
+			err := Check(out, fixtureSpec(t), fixtureResults(t), !tt.before)
 			if tt.error == "" {
 				require.NoError(t, err)
 				return
