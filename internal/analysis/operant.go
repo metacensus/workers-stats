@@ -9,6 +9,11 @@ package analysis
 import (
 	_ "embed"
 
+	"time"
+
+	"go.temporal.io/sdk/workflow"
+
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
@@ -62,7 +67,8 @@ func Analyzer(name, sandbox string, kind mcv1.AnalysisSandbox_Kind) operant.Oper
 			},
 		},
 		Prepare: a.prepare,
-		After:   after,
+		After:   afterOrFault,
+		OneShot: true,
 		Conclude: []operant.Stage[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateRequest]{{
 			Gates: []operant.Gate[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateRequest]{
 				operant.Command[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateRequest]("rerun", rerunGate),
@@ -70,4 +76,16 @@ func Analyzer(name, sandbox string, kind mcv1.AnalysisSandbox_Kind) operant.Oper
 			},
 		}},
 	}
+}
+
+// afterOrFault is the Analyzer's After. A one-shot Operant runs After on a
+// quit too, where the Agent wrote no findings and the sandbox handle may be
+// empty: the Analysis posts Failed, the sandbox untouched. Any other Result
+// goes to after.
+func afterOrFault(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *operant.Result[*mcv1.AnalysisUpdateRequest], sandbox *sandboxv1.Handle) error {
+	if result.Quit == "" {
+		return after(ctx, charter, result, sandbox)
+	}
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
+	return fault(ctx, charter, result.Quit)
 }
