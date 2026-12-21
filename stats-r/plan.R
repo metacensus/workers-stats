@@ -11,8 +11,27 @@ refuse <- function(...) stop(sprintf(...), call. = FALSE)
 
 full_match <- function(regex, x) grepl(paste0("(*UCP)\\A(?:", regex, ")\\z"), x, perl = TRUE)
 
-# x as Python's repr writes a string.
-q <- function(x) paste0("'", x, "'")
+# x as Python's repr writes a string: in single quotes, or in double quotes when it holds a single quote and no double
+# quote; a backslash, the quote and \n \r \t escaped; a character repr shows as an escape (a control, a format, a
+# separator other than the space, an unassigned or private-use one) as \xNN, \uNNNN or \UNNNNNNNN.
+# A character PCRE and Python assign to different Unicode versions can differ.
+q <- function(x) {
+  vapply(enc2utf8(as.character(x)), function(s) {
+    quote <- if (grepl("'", s, fixed = TRUE) && !grepl("\"", s, fixed = TRUE)) "\"" else "'"
+    out <- vapply(utf8ToInt(s), function(c) {
+      ch <- intToUtf8(c)
+      if (ch == "\\" || ch == quote) paste0("\\", ch)
+      else if (c == 10) "\\n"
+      else if (c == 13) "\\r"
+      else if (c == 9) "\\t"
+      else if (c == 32 || (c > 32 && c != 127 && !grepl("^[\\p{C}\\p{Z}]$", ch, perl = TRUE))) ch
+      else if (c < 256) sprintf("\\x%02x", c)
+      else if (c < 65536) sprintf("\\u%04x", c)
+      else sprintf("\\U%08x", c)
+    }, "")
+    paste0(quote, paste(out, collapse = ""), quote)
+  }, "", USE.NAMES = FALSE)
+}
 
 shown <- function(x) if (is.null(x)) "null" else as.character(jsonlite::toJSON(x, auto_unbox = TRUE, digits = NA))
 
