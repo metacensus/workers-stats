@@ -8,7 +8,6 @@ package analysis
 
 import (
 	_ "embed"
-
 	"time"
 
 	"go.temporal.io/sdk/workflow"
@@ -78,14 +77,15 @@ func Analyzer(name, sandbox string, kind mcv1.AnalysisSandbox_Kind) operant.Oper
 	}
 }
 
-// afterOrFault is the Analyzer's After. A one-shot Operant runs After on a
-// quit too, where the Agent wrote no findings and the sandbox handle may be
-// empty: the Analysis posts Failed, the sandbox untouched. Any other Result
-// goes to after.
+// afterOrFault is the Analyzer's After. A one-shot Operant runs it on a quit,
+// where the Agent wrote no findings and the handle may be empty, and the
+// Analysis posts Failed; the post runs disconnected so a lost lease cannot
+// cancel it.
 func afterOrFault(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *operant.Result[*mcv1.AnalysisUpdateRequest], sandbox *sandboxv1.Handle) error {
 	if result.Quit == "" {
 		return after(ctx, charter, result, sandbox)
 	}
+	ctx, _ = workflow.NewDisconnectedContext(ctx)
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
 	return fault(ctx, charter, result.Quit)
 }
