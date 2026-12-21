@@ -123,8 +123,9 @@ func refusedStep(exit *handle.Exit) (string, bool) {
 }
 
 // quoted is what stats-run quotes on a line: the ids and values it read, a
-// backslash-escaped quote inside one belonging to it.
-var quoted = regexp.MustCompile(`'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"`)
+// backslash-escaped quote inside one belonging to it. A quote it cannot close
+// reaches to the end of its line, so a malformed value is masked whole.
+var quoted = regexp.MustCompile(`(?m)'(?:[^'\\\n]|\\.|\\$)*(?:'|$)|"(?:[^"\\\n]|\\.|\\$)*(?:"|$)`)
 
 // masked is stats-run's output without what it quotes, for the worker's log.
 func masked(output string) string { return quoted.ReplaceAllString(output, "'…'") }

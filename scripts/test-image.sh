@@ -62,7 +62,7 @@ ok <- tryCatch({ readLines(url("http://example.com"), 1); TRUE }, error = functi
 stopifnot(!ok)
 RS'
   # R's stats-run holds to the library's results, refusals and calls.
-  run 'Rscript --vanilla /tests/parity.R /fixtures && Rscript --vanilla /tests/refused.R /fixtures && stats-run --calls | cmp - /fixtures/calls.json' \
+  run 'Rscript --vanilla /tests/parity.R /fixtures && Rscript --vanilla /tests/refused.R /fixtures && Rscript --vanilla /tests/quote.R && stats-run --calls | cmp - /fixtures/calls.json' \
     -v "$fixtures:/fixtures:ro" -v "$(cd "$(dirname "$0")/../stats-r/tests" && pwd):/tests:ro"
   # stats-run loads only the image's libraries: a package in R's default user library, under the writable HOME, is never read.
   run 'u=$(Rscript --vanilla -e "cat(path.expand(strsplit(Sys.getenv(\"R_LIBS_USER\"), \":\")[[1]][1]))") \
