@@ -45,8 +45,8 @@ func explainBlock(analysis *mcv1.Analysis, about *mcv1.AnalysisChatMessage_About
 	return fmt.Sprintf("\n\n[The finding of step %q and the receipt values under it]\n%s", step, data), nil
 }
 
-// cellBlock is the text appended to a member's message about a run cell:
-// ReadCell's result, that cell and the row it comes from, as contract JSON.
+// cellBlock is the text appended to a member's message about a run cell: that
+// cell and the row it comes from, as contract JSON.
 func cellBlock(result *mcv1.Result, cell *mcv1.AnalysisCell) (string, error) {
 	switch {
 	case len(result.GetRows()) == 0:
