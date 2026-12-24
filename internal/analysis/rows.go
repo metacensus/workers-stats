@@ -82,7 +82,7 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 	activity.RecordHeartbeat(ctx)
 	frame := frameAt(run, sel.GetSchemaVersion())
 	if frame == nil {
-		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("the run has no frame at schema version %s, so its counts' derivation can't be read. Choose a schema version the run holds", sel.GetSchemaVersion()), "SpecRefused", nil)
+		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("the run has no frame at schema version %s. Choose a schema version the run holds", sel.GetSchemaVersion()), "SpecRefused", nil)
 	}
 	list := &mcv1.ResultList{}
 	if err := r.API.Call(ctx, "ListResults", &mcv1.ResultListRequest{TopicId: spec.GetTopicId(), RunId: sel.GetRunId()}, list); err != nil {
@@ -141,10 +141,10 @@ func arm(sel *mcv1.AnalysisSelection, frame *mcv1.RunFrame, byKey map[string][]*
 	}
 	counts := sel.GetCounts()
 	entity := rows[0].GetEntity()
-	if events, err = integer(rows[0], counts.GetEvents(), paper, sel.GetIncludeDerived(), derived(frame, entity, counts.GetEvents())); err != nil {
+	if events, err = integer(rows[0], counts.GetEvents(), paper, !sel.GetIncludeDerived() && derived(frame, entity, counts.GetEvents())); err != nil {
 		return nil, 0, 0, err
 	}
-	if total, err = integer(rows[0], counts.GetTotal(), paper, sel.GetIncludeDerived(), derived(frame, entity, counts.GetTotal())); err != nil {
+	if total, err = integer(rows[0], counts.GetTotal(), paper, !sel.GetIncludeDerived() && derived(frame, entity, counts.GetTotal())); err != nil {
 		return nil, 0, 0, err
 	}
 	if total == 0 || events > total {
@@ -153,7 +153,6 @@ func arm(sel *mcv1.AnalysisSelection, frame *mcv1.RunFrame, byKey map[string][]*
 	return rows[0], events, total, nil
 }
 
-// frameAt is the run's frame at a schema version, nil where it has none.
 func frameAt(run *mcv1.Run, version string) *mcv1.RunFrame {
 	for _, f := range run.GetFrames() {
 		if f.GetVersion() == version {
@@ -163,9 +162,7 @@ func frameAt(run *mcv1.Run, version string) *mcv1.RunFrame {
 	return nil
 }
 
-// derived reports whether the frame marks an entity's field as derived, by
-// its mode "computed" or "read" or by `computed` being set. A field the
-// entity does not declare is not derived.
+// derived is the contract's meaning of include_derived, read from the frame.
 func derived(frame *mcv1.RunFrame, entity, field string) bool {
 	for _, e := range frame.GetEntities() {
 		if e.GetName() != entity {
@@ -181,10 +178,8 @@ func derived(frame *mcv1.RunFrame, entity, field string) bool {
 }
 
 // integer is a row's field as one Number, or one Quantity of scale count
-// printed as its value; unless includeDerived, a field the run's frame
-// marks derived is refused, as `derived` reads it. The cell's evidence and
-// derivations decide nothing.
-func integer(row *mcv1.ResultRow, field, paper string, includeDerived, marked bool) (uint64, error) {
+// printed as its value; refused when refuseDerived.
+func integer(row *mcv1.ResultRow, field, paper string, refuseDerived bool) (uint64, error) {
 	refuse := func(why string) (uint64, error) {
 		return 0, notStudies("row %s of %s: field %s %s", row.GetKey(), paper, field, why)
 	}
@@ -198,7 +193,7 @@ func integer(row *mcv1.ResultRow, field, paper string, includeDerived, marked bo
 	if len(cells) != 1 || len(cells[0].GetValues()) != 1 {
 		return refuse(notInteger)
 	}
-	if marked && !includeDerived {
+	if refuseDerived {
 		return refuse("is derived, and the selection keeps reported values only. Include derived values, or leave the study out")
 	}
 	v := cells[0].GetValues()[0]

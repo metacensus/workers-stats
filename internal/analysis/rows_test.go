@@ -2,7 +2,6 @@ package analysis
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -208,13 +207,19 @@ func TestResultRows_Rows(t *testing.T) {
 			want: want,
 		},
 		{
+			name: "success - a stated count with a passage, where the selection keeps derived values",
+			spec: func(s *mcv1.AnalysisSpec) { s.Selection.IncludeDerived = true },
+			want: want,
+		},
+		{
 			name: "success - a computed count, where the selection keeps derived values",
 			spec: func(s *mcv1.AnalysisSpec) { s.Selection.IncludeDerived = true },
 			run:  func(r *mcv1.Run) { armField(r, "n_total").Mode = "computed" },
 			want: want,
 		},
 		{
-			name:    "success - a stated count with no passage, where the selection keeps reported values",
+			// A stated value a rule confirmed has the same cell: the pinned library-api has no ResultCell.derivations.
+			name:    "success - a stated count with no passage, or one a rule confirmed, where the selection keeps reported values",
 			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[1].EvidenceKeys = nil },
 			want:    want,
 		},
@@ -560,42 +565,6 @@ func TestResultRows_Rows(t *testing.T) {
 			status: http.StatusBadGateway,
 			error:  "502",
 		},
-	}
-	// Each kind of count, with and without derived values kept: only a
-	// field the frame marks derived is refused, and only without them.
-	for _, kind := range []struct {
-		name    string
-		run     func(*mcv1.Run)
-		results func(map[string][]*mcv1.Result)
-		derived bool
-	}{
-		{name: "a stated count with a passage"},
-		{name: "a stated count with no passage", results: func(r map[string][]*mcv1.Result) { r["paper-a"][0].Rows[1].Cells[1].EvidenceKeys = nil }},
-		{name: "a free count with no passage", run: func(r *mcv1.Run) { armField(r, "n_total").Mode = "free" }, results: func(r map[string][]*mcv1.Result) { r["paper-a"][0].Rows[1].Cells[1].EvidenceKeys = nil }},
-		{name: "a read count", run: func(r *mcv1.Run) { armField(r, "n_total").Mode = "read" }, derived: true},
-		{name: "a computed count", run: func(r *mcv1.Run) { armField(r, "n_total").Mode = "computed" }, derived: true},
-		{name: "a count whose field sets computed", run: func(r *mcv1.Run) { armField(r, "n_total").Computed = &mcv1.RunFrame_Computed{FromField: "n_events"} }, derived: true},
-	} {
-		for _, include := range []bool{false, true} {
-			c := struct {
-				name    string
-				spec    func(*mcv1.AnalysisSpec)
-				results func(map[string][]*mcv1.Result)
-				run     func(*mcv1.Run)
-				status  int
-				want    []Row
-				kind    string
-				error   string
-				hidden  string
-			}{name: fmt.Sprintf("matrix - %s, include derived %t", kind.name, include), run: kind.run, results: kind.results}
-			c.spec = func(s *mcv1.AnalysisSpec) { s.Selection.IncludeDerived = include }
-			if kind.derived && !include {
-				c.kind, c.error = "RowsNotStudies", "field n_total is derived"
-			} else {
-				c.want = want
-			}
-			tests = append(tests, c)
-		}
 	}
 	const (
 		runPath = "/metacensus/api/v1/topic/topic:t/run/run:1"
