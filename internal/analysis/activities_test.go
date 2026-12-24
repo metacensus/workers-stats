@@ -280,8 +280,8 @@ func TestReadCell(t *testing.T) {
 		cell    *mcv1.AnalysisCell
 		spec    func(*mcv1.AnalysisSpec)
 		results func([]*mcv1.Result) []*mcv1.Result
-		// status, when set, is every call's answer.
-		status   int
+		// refuse names the call the API refuses: spec, list or get.
+		refuse   string
 		want     *mcv1.Result
 		wantGets []string
 		kind     string // a non-retryable error's type
@@ -322,10 +322,23 @@ func TestReadCell(t *testing.T) {
 			kind: "CellNotRead",
 		},
 		{
-			name:   "error - a refusal does not retry, typed by its code",
+			name:   "error - a refused spec read does not retry, typed by its code",
 			cell:   &mcv1.AnalysisCell{RowId: "b-exp", Field: "n_events"},
-			status: http.StatusForbidden,
+			refuse: "spec",
 			kind:   "not_admitted",
+		},
+		{
+			name:   "error - a refused results list does not retry, typed by its code",
+			cell:   &mcv1.AnalysisCell{RowId: "b-exp", Field: "n_events"},
+			refuse: "list",
+			kind:   "not_admitted",
+		},
+		{
+			name:     "error - a refused result read does not retry, typed by its code",
+			cell:     &mcv1.AnalysisCell{RowId: "b-exp", Field: "n_events"},
+			refuse:   "get",
+			wantGets: []string{"result:b"},
+			kind:     "not_admitted",
 		},
 	}
 	for _, tt := range tests {
@@ -339,23 +352,33 @@ func TestReadCell(t *testing.T) {
 			}
 			var gets []string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				if tt.status != 0 {
-					w.WriteHeader(tt.status)
+				id, isGet := strings.CutPrefix(req.URL.Path, results+"/")
+				var call string
+				switch {
+				case req.URL.Path == specPath:
+					call = "spec"
+				case req.URL.Path == results:
+					call = "list"
+				case isGet:
+					call = "get"
+					gets = append(gets, id)
+				}
+				if call == tt.refuse {
+					w.WriteHeader(http.StatusForbidden)
 					_, _ = w.Write([]byte(`{"error": "no", "code": "not_admitted"}`))
 					return
 				}
 				var answer proto.Message
-				switch id, isGet := strings.CutPrefix(req.URL.Path, results+"/"); {
-				case req.URL.Path == specPath:
+				switch call {
+				case "spec":
 					answer = s
-				case req.URL.Path == results:
+				case "list":
 					list := &mcv1.ResultList{}
 					for _, res := range r {
 						list.Items = append(list.Items, &mcv1.ResultSummary{Id: res.GetId(), PaperId: res.GetPaperId(), SchemaVersion: res.GetSchemaVersion()})
 					}
 					answer = list
-				case isGet:
-					gets = append(gets, id)
+				case "get":
 					for _, res := range r {
 						if res.GetId() == id {
 							answer = res

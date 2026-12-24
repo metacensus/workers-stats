@@ -398,13 +398,17 @@ func TestConverse_MessageAboutACell(t *testing.T) {
 		armRow("a-exp", "a-study", "treated", number("3"), number("100")),
 	}}
 	tests := []struct {
-		name         string
+		name string
+		// before replays a run from before explainCellChange.
+		before       bool
 		readErr      error
 		wantContains []string
 		wantNone     []string
+		wantReads    int
 	}{
 		{
 			name:         "success - a message about a cell alone hands on that cell and its row",
+			wantReads:    1,
 			wantContains: []string{`[about] {"cell":{"rowId":"a-exp","field":"n_events"}}`, "[The cell n_events of row a-exp", `"a-exp"`, `"3"`},
 			wantNone:     []string{`"100"`},
 		},
@@ -413,7 +417,9 @@ func TestConverse_MessageAboutACell(t *testing.T) {
 			readErr:      temporal.NewNonRetryableApplicationError("the spec selects no run, so it holds no cell", "CellNotRead", nil),
 			wantContains: []string{`[about] {"cell":{"rowId":"a-exp","field":"n_events"}}`},
 			wantNone:     []string{"[The cell"},
+			wantReads:    1,
 		},
+		{name: "success - a run from before the change hands on the text alone", before: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -460,6 +466,9 @@ func TestConverse_MessageAboutACell(t *testing.T) {
 				}
 			}, workflow.RegisterOptions{Name: AnswerPythonName})
 			Conversation{Name: ConversePythonName, Answerer: AnswerPythonName}.Register(env)
+			if tt.before {
+				env.OnGetVersion(explainCellChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 			env.RegisterDelayedCallback(func() {
 				about := &mcv1.AnalysisChatMessage_About{Cell: cell}
 				messages = append(messages, &mcv1.AnalysisChatMessage{Seq: 1, Role: mcv1.AnalysisChatMessage_Member, UserId: "user:a", Text: "explain this", About: about})
@@ -472,13 +481,16 @@ func TestConverse_MessageAboutACell(t *testing.T) {
 			require.True(t, env.IsWorkflowCompleted())
 			require.Len(t, handed, 1)
 			require.True(t, strings.HasPrefix(handed[0], "explain this"))
+			if tt.before {
+				require.Equal(t, "explain this", handed[0])
+			}
 			for _, w := range tt.wantContains {
 				require.Contains(t, handed[0], w)
 			}
 			for _, w := range tt.wantNone {
 				require.NotContains(t, handed[0], w)
 			}
-			require.Equal(t, 1, reads)
+			require.Equal(t, tt.wantReads, reads)
 		})
 	}
 }
