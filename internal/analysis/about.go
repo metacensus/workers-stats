@@ -46,17 +46,15 @@ func explainBlock(analysis *mcv1.Analysis, about *mcv1.AnalysisChatMessage_About
 }
 
 // cellBlock is the text appended to a member's message about a run cell:
-// that cell and the row it comes from, as contract JSON.
+// ReadCell's result, that cell and the row it comes from, as contract JSON.
 func cellBlock(result *mcv1.Result, cell *mcv1.AnalysisCell) (string, error) {
-	i := slices.IndexFunc(result.GetRows(), func(r *mcv1.ResultRow) bool { return r.GetKey() == cell.GetRowId() })
-	if i < 0 {
+	switch {
+	case len(result.GetRows()) == 0:
 		return fmt.Sprintf("\n\n[The run holds no row %s]", cell.GetRowId()), nil
-	}
-	found := trimmed(result, result.GetRows()[i], cell.GetField())
-	if len(found.GetRows()[0].GetCells()) == 0 {
+	case len(result.GetRows()[0].GetCells()) == 0:
 		return fmt.Sprintf("\n\n[Row %s holds no field %s]", cell.GetRowId(), cell.GetField()), nil
 	}
-	data, err := protojson.MarshalOptions{Multiline: true}.Marshal(found)
+	data, err := protojson.MarshalOptions{Multiline: true}.Marshal(result)
 	if err != nil {
 		return "", err
 	}

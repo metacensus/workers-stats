@@ -393,9 +393,9 @@ func TestConverse_MessageAboutACell(t *testing.T) {
 	const topic = "topic:bcg"
 	spec := &mcv1.AnalysisChatMessageListRequest{TopicId: topic, AnalysisSpecId: "analysisspec:bcg"}
 	cell := &mcv1.AnalysisCell{RowId: "a-exp", Field: "n_events"}
-	// read is what ReadCell answers: the row with a cell besides the asked one.
+	// read is what ReadCell answers: the asked cell and its row.
 	read := &mcv1.Result{Id: "result:a", RunId: "run:1", PaperId: "paper-a", SchemaVersion: "v2", Rows: []*mcv1.ResultRow{
-		armRow("a-exp", "a-study", "treated", number("3"), number("100")),
+		{Entity: "arm", Key: "a-exp", ParentKey: "a-study", Cells: []*mcv1.ResultCell{{Field: "n_events", Values: []*mcv1.Value{number("3")}}}},
 	}}
 	tests := []struct {
 		name string
@@ -410,7 +410,6 @@ func TestConverse_MessageAboutACell(t *testing.T) {
 			name:         "success - a message about a cell alone hands on that cell and its row",
 			wantReads:    1,
 			wantContains: []string{`[about] {"cell":{"rowId":"a-exp","field":"n_events"}}`, "[The cell n_events of row a-exp", `"a-exp"`, `"3"`},
-			wantNone:     []string{`"100"`},
 		},
 		{
 			name:         "error - a cell read that fails hands on the about alone",

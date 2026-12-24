@@ -61,10 +61,8 @@ func (a *Activities) ReadSpec(ctx context.Context, in *mcv1.AnalysisSpecGetReque
 	return spec, refused(a.API.Call(ctx, "GetAnalysisSpec", in, spec))
 }
 
-// ReadCell reads one cell of the run the spec's latest revision selects, at
-// its schema version: the first result holding the cell's row, read after the
-// papers of the studies that name that row, with that row and only that
-// cell. A run that holds no such row gives a Result with no rows.
+// ReadCell is the row of the run the spec selects that a cell names, with
+// that cell alone; a run without the row gives a Result with no rows.
 func (a *Activities) ReadCell(ctx context.Context, in *mcv1.AnalysisSpecGetRequest, cell *mcv1.AnalysisCell) (*mcv1.Result, error) {
 	spec, err := a.ReadSpec(ctx, in)
 	if err != nil {

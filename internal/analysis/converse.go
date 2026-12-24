@@ -195,9 +195,9 @@ func (s *session) hand(ctx workflow.Context, fresh []*mcv1.AnalysisChatMessage) 
 // explain is the block of the finding, or else the run cell, a message is
 // about.
 func (s *session) explain(ctx workflow.Context, about *mcv1.AnalysisChatMessage_About) string {
-	cell := about.GetCell()
+	cell, finding := about.GetCell(), about.GetAnalysisId() != ""
 	switch {
-	case about.GetAnalysisId() != "":
+	case finding:
 		if workflow.GetVersion(ctx, explainAboutChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
 			return ""
 		}
@@ -219,8 +219,8 @@ func (s *session) explain(ctx workflow.Context, about *mcv1.AnalysisChatMessage_
 		return ""
 	}
 	text := "\n\n[about] " + named.String()
-	if about.GetAnalysisId() == "" {
-		return text + s.cell(ctx, cell)
+	if !finding {
+		return text + s.explainCell(ctx, cell)
 	}
 	var analysis *mcv1.Analysis
 	req := &mcv1.AnalysisGetRequest{TopicId: s.spec.GetTopicId(), AnalysisId: about.GetAnalysisId()}
@@ -236,9 +236,9 @@ func (s *session) explain(ctx workflow.Context, about *mcv1.AnalysisChatMessage_
 	return text + block
 }
 
-// cell is the block of the run cell a message is about, or "" when it
+// explainCell is the block of the run cell a message is about, or "" when it
 // cannot be read.
-func (s *session) cell(ctx workflow.Context, cell *mcv1.AnalysisCell) string {
+func (s *session) explainCell(ctx workflow.Context, cell *mcv1.AnalysisCell) string {
 	var result *mcv1.Result
 	req := &mcv1.AnalysisSpecGetRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId()}
 	if err := workflow.ExecuteActivity(readingRows(ctx), ReadCellName, req, cell).Get(ctx, &result); err != nil {
