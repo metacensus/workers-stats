@@ -400,11 +400,15 @@ func TestConverse_MessageAboutACell(t *testing.T) {
 	tests := []struct {
 		name string
 		// before replays a run from before explainCellChange.
-		before       bool
-		readErr      error
-		wantContains []string
-		wantNone     []string
-		wantReads    int
+		before bool
+		// about is what the message is about; empty, the cell alone.
+		about             *mcv1.AnalysisChatMessage_About
+		readErr           error
+		wantContains      []string
+		wantNone          []string
+		wantReads         int
+		wantAnalysisReads int
+		wantTextAlone     bool
 	}{
 		{
 			name:         "success - a message about a cell alone hands on that cell and its row",
@@ -418,14 +422,30 @@ func TestConverse_MessageAboutACell(t *testing.T) {
 			wantNone:     []string{"[The cell"},
 			wantReads:    1,
 		},
-		{name: "success - a run from before the change hands on the text alone", before: true},
+		{name: "success - a run from before the change hands on the text alone", before: true, wantTextAlone: true},
+		{
+			name:          "success - an about naming a row and no field hands on the text alone",
+			about:         &mcv1.AnalysisChatMessage_About{Cell: &mcv1.AnalysisCell{RowId: "a-exp"}},
+			wantTextAlone: true,
+		},
+		{
+			name:              "success - an about naming an analysis and a cell takes the finding path",
+			about:             &mcv1.AnalysisChatMessage_About{AnalysisId: "analysis:1", Cell: cell},
+			wantAnalysisReads: 1,
+			wantContains:      []string{`"analysisId":"analysis:1"`},
+			wantNone:          []string{"[The cell"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			messages := []*mcv1.AnalysisChatMessage{}
 			var handed []string
-			reads := 0
+			reads, analysisReads := 0, 0
+			about := tt.about
+			if about == nil {
+				about = &mcv1.AnalysisChatMessage_About{Cell: cell}
+			}
 			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
 				out := &mcv1.AnalysisChatMessageList{}
 				for _, m := range messages {
@@ -444,7 +464,7 @@ func TestConverse_MessageAboutACell(t *testing.T) {
 				return read, tt.readErr
 			})
 			register(env, ReadAnalysisName, func(context.Context, *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
-				t.Error("an analysis read for a message about a cell")
+				analysisReads++
 				return &mcv1.Analysis{}, nil
 			})
 			register(env, ReplyName, func(context.Context, *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
@@ -469,7 +489,6 @@ func TestConverse_MessageAboutACell(t *testing.T) {
 				env.OnGetVersion(explainCellChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
 			env.RegisterDelayedCallback(func() {
-				about := &mcv1.AnalysisChatMessage_About{Cell: cell}
 				messages = append(messages, &mcv1.AnalysisChatMessage{Seq: 1, Role: mcv1.AnalysisChatMessage_Member, UserId: "user:a", Text: "explain this", About: about})
 				env.SignalWorkflow(MessageSignalName, &mcv1.AnalysisChatMessageListRequest{TopicId: topic, AnalysisSpecId: spec.GetAnalysisSpecId()})
 			}, time.Minute)
@@ -480,7 +499,7 @@ func TestConverse_MessageAboutACell(t *testing.T) {
 			require.True(t, env.IsWorkflowCompleted())
 			require.Len(t, handed, 1)
 			require.True(t, strings.HasPrefix(handed[0], "explain this"))
-			if tt.before {
+			if tt.wantTextAlone {
 				require.Equal(t, "explain this", handed[0])
 			}
 			for _, w := range tt.wantContains {
@@ -490,6 +509,7 @@ func TestConverse_MessageAboutACell(t *testing.T) {
 				require.NotContains(t, handed[0], w)
 			}
 			require.Equal(t, tt.wantReads, reads)
+			require.Equal(t, tt.wantAnalysisReads, analysisReads)
 		})
 	}
 }
