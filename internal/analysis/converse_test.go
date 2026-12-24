@@ -402,13 +402,13 @@ func TestConverse_MessageAboutACell(t *testing.T) {
 		// before replays a run from before explainCellChange.
 		before bool
 		// about is what the message is about; empty, the cell alone.
-		about        *mcv1.AnalysisChatMessage_About
-		readErr      error
-		wantContains []string
-		wantNone     []string
-		wantReads    int
-		// wantAnalysisReads counts the reads of an analysis, for an about that names one.
+		about             *mcv1.AnalysisChatMessage_About
+		readErr           error
+		wantContains      []string
+		wantNone          []string
+		wantReads         int
 		wantAnalysisReads int
+		wantTextAlone     bool
 	}{
 		{
 			name:         "success - a message about a cell alone hands on that cell and its row",
@@ -422,10 +422,11 @@ func TestConverse_MessageAboutACell(t *testing.T) {
 			wantNone:     []string{"[The cell"},
 			wantReads:    1,
 		},
-		{name: "success - a run from before the change hands on the text alone", before: true},
+		{name: "success - a run from before the change hands on the text alone", before: true, wantTextAlone: true},
 		{
-			name:  "success - an about naming a row and no field hands on the text alone",
-			about: &mcv1.AnalysisChatMessage_About{Cell: &mcv1.AnalysisCell{RowId: "a-exp"}},
+			name:          "success - an about naming a row and no field hands on the text alone",
+			about:         &mcv1.AnalysisChatMessage_About{Cell: &mcv1.AnalysisCell{RowId: "a-exp"}},
+			wantTextAlone: true,
 		},
 		{
 			name:              "success - an about naming an analysis and a cell takes the finding path",
@@ -498,7 +499,7 @@ func TestConverse_MessageAboutACell(t *testing.T) {
 			require.True(t, env.IsWorkflowCompleted())
 			require.Len(t, handed, 1)
 			require.True(t, strings.HasPrefix(handed[0], "explain this"))
-			if tt.before || len(tt.wantContains) == 0 && len(tt.wantNone) == 0 {
+			if tt.wantTextAlone {
 				require.Equal(t, "explain this", handed[0])
 			}
 			for _, w := range tt.wantContains {
