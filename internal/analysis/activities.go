@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
@@ -25,6 +26,7 @@ const (
 	ListMessagesName = "stats.v1.ListMessages"
 	ReplyName        = "stats.v1.Reply"
 	TranscriptName   = "stats.v1.ReadTranscript"
+	ReadCellName     = "stats.v1.ReadCell"
 )
 
 // Rows reads the rows a spec revision's remaining studies stand for, one per
@@ -46,6 +48,7 @@ func (a *Activities) Register(w worker.ActivityRegistry) {
 	w.RegisterActivityWithOptions(a.ListMessages, activity.RegisterOptions{Name: ListMessagesName})
 	w.RegisterActivityWithOptions(a.Reply, activity.RegisterOptions{Name: ReplyName})
 	w.RegisterActivityWithOptions(a.ReadTranscript, activity.RegisterOptions{Name: TranscriptName})
+	w.RegisterActivityWithOptions(a.ReadCell, activity.RegisterOptions{Name: ReadCellName})
 }
 
 func (a *Activities) ReadAnalysis(ctx context.Context, in *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
@@ -56,6 +59,66 @@ func (a *Activities) ReadAnalysis(ctx context.Context, in *mcv1.AnalysisGetReque
 func (a *Activities) ReadSpec(ctx context.Context, in *mcv1.AnalysisSpecGetRequest) (*mcv1.AnalysisSpec, error) {
 	spec := &mcv1.AnalysisSpec{}
 	return spec, refused(a.API.Call(ctx, "GetAnalysisSpec", in, spec))
+}
+
+// ReadCell is the row of the run the spec selects that a cell names, with
+// that cell alone; a run without the row gives a Result with no rows.
+func (a *Activities) ReadCell(ctx context.Context, in *mcv1.AnalysisSpecGetRequest, cell *mcv1.AnalysisCell) (*mcv1.Result, error) {
+	spec, err := a.ReadSpec(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	activity.RecordHeartbeat(ctx)
+	sel := spec.GetSelection()
+	if sel.GetRunId() == "" {
+		return nil, temporal.NewNonRetryableApplicationError("the spec selects no run, so it holds no cell", "CellNotRead", nil)
+	}
+	list := &mcv1.ResultList{}
+	if err := a.API.Call(ctx, "ListResults", &mcv1.ResultListRequest{TopicId: in.GetTopicId(), RunId: sel.GetRunId()}, list); err != nil {
+		return nil, refused(err)
+	}
+	activity.RecordHeartbeat(ctx)
+	named := map[string]bool{}
+	for _, s := range spec.GetComparability().GetStudies() {
+		if slices.Contains([]string{s.GetExposedRowId(), s.GetComparatorRowId(), s.GetRowId()}, cell.GetRowId()) {
+			named[s.GetPaperId()] = true
+		}
+	}
+	var first, rest []string
+	for _, r := range list.GetItems() {
+		switch {
+		case r.GetSchemaVersion() != sel.GetSchemaVersion():
+		case named[r.GetPaperId()]:
+			first = append(first, r.GetId())
+		default:
+			rest = append(rest, r.GetId())
+		}
+	}
+	for _, id := range slices.Concat(first, rest) {
+		result := &mcv1.Result{}
+		if err := a.API.Call(ctx, "GetResult", &mcv1.ResultGetRequest{TopicId: in.GetTopicId(), RunId: sel.GetRunId(), ResultId: id}, result); err != nil {
+			return nil, refused(err)
+		}
+		activity.RecordHeartbeat(ctx)
+		for _, row := range result.GetRows() {
+			if row.GetKey() == cell.GetRowId() {
+				return trimmed(result, row, cell.GetField()), nil
+			}
+		}
+	}
+	return &mcv1.Result{}, nil
+}
+
+// trimmed is result with row alone, holding field's cell alone, and no
+// evidence.
+func trimmed(result *mcv1.Result, row *mcv1.ResultRow, field string) *mcv1.Result {
+	kept := &mcv1.ResultRow{Entity: row.GetEntity(), Key: row.GetKey(), ParentKey: row.GetParentKey()}
+	for _, c := range row.GetCells() {
+		if c.GetField() == field {
+			kept.Cells = append(kept.Cells, c)
+		}
+	}
+	return &mcv1.Result{Id: result.GetId(), RunId: result.GetRunId(), PaperId: result.GetPaperId(), SchemaVersion: result.GetSchemaVersion(), Rows: []*mcv1.ResultRow{kept}}
 }
 
 // ReadRows answers RowsFile's bytes: each remaining study's row, and no other.

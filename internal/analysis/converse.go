@@ -54,6 +54,8 @@ const (
 	noteDroppedChange = "note-dropped-answer"
 	// explainAboutChange gates appending the finding a message is about.
 	explainAboutChange = "explain-about"
+	// explainCellChange gates appending the run cell a message is about.
+	explainCellChange = "explain-cell"
 	// idleEndChange gates the session's ending when idle.
 	idleEndChange = "idle-end"
 )
@@ -190,9 +192,20 @@ func (s *session) hand(ctx workflow.Context, fresh []*mcv1.AnalysisChatMessage) 
 	}
 }
 
-// explain is the block of the finding a message is about.
+// explain is the block of the finding, or else the run cell, a message is
+// about.
 func (s *session) explain(ctx workflow.Context, about *mcv1.AnalysisChatMessage_About) string {
-	if about.GetAnalysisId() == "" || workflow.GetVersion(ctx, explainAboutChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+	cell, finding := about.GetCell(), about.GetAnalysisId() != ""
+	switch {
+	case finding:
+		if workflow.GetVersion(ctx, explainAboutChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+			return ""
+		}
+	case cell.GetRowId() != "" && cell.GetField() != "":
+		if workflow.GetVersion(ctx, explainCellChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+			return ""
+		}
+	default:
 		return ""
 	}
 	data, err := protojson.Marshal(about)
@@ -206,6 +219,9 @@ func (s *session) explain(ctx workflow.Context, about *mcv1.AnalysisChatMessage_
 		return ""
 	}
 	text := "\n\n[about] " + named.String()
+	if !finding {
+		return text + s.explainCell(ctx, cell)
+	}
 	var analysis *mcv1.Analysis
 	req := &mcv1.AnalysisGetRequest{TopicId: s.spec.GetTopicId(), AnalysisId: about.GetAnalysisId()}
 	if err := workflow.ExecuteActivity(ctx, ReadAnalysisName, req).Get(ctx, &analysis); err != nil {
@@ -218,6 +234,23 @@ func (s *session) explain(ctx workflow.Context, about *mcv1.AnalysisChatMessage_
 		return text
 	}
 	return text + block
+}
+
+// explainCell is the block of the run cell a message is about, or "" when it
+// cannot be read.
+func (s *session) explainCell(ctx workflow.Context, cell *mcv1.AnalysisCell) string {
+	var result *mcv1.Result
+	req := &mcv1.AnalysisSpecGetRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId()}
+	if err := workflow.ExecuteActivity(readingRows(ctx), ReadCellName, req, cell).Get(ctx, &result); err != nil {
+		workflow.GetLogger(ctx).Error("cell not read for a message about it", "error", err)
+		return ""
+	}
+	block, err := cellBlock(result, cell)
+	if err != nil {
+		workflow.GetLogger(ctx).Error("cell not staged for a message about it", "error", err)
+		return ""
+	}
+	return block
 }
 
 // start runs a new answerer, named for the first seq it answers. Continuing

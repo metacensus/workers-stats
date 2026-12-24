@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -97,6 +98,48 @@ func TestExplainBlock_Size(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.LessOrEqual(t, len(got), artifactMax)
+		})
+	}
+}
+
+func TestCellBlock(t *testing.T) {
+	// result is ReadCell's: row a-exp of paper-a, holding cells alone.
+	result := func(cells ...*mcv1.ResultCell) *mcv1.Result {
+		return &mcv1.Result{Id: "result:a", RunId: "run:1", PaperId: "paper-a", SchemaVersion: "v2", Rows: []*mcv1.ResultRow{
+			{Entity: "arm", Key: "a-exp", ParentKey: "a-study", Cells: cells},
+		}}
+	}
+	cell := &mcv1.AnalysisCell{RowId: "a-exp", Field: "n_events"}
+	tests := []struct {
+		name    string
+		result  *mcv1.Result
+		want    []string
+		wantErr bool
+	}{
+		{
+			name:   "success - a found cell holds its values and its row",
+			result: result(&mcv1.ResultCell{Field: "n_events", Values: []*mcv1.Value{number("3")}}),
+			want:   []string{"[The cell n_events of row a-exp and the row it comes from]", `"a-exp"`, `"a-study"`, `"3"`, `"paper-a"`},
+		},
+		{name: "success - a row the run does not hold says so", result: &mcv1.Result{}, want: []string{"[The run holds no row a-exp]"}},
+		{name: "success - a row without the field says so", result: result(), want: []string{"[Row a-exp holds no field n_events]"}},
+		{
+			name:    "error - a cell past the bound",
+			result:  result(&mcv1.ResultCell{Field: "n_events", Values: []*mcv1.Value{{Kind: mcv1.Value_Text, Text: strings.Repeat("x", artifactMax)}}}),
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := cellBlock(tt.result, cell)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			for _, w := range tt.want {
+				require.Contains(t, got, w)
+			}
 		})
 	}
 }
