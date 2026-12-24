@@ -13,6 +13,8 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     go build -o /bin/worker ./cmd/workers/operant
 
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+# The pinned base ships busybox 1.38.0-r9, affected by CVE-2026-124747; drop this once the base carries r12 or later.
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client
 COPY --from=buildstage /bin/worker /bin/worker
 USER 65532:65532
 ENTRYPOINT ["/bin/worker"]
