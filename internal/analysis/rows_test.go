@@ -88,6 +88,29 @@ func countsSpec() *mcv1.AnalysisSpec {
 	}
 }
 
+// countsRun is the run, framed at schema v2 with the fields the results hold,
+// every count stated.
+func countsRun() *mcv1.Run {
+	field := func(name, mode string) *mcv1.RunFrame_Field { return &mcv1.RunFrame_Field{Name: name, Mode: mode} }
+	return &mcv1.Run{Id: "run:1", TopicId: "topic:t", Frames: []*mcv1.RunFrame{
+		{Version: "v1"},
+		{Version: "v2", Entities: []*mcv1.RunFrame_Entity{
+			{Name: "study", Fields: []*mcv1.RunFrame_Field{field("outcome", "free")}},
+			{Name: "arm", Parent: "study", Fields: []*mcv1.RunFrame_Field{field("n_events", "stated"), field("n_total", "stated"), field("group", "free")}},
+		}},
+	}}
+}
+
+// armField is the frame's field of the arm entity.
+func armField(run *mcv1.Run, name string) *mcv1.RunFrame_Field {
+	for _, f := range run.Frames[1].Entities[1].Fields {
+		if f.Name == name {
+			return f
+		}
+	}
+	return nil
+}
+
 // countsResults is the run's results, by paper; paper-z is no study's.
 func countsResults() map[string][]*mcv1.Result {
 	return map[string][]*mcv1.Result{
@@ -125,6 +148,7 @@ func TestResultRows_Rows(t *testing.T) {
 		name    string
 		spec    func(*mcv1.AnalysisSpec)
 		results func(map[string][]*mcv1.Result)
+		run     func(*mcv1.Run)
 		// status, when set, is every call's answer.
 		status int
 		want   []Row
@@ -183,10 +207,26 @@ func TestResultRows_Rows(t *testing.T) {
 			want: want,
 		},
 		{
-			name:    "success - a derived count, where the selection keeps derived values",
-			spec:    func(s *mcv1.AnalysisSpec) { s.Selection.IncludeDerived = true },
+			name: "success - a stated count with a passage, where the selection keeps derived values",
+			spec: func(s *mcv1.AnalysisSpec) { s.Selection.IncludeDerived = true },
+			want: want,
+		},
+		{
+			name: "success - a computed count, where the selection keeps derived values",
+			spec: func(s *mcv1.AnalysisSpec) { s.Selection.IncludeDerived = true },
+			run:  func(r *mcv1.Run) { armField(r, "n_total").Mode = "computed" },
+			want: want,
+		},
+		{
+			// A stated value a rule confirmed has the same cell: the pinned library-api has no ResultCell.derivations.
+			name:    "success - a stated count with no passage, or one a rule confirmed, where the selection keeps reported values",
 			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[1].EvidenceKeys = nil },
 			want:    want,
+		},
+		{
+			name: "success - a derived field the row's entity does not declare is not derived",
+			run:  func(r *mcv1.Run) { r.Frames[1].Entities[1].Name = "other" },
+			want: want,
 		},
 		{
 			name:    "success - an excluded paper's study gives no row, its faulty value unread",
@@ -387,10 +427,49 @@ func TestResultRows_Rows(t *testing.T) {
 			error:   "row a-exp of paper-a: field n_total is not one non-negative integer. Choose another field or row, or leave the study out",
 		},
 		{
-			name:    "error - a derived count, where the selection keeps reported values",
-			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[1].EvidenceKeys = nil },
-			kind:    "RowsNotStudies",
-			error:   "row a-exp of paper-a: field n_total is derived, and the selection keeps reported values only. Include derived values, or leave the study out",
+			name:  "error - a computed count, where the selection keeps reported values",
+			run:   func(r *mcv1.Run) { armField(r, "n_total").Mode = "computed" },
+			kind:  "RowsNotStudies",
+			error: "row a-exp of paper-a: field n_total is derived, and the selection keeps reported values only. Include derived values, or leave the study out",
+		},
+		{
+			name:  "error - a read count, where the selection keeps reported values",
+			run:   func(r *mcv1.Run) { armField(r, "n_events").Mode = "read" },
+			kind:  "RowsNotStudies",
+			error: "row a-exp of paper-a: field n_events is derived, and the selection keeps reported values only",
+		},
+		{
+			name: "error - a count whose field sets computed, where the selection keeps reported values",
+			run: func(r *mcv1.Run) {
+				armField(r, "n_total").Computed = &mcv1.RunFrame_Computed{FromField: "n_events", Via: "rule"}
+			},
+			kind:  "RowsNotStudies",
+			error: "row a-exp of paper-a: field n_total is derived, and the selection keeps reported values only",
+		},
+		{
+			name: "error - a schema version the run has no frame at",
+			spec: func(s *mcv1.AnalysisSpec) { s.Selection.SchemaVersion = "v9" },
+			kind: "SpecRefused", error: "the run has no frame at schema version v9",
+		},
+		{
+			name: "success - a read count, where the selection keeps derived values",
+			spec: func(s *mcv1.AnalysisSpec) { s.Selection.IncludeDerived = true },
+			run:  func(r *mcv1.Run) { armField(r, "n_events").Mode = "read" },
+			want: want,
+		},
+		{
+			name: "success - a count whose field sets computed, where the selection keeps derived values",
+			spec: func(s *mcv1.AnalysisSpec) { s.Selection.IncludeDerived = true },
+			run: func(r *mcv1.Run) {
+				armField(r, "n_total").Computed = &mcv1.RunFrame_Computed{FromField: "n_events", Via: "rule"}
+			},
+			want: want,
+		},
+		{
+			name:    "success - a free count with no passage, where the selection keeps reported values",
+			run:     func(r *mcv1.Run) { armField(r, "n_events").Mode = "free" },
+			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[0].EvidenceKeys = nil },
+			want:    want,
 		},
 		{
 			name:    "error - a decimal count",
@@ -487,7 +566,10 @@ func TestResultRows_Rows(t *testing.T) {
 			error:  "502",
 		},
 	}
-	const results = "/metacensus/api/v1/topic/topic:t/run/run:1/result"
+	const (
+		runPath = "/metacensus/api/v1/topic/topic:t/run/run:1"
+		results = runPath + "/result"
+	)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			spec := countsSpec()
@@ -498,6 +580,10 @@ func TestResultRows_Rows(t *testing.T) {
 			if tt.results != nil {
 				tt.results(served)
 			}
+			run := countsRun()
+			if tt.run != nil {
+				tt.run(run)
+			}
 			var lists int
 			var gets []string
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -507,7 +593,9 @@ func TestResultRows_Rows(t *testing.T) {
 					return
 				}
 				var answer proto.Message
-				if r.Method == http.MethodGet && r.URL.Path == results && r.URL.RawQuery == "" {
+				if r.Method == http.MethodGet && r.URL.Path == runPath {
+					answer = run
+				} else if r.Method == http.MethodGet && r.URL.Path == results && r.URL.RawQuery == "" {
 					lists++
 					list := &mcv1.ResultList{}
 					for _, paper := range served {
