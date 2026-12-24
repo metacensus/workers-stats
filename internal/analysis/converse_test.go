@@ -389,6 +389,100 @@ func TestConverse_MessageAboutAFinding(t *testing.T) {
 	}
 }
 
+func TestConverse_MessageAboutACell(t *testing.T) {
+	const topic = "topic:bcg"
+	spec := &mcv1.AnalysisChatMessageListRequest{TopicId: topic, AnalysisSpecId: "analysisspec:bcg"}
+	cell := &mcv1.AnalysisCell{RowId: "a-exp", Field: "n_events"}
+	// read is what ReadCell answers: the row with a cell besides the asked one.
+	read := &mcv1.Result{Id: "result:a", RunId: "run:1", PaperId: "paper-a", SchemaVersion: "v2", Rows: []*mcv1.ResultRow{
+		armRow("a-exp", "a-study", "treated", number("3"), number("100")),
+	}}
+	tests := []struct {
+		name         string
+		readErr      error
+		wantContains []string
+		wantNone     []string
+	}{
+		{
+			name:         "success - a message about a cell alone hands on that cell and its row",
+			wantContains: []string{`[about] {"cell":{"rowId":"a-exp","field":"n_events"}}`, "[The cell n_events of row a-exp", `"a-exp"`, `"3"`},
+			wantNone:     []string{`"100"`},
+		},
+		{
+			name:         "error - a cell read that fails hands on the about alone",
+			readErr:      temporal.NewNonRetryableApplicationError("the spec selects no run, so it holds no cell", "CellNotRead", nil),
+			wantContains: []string{`[about] {"cell":{"rowId":"a-exp","field":"n_events"}}`},
+			wantNone:     []string{"[The cell"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			messages := []*mcv1.AnalysisChatMessage{}
+			var handed []string
+			reads := 0
+			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
+				out := &mcv1.AnalysisChatMessageList{}
+				for _, m := range messages {
+					if m.GetSeq() > in.GetAfter() {
+						out.Items = append(out.Items, m)
+					}
+				}
+				return out, nil
+			})
+			register(env, ReadCellName, func(_ context.Context, in *mcv1.AnalysisSpecGetRequest, got *mcv1.AnalysisCell) (*mcv1.Result, error) {
+				reads++
+				require.Equal(t, topic, in.GetTopicId())
+				require.Equal(t, spec.GetAnalysisSpecId(), in.GetAnalysisSpecId())
+				require.Equal(t, cell.GetRowId(), got.GetRowId())
+				require.Equal(t, cell.GetField(), got.GetField())
+				return read, tt.readErr
+			})
+			register(env, ReadAnalysisName, func(context.Context, *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
+				t.Error("an analysis read for a message about a cell")
+				return &mcv1.Analysis{}, nil
+			})
+			register(env, ReplyName, func(context.Context, *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
+				return &mcv1.AnalysisChatMessage{}, nil
+			})
+			env.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ *mcv1.AnalysisChatMessageListRequest) error {
+				ch := workflow.GetSignalChannel(ctx, operant.MessageSignalName)
+				for {
+					var in *operantv1.MessageInput
+					sel := workflow.NewSelector(ctx)
+					sel.AddReceive(ch, func(c workflow.ReceiveChannel, _ bool) { c.Receive(ctx, &in) })
+					sel.AddReceive(ctx.Done(), func(workflow.ReceiveChannel, bool) {})
+					sel.Select(ctx)
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					handed = append(handed, in.GetText())
+				}
+			}, workflow.RegisterOptions{Name: AnswerPythonName})
+			Conversation{Name: ConversePythonName, Answerer: AnswerPythonName}.Register(env)
+			env.RegisterDelayedCallback(func() {
+				about := &mcv1.AnalysisChatMessage_About{Cell: cell}
+				messages = append(messages, &mcv1.AnalysisChatMessage{Seq: 1, Role: mcv1.AnalysisChatMessage_Member, UserId: "user:a", Text: "explain this", About: about})
+				env.SignalWorkflow(MessageSignalName, &mcv1.AnalysisChatMessageListRequest{TopicId: topic, AnalysisSpecId: spec.GetAnalysisSpecId()})
+			}, time.Minute)
+			env.RegisterDelayedCallback(env.CancelWorkflow, 2*time.Minute)
+
+			env.ExecuteWorkflow(ConversePythonName, spec)
+
+			require.True(t, env.IsWorkflowCompleted())
+			require.Len(t, handed, 1)
+			require.True(t, strings.HasPrefix(handed[0], "explain this"))
+			for _, w := range tt.wantContains {
+				require.Contains(t, handed[0], w)
+			}
+			for _, w := range tt.wantNone {
+				require.NotContains(t, handed[0], w)
+			}
+			require.Equal(t, 1, reads)
+		})
+	}
+}
+
 func TestConverse_EndsWhenIdle(t *testing.T) {
 	member := func(seq uint32, text string) *mcv1.AnalysisChatMessage {
 		return &mcv1.AnalysisChatMessage{Seq: seq, Role: mcv1.AnalysisChatMessage_Member, UserId: "user:a", Text: text}

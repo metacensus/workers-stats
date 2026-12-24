@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -97,6 +98,53 @@ func TestExplainBlock_Size(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.LessOrEqual(t, len(got), artifactMax)
+		})
+	}
+}
+
+func TestCellBlock(t *testing.T) {
+	result := func(rows ...*mcv1.ResultRow) *mcv1.Result {
+		return &mcv1.Result{Id: "result:a", RunId: "run:1", PaperId: "paper-a", SchemaVersion: "v2", Rows: rows}
+	}
+	arm := armRow("a-exp", "a-study", "treated", number("3"), number("100"))
+	cell := &mcv1.AnalysisCell{RowId: "a-exp", Field: "n_events"}
+	tests := []struct {
+		name     string
+		result   *mcv1.Result
+		want     []string
+		wantNone []string
+		wantErr  bool
+	}{
+		{
+			name:     "success - a found cell holds its values and its row, and no other cell",
+			result:   result(studyRow("a-study", "death"), arm),
+			want:     []string{"[The cell n_events of row a-exp and the row it comes from]", `"a-exp"`, `"a-study"`, `"3"`, `"paper-a"`},
+			wantNone: []string{`"100"`, "treated", "death"},
+		},
+		{name: "success - a row the run does not hold says so", result: &mcv1.Result{}, want: []string{"[The run holds no row a-exp]"}},
+		{name: "success - a row without the field says so", result: result(studyRow("a-exp", "death")), want: []string{"[Row a-exp holds no field n_events]"}, wantNone: []string{"death"}},
+		{
+			name: "error - a cell past the bound",
+			result: result(&mcv1.ResultRow{Key: "a-exp", Cells: []*mcv1.ResultCell{
+				{Field: "n_events", Values: []*mcv1.Value{{Kind: mcv1.Value_Text, Text: strings.Repeat("x", artifactMax)}}},
+			}}),
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := cellBlock(tt.result, cell)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			for _, w := range tt.want {
+				require.Contains(t, got, w)
+			}
+			for _, w := range tt.wantNone {
+				require.NotContains(t, got, w)
+			}
 		})
 	}
 }

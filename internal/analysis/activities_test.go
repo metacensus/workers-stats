@@ -15,6 +15,8 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
@@ -238,6 +240,158 @@ func TestReply(t *testing.T) {
 			if tt.down || tt.noToken {
 				require.NotContains(t, err.Error(), "Ambiguous")
 			}
+		})
+	}
+}
+
+func TestReadCell(t *testing.T) {
+	const (
+		specPath = "/metacensus/api/v1/topic/topic:t/analysis-spec/analysisspec:t"
+		results  = "/metacensus/api/v1/topic/topic:t/run/run:1/result"
+	)
+	// served is the run's results in the order ListResults lists them:
+	// paper-a's before paper-b's, which holds the study's exposed row.
+	served := func() []*mcv1.Result {
+		return []*mcv1.Result{
+			{Id: "result:a", RunId: "run:1", PaperId: "paper-a", SchemaVersion: "v2", Evidence: []*mcv1.ResultEvidence{{Key: "q1"}}, Rows: []*mcv1.ResultRow{
+				studyRow("a-study", "death"),
+				armRow("a-exp", "a-study", "treated", number("3"), number("100")),
+			}},
+			{Id: "result:b", RunId: "run:1", PaperId: "paper-b", SchemaVersion: "v2", Rows: []*mcv1.ResultRow{
+				studyRow("b-study", "death"),
+				armRow("b-exp", "b-study", "treated", number("4"), number("40")),
+			}},
+		}
+	}
+	spec := func() *mcv1.AnalysisSpec {
+		return &mcv1.AnalysisSpec{
+			TopicId: "topic:t", Id: "analysisspec:t",
+			Selection: &mcv1.AnalysisSelection{RunId: "run:1", SchemaVersion: "v2"},
+			Comparability: &mcv1.AnalysisComparability{Studies: []*mcv1.AnalysisComparability_Study{
+				{PaperId: "paper-b", ExposedRowId: "b-exp", ComparatorRowId: "b-cmp"},
+			}},
+		}
+	}
+	found := func(id, paper string, row *mcv1.ResultRow) *mcv1.Result {
+		return &mcv1.Result{Id: id, RunId: "run:1", PaperId: paper, SchemaVersion: "v2", Rows: []*mcv1.ResultRow{row}}
+	}
+	tests := []struct {
+		name    string
+		cell    *mcv1.AnalysisCell
+		spec    func(*mcv1.AnalysisSpec)
+		results func([]*mcv1.Result) []*mcv1.Result
+		// status, when set, is every call's answer.
+		status   int
+		want     *mcv1.Result
+		wantGets []string
+		kind     string // a non-retryable error's type
+	}{
+		{
+			name: "success - a row a study names is read from its paper first, with the named cell alone",
+			cell: &mcv1.AnalysisCell{RowId: "b-exp", Field: "n_events"},
+			want: found("result:b", "paper-b", &mcv1.ResultRow{Entity: "arm", Key: "b-exp", ParentKey: "b-study", Cells: []*mcv1.ResultCell{
+				{Field: "n_events", Values: []*mcv1.Value{number("4")}, EvidenceKeys: []string{"q1"}},
+			}}),
+			wantGets: []string{"result:b"},
+		},
+		{
+			name:     "success - a row no study names is found by reading the results in turn",
+			cell:     &mcv1.AnalysisCell{RowId: "a-study", Field: "outcome"},
+			want:     found("result:a", "paper-a", studyRow("a-study", "death")),
+			wantGets: []string{"result:a"},
+		},
+		{
+			name: "success - a result at another schema version is not read",
+			cell: &mcv1.AnalysisCell{RowId: "a-study", Field: "outcome"},
+			results: func(r []*mcv1.Result) []*mcv1.Result {
+				return append([]*mcv1.Result{{Id: "result:a1", RunId: "run:1", PaperId: "paper-a", SchemaVersion: "v1", Rows: []*mcv1.ResultRow{studyRow("a-study", "survival")}}}, r...)
+			},
+			want:     found("result:a", "paper-a", studyRow("a-study", "death")),
+			wantGets: []string{"result:a"},
+		},
+		{
+			name:     "success - a row the run does not hold gives no rows",
+			cell:     &mcv1.AnalysisCell{RowId: "z-exp", Field: "n_events"},
+			want:     &mcv1.Result{},
+			wantGets: []string{"result:a", "result:b"},
+		},
+		{
+			name: "error - a spec that selects no run is refused before any result is read",
+			cell: &mcv1.AnalysisCell{RowId: "b-exp", Field: "n_events"},
+			spec: func(s *mcv1.AnalysisSpec) { s.Selection.RunId = "" },
+			kind: "CellNotRead",
+		},
+		{
+			name:   "error - a refusal does not retry, typed by its code",
+			cell:   &mcv1.AnalysisCell{RowId: "b-exp", Field: "n_events"},
+			status: http.StatusForbidden,
+			kind:   "not_admitted",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, r := spec(), served()
+			if tt.spec != nil {
+				tt.spec(s)
+			}
+			if tt.results != nil {
+				r = tt.results(r)
+			}
+			var gets []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if tt.status != 0 {
+					w.WriteHeader(tt.status)
+					_, _ = w.Write([]byte(`{"error": "no", "code": "not_admitted"}`))
+					return
+				}
+				var answer proto.Message
+				switch id, isGet := strings.CutPrefix(req.URL.Path, results+"/"); {
+				case req.URL.Path == specPath:
+					answer = s
+				case req.URL.Path == results:
+					list := &mcv1.ResultList{}
+					for _, res := range r {
+						list.Items = append(list.Items, &mcv1.ResultSummary{Id: res.GetId(), PaperId: res.GetPaperId(), SchemaVersion: res.GetSchemaVersion()})
+					}
+					answer = list
+				case isGet:
+					gets = append(gets, id)
+					for _, res := range r {
+						if res.GetId() == id {
+							answer = res
+						}
+					}
+				}
+				if answer == nil {
+					t.Errorf("unexpected %s %s", req.Method, req.URL)
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				data, err := protojson.Marshal(answer)
+				require.NoError(t, err)
+				_, _ = w.Write(data)
+			}))
+			defer srv.Close()
+			token := filepath.Join(t.TempDir(), "token")
+			require.NoError(t, os.WriteFile(token, []byte("t"), 0o600))
+			a := &Activities{API: &api.Client{BaseURL: srv.URL, TokenFile: token, HTTP: srv.Client()}}
+			act := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+			act.RegisterActivity(a.ReadCell)
+
+			val, err := act.ExecuteActivity(a.ReadCell, &mcv1.AnalysisSpecGetRequest{TopicId: "topic:t", AnalysisSpecId: "analysisspec:t"}, tt.cell)
+
+			require.Equal(t, tt.wantGets, gets)
+			if tt.kind != "" {
+				var app *temporal.ApplicationError
+				require.ErrorAs(t, err, &app)
+				require.True(t, app.NonRetryable())
+				require.Equal(t, tt.kind, app.Type())
+				return
+			}
+			require.NoError(t, err)
+			var got *mcv1.Result
+			require.NoError(t, val.Get(&got))
+			require.True(t, proto.Equal(tt.want, got), "got %v", got)
 		})
 	}
 }

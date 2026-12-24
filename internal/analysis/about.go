@@ -45,6 +45,27 @@ func explainBlock(analysis *mcv1.Analysis, about *mcv1.AnalysisChatMessage_About
 	return fmt.Sprintf("\n\n[The finding of step %q and the receipt values under it]\n%s", step, data), nil
 }
 
+// cellBlock is the text appended to a member's message about a run cell:
+// that cell and the row it comes from, as contract JSON.
+func cellBlock(result *mcv1.Result, cell *mcv1.AnalysisCell) (string, error) {
+	i := slices.IndexFunc(result.GetRows(), func(r *mcv1.ResultRow) bool { return r.GetKey() == cell.GetRowId() })
+	if i < 0 {
+		return fmt.Sprintf("\n\n[The run holds no row %s]", cell.GetRowId()), nil
+	}
+	found := trimmed(result, result.GetRows()[i], cell.GetField())
+	if len(found.GetRows()[0].GetCells()) == 0 {
+		return fmt.Sprintf("\n\n[Row %s holds no field %s]", cell.GetRowId(), cell.GetField()), nil
+	}
+	data, err := protojson.MarshalOptions{Multiline: true}.Marshal(found)
+	if err != nil {
+		return "", err
+	}
+	if len(data) > artifactMax {
+		return "", fmt.Errorf("the block for the cell %s of row %s is %d bytes, past %d", cell.GetField(), cell.GetRowId(), len(data), artifactMax)
+	}
+	return fmt.Sprintf("\n\n[The cell %s of row %s and the row it comes from]\n%s", cell.GetField(), cell.GetRowId(), data), nil
+}
+
 func findingStep(f *mcv1.AnalysisFinding) string {
 	switch {
 	case f.GetPooledEstimate() != nil:
