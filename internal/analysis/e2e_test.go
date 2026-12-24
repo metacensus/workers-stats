@@ -230,6 +230,8 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			answer = f.analysis()
 		case "GetAnalysisSpec":
 			answer = f.spec
+		case "GetRun":
+			answer = countsRun()
 		case "ListResults":
 			list := &mcv1.ResultList{}
 			for _, res := range f.results {
