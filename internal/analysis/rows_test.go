@@ -237,10 +237,12 @@ func TestResultRows_Rows(t *testing.T) {
 			want: want,
 		},
 		{
-			// A stated value a rule confirmed has the same cell: the pinned library-api has no ResultCell.derivations.
-			name:    "success - a stated count with no passage, or one a rule confirmed, where the selection keeps reported values",
-			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells[1].EvidenceKeys = nil },
-			want:    want,
+			name: "success - a stated count with no passage that a rule confirmed, where the selection keeps reported values",
+			results: func(r map[string][]*mcv1.Result) {
+				aExp(r).Cells[1].EvidenceKeys = nil
+				aExp(r).Cells[1].Derivations = []*mcv1.ResultCell_Derivation{{Rule: "confirm", Version: "1"}}
+			},
+			want: want,
 		},
 		{
 			name: "success - a derived field the row's entity does not declare is not derived",
@@ -315,7 +317,7 @@ func TestResultRows_Rows(t *testing.T) {
 			name:    "error - no cell for the outcome on a row or its parent",
 			results: func(r map[string][]*mcv1.Result) { aStudy(r).Cells = nil },
 			kind:    "RowsNotStudies",
-			error:   "the exposed arm of paper-a, row a-exp, has no value for outcome, which the outcome keeps only by a value. Choose another row for the study, or change the outcome",
+			error:   "the exposed arm of paper-a, row a-exp, is not kept: the outcome on \"outcome\" does not keep it. Choose another row for the study, or change the selection",
 		},
 		{
 			name: "error - a Missing value for the outcome",
@@ -323,7 +325,7 @@ func TestResultRows_Rows(t *testing.T) {
 				aStudy(r).Cells[0].Values = []*mcv1.Value{{Kind: mcv1.Value_Missing, Missing: "not_reported"}}
 			},
 			kind:   "RowsNotStudies",
-			error:  "row a-exp, has no value for outcome",
+			error:  "row a-exp, is not kept: the outcome on \"outcome\" does not keep it",
 			hidden: "not_reported",
 		},
 		{
@@ -332,20 +334,20 @@ func TestResultRows_Rows(t *testing.T) {
 				aStudy(r).Cells[0].Values = []*mcv1.Value{{Kind: mcv1.Value_Term, Term: &mcv1.ValueTerm{Printed: "died"}}}
 			},
 			kind:   "RowsNotStudies",
-			error:  "row a-exp, has no value for outcome",
+			error:  "row a-exp, is not kept: the outcome on \"outcome\" does not keep it",
 			hidden: "died",
 		},
 		{
 			name:    "error - no value for the exposure on the exposed row",
 			results: func(r map[string][]*mcv1.Result) { aExp(r).Cells = aExp(r).Cells[:2] },
 			kind:    "RowsNotStudies",
-			error:   "the exposed arm of paper-a, row a-exp, has no value for group, which the exposure keeps only by a value",
+			error:   "the exposed arm of paper-a, row a-exp, is not kept: the exposure on \"group\" does not keep it",
 		},
 		{
 			name:  "error - an In filter on a field no row holds",
 			spec:  filtered(keepIn("design", "trial")),
 			kind:  "RowsNotStudies",
-			error: "the exposed arm of paper-a, row a-exp, has no value for design, which the filter keeps only by a value",
+			error: "the exposed arm of paper-a, row a-exp, is not kept: the filter on \"design\" does not keep it",
 		},
 		{
 			name: "error - a parent key two rows hold",
@@ -354,7 +356,7 @@ func TestResultRows_Rows(t *testing.T) {
 				r["paper-a"][0].Rows = append(r["paper-a"][0].Rows, studyRow("a-study", "death"))
 			},
 			kind:  "RowsNotStudies",
-			error: "row a-exp of paper-a has parent a-study, which the run's results hold 2 times, not once. Choose another row for the study",
+			error: "the exposed arm of paper-a, row a-exp, is not kept: the outcome on \"outcome\" reads a parent key the results of the selection's schema version hold more than once. Choose another row for the study, or change the selection",
 		},
 		{
 			name: "error - two arms under different parents",
@@ -370,7 +372,7 @@ func TestResultRows_Rows(t *testing.T) {
 			name:    "error - another outcome, on the parent",
 			results: func(r map[string][]*mcv1.Result) { aStudy(r).Cells[0] = terms("outcome", "rash") },
 			kind:    "RowsNotStudies",
-			error:   "the exposed arm of paper-a, row a-exp, has a value for outcome that the outcome does not keep. Choose another row for the study, or change the outcome",
+			error:   "the exposed arm of paper-a, row a-exp, is not kept: the outcome on \"outcome\" does not keep it. Choose another row for the study, or change the selection",
 			hidden:  "rash",
 		},
 		{
@@ -380,25 +382,25 @@ func TestResultRows_Rows(t *testing.T) {
 				r["paper-a"][0].Rows = append(r["paper-a"][0].Rows, &mcv1.ResultRow{Entity: "group", Key: "a-g1", ParentKey: "a-study"})
 			},
 			kind:  "RowsNotStudies",
-			error: "the exposed arm of paper-a, row a-exp, has a value for outcome that the outcome does not keep",
+			error: "the exposed arm of paper-a, row a-exp, is not kept: the outcome on \"outcome\" does not keep it",
 		},
 		{
 			name:    "error - another outcome, on the comparator row alone",
 			results: func(r map[string][]*mcv1.Result) { aCmp(r).Cells = append(aCmp(r).Cells, terms("outcome", "rash")) },
 			kind:    "RowsNotStudies",
-			error:   "the comparator arm of paper-a, row a-cmp, has a value for outcome that the outcome does not keep",
+			error:   "the comparator arm of paper-a, row a-cmp, is not kept: the outcome on \"outcome\" does not keep it",
 		},
 		{
 			name:  "error - an exposure the exposed row contradicts",
 			spec:  func(s *mcv1.AnalysisSpec) { s.Selection.Exposure = keepIn("group", "other") },
 			kind:  "RowsNotStudies",
-			error: "the exposed arm of paper-a, row a-exp, has a value for group that the exposure does not keep. Choose another row for the study, or change the exposure",
+			error: "the exposed arm of paper-a, row a-exp, is not kept: the exposure on \"group\" does not keep it. Choose another row for the study, or change the selection",
 		},
 		{
 			name:  "error - a comparator the comparator row contradicts",
 			spec:  func(s *mcv1.AnalysisSpec) { s.Selection.Comparator = keepIn("group", "other") },
 			kind:  "RowsNotStudies",
-			error: "the comparator arm of paper-a, row a-cmp, has a value for group that the comparator does not keep. Choose another row for the study, or change the comparator",
+			error: "the comparator arm of paper-a, row a-cmp, is not kept: the comparator on \"group\" does not keep it. Choose another row for the study, or change the selection",
 		},
 		{
 			name: "error - the arms swapped against their clauses",
@@ -407,27 +409,34 @@ func TestResultRows_Rows(t *testing.T) {
 				a.ExposedRowId, a.ComparatorRowId = a.ComparatorRowId, a.ExposedRowId
 			},
 			kind:  "RowsNotStudies",
-			error: "the exposed arm of paper-a, row a-cmp, has a value for group that the exposure does not keep",
+			error: "the exposed arm of paper-a, row a-cmp, is not kept: the exposure on \"group\" does not keep it",
 		},
 		{
 			name:    "error - a value In leaves out",
 			spec:    filtered(keepIn("design", "trial")),
 			results: design("case-control"),
 			kind:    "RowsNotStudies",
-			error:   "the exposed arm of paper-a, row a-exp, has a value for design that the filter does not keep. Choose another row for the study, or change the filter",
+			error:   "the exposed arm of paper-a, row a-exp, is not kept: the filter on \"design\" does not keep it. Choose another row for the study, or change the selection",
 		},
 		{
 			name:    "error - a value NotIn leaves out",
 			spec:    filtered(keepNotIn("design", "case-control")),
 			results: design("case-control"),
 			kind:    "RowsNotStudies",
-			error:   "the exposed arm of paper-a, row a-exp, has a value for design that the filter does not keep",
+			error:   "the exposed arm of paper-a, row a-exp, is not kept: the filter on \"design\" does not keep it",
+		},
+		{
+			name:    "error - a filter with no operator leaves out as NotIn does",
+			spec:    filtered(&mcv1.AnalysisFilter{Field: "design", Values: []string{"trial"}}),
+			results: design("trial"),
+			kind:    "RowsNotStudies",
+			error:   "the exposed arm of paper-a, row a-exp, is not kept: the filter on \"design\" does not keep it",
 		},
 		{
 			name:    "error - an arm row not in the results",
 			results: func(r map[string][]*mcv1.Result) { r["paper-b"][0].Rows = r["paper-b"][0].Rows[:2] },
 			kind:    "RowsNotStudies",
-			error:   "the comparator arm of paper-b is row b-cmp, which the run's results at schema version v2 hold 0 times, not once. Choose another row for the study",
+			error:   "the comparator arm of paper-b, row b-cmp, is not kept: the results of the selection's schema version do not hold its key once. Choose another row for the study, or change the selection",
 		},
 		{
 			name: "error - two rows for one key",
@@ -437,7 +446,7 @@ func TestResultRows_Rows(t *testing.T) {
 				}})
 			},
 			kind:  "RowsNotStudies",
-			error: "the exposed arm of paper-a is row a-exp, which the run's results at schema version v2 hold 2 times, not once. Choose another row for the study",
+			error: "the exposed arm of paper-a, row a-exp, is not kept: the results of the selection's schema version do not hold its key once. Choose another row for the study, or change the selection",
 		},
 		{
 			name:    "error - a missing cell",

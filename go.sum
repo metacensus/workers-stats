@@ -242,8 +242,8 @@ github.com/mattn/go-runewidth v0.0.24 h1:cpokDiIn0MGnhdHwuWnJBITySJ20QyNGnY2kR/a
 github.com/mattn/go-runewidth v0.0.24/go.mod h1:XBkDxAl56ILZc9knddidhrOlY5R/pDhgLpndooCuJAs=
 github.com/metacensus/library-agents v0.3.0-rc.9 h1:h+RSpKKp1IBoVqa0ZC1mIzPu3DITK4y8vHxFEn2wB1Y=
 github.com/metacensus/library-agents v0.3.0-rc.9/go.mod h1:tFGniRkkIP1kD5+FTh1Mz/P9aFx8BDMWxhaFoNQwoIk=
-github.com/metacensus/library-api v0.72.0 h1:2t4SehW5I5BDCsUFl06beF2yj2oU5JAwUyDazInhKyQ=
-github.com/metacensus/library-api v0.72.0/go.mod h1:x853EIqdbNeywAVdUoK6D5zYA3pabcNRq0yyHQxRJLc=
+github.com/metacensus/library-api v0.73.0 h1:pKoe49U6Ar1SFCjTLVXUV4xjgeKBXUCsGNxLH9XnekU=
+github.com/metacensus/library-api v0.73.0/go.mod h1:x853EIqdbNeywAVdUoK6D5zYA3pabcNRq0yyHQxRJLc=
 github.com/metacensus/library-temporal-kube v0.1.0 h1:b/a79oSy6qJy6CINr6l3my9WWecA8bw9cfuGxeeigD8=
 github.com/metacensus/library-temporal-kube v0.1.0/go.mod h1:sZLbFCzvvpRs7u8RiFruM5vxlEyEvVKU/8yAQEq6Z9Y=
 github.com/microcosm-cc/bluemonday v1.0.26 h1:xbqSvqzQMeEHCqMi64VAs4d8uy6Mequs3rQ0k/Khz58=
