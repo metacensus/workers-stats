@@ -21,10 +21,13 @@ jobs:
           - repository: worker-agents-stats-operant
             role_arn: ${{ vars.MAIN_IMAGE_ROLE_ARN }}
     permissions:
+      contents: read
+      issues: write
       packages: read
       id-token: write
-    uses: metacensus/skills/.github/workflows/image-scan.yml@fe2b647d729a42f877c3a79fd0164d62bd05ab69 # main
+    uses: metacensus/skills/.github/workflows/image-scan.yml@c4fd17e7222b3aee7d1f7d5c7b5dbfed7558952c # main
     with:
       image: metacensus/${{ matrix.repository }}:main
       aws-role-arn: ${{ matrix.role_arn }}
       aws-region: us-east-2
+      report-issue: true
