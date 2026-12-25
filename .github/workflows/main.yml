@@ -3,15 +3,22 @@ name: Main
 on:
   push:
     branches: [main]
+  # A pull request that changes how an image is built runs the build and its
+  # test here, so this path is proven before it reaches main; it publishes nothing.
+  pull_request:
+    paths:
+      - .github/workflows/main.yml
+      - "**/Dockerfile"
   schedule:
     - cron: "23 3 * * 0"
 
-# A newer run waits instead of cancelling, so it never stops a publish midway.
-# GitHub keeps only the newest pending run per group, so a commit whose pending
-# run is replaced gets no sha- image.
+# On main a newer run waits instead of cancelling, so it never stops a publish
+# midway. GitHub keeps only the newest pending run per group, so a commit whose
+# pending run is replaced gets no sha- image. A pull request's runs group by its
+# ref and cancel.
 concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -19,10 +26,11 @@ permissions:
 env:
   AWS_REGION: us-east-2
 
-# Each image is built into an OCI archive and tested in a job that holds no
-# credentials, no registry login and no OIDC token. Only then does a job that
-# runs no image push that archive to its private ECR repository, digest
-# preserved, as sha-<7>: a sha- image is one that passed make test-image.
+# Each image is built into one archive, both an OCI layout and a docker load
+# tarball, and tested in a job that holds no credentials, no registry login and
+# no OIDC token. Only then does a job that runs no image push that archive to
+# its private ECR repository, digest preserved, as sha-<7>: a sha- image is one
+# that passed make test-image.
 # `main` moves only while the commit is main's head.
 #
 # The weekly run rebuilds main's head with no cache, so the images take the
@@ -79,10 +87,13 @@ jobs:
       # One platform, the nodes', and no attestations: the archive holds a
       # single manifest rather than an index, so the repository's untagged-image
       # expiry cannot remove a platform an index still references.
+      # The docker exporter with OCI media types writes an OCI layout, which
+      # publish pushes, plus the manifest.json the runner's engine needs to load
+      # it: its graph-driver store cannot load a bare OCI layout.
       # Layers are cached under the per-kind scope ci.yml's image jobs use, so a
       # run on main warms the cache pull requests read. The weekly run skips
       # reading it for its build, then writes the fresh layers back.
-      - name: Build an OCI archive
+      - name: Build the image's archive
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -93,19 +104,30 @@ jobs:
           no-cache: ${{ github.event_name == 'schedule' }}
           cache-from: type=gha,scope=${{ matrix.kind }}
           cache-to: type=gha,mode=max,scope=${{ matrix.kind }}
-          outputs: type=oci,dest=${{ runner.temp }}/image.tar,name=${{ env.IMAGE }}
+          outputs: type=docker,oci-mediatypes=true,dest=${{ runner.temp }}/image.tar,name=${{ env.IMAGE }}
 
+      # The loaded image's id is the digest of the manifest publish pushes, or,
+      # in a graph-driver store, of the config that manifest names: either way
+      # the image tested is the one pushed.
       - name: Test the archive's image
         env:
           ARCHIVE: ${{ runner.temp }}/image.tar
           KIND: ${{ matrix.kind }}
         run: |
           docker load -i "$ARCHIVE"
+          manifest=$(tar -xOf "$ARCHIVE" index.json | jq -er '.manifests | if length == 1 then .[0].digest else error("the archive holds no single manifest") end')
+          config=$(tar -xOf "$ARCHIVE" "blobs/${manifest/://}" | jq -er .config.digest)
+          loaded=$(docker image inspect "$IMAGE" --format '{{.Id}}')
+          if [ "$loaded" != "$config" ] && [ "$loaded" != "$manifest" ]; then
+            echo "::error::the daemon loaded $loaded, not the archive's $manifest"
+            exit 1
+          fi
           make test-image IMAGE="$IMAGE" KIND="$KIND"
-          echo "::notice title=Tested::$(tar -xOf "$ARCHIVE" index.json | jq -r '.manifests[].digest')"
+          echo "::notice title=Tested::$manifest"
 
       # Uploaded only once the test passes: the archive is what publish pushes.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image-${{ matrix.kind }}
           path: ${{ runner.temp }}/image.tar
@@ -120,7 +142,7 @@ jobs:
   publish:
     name: Publish ${{ matrix.kind }}
     needs: [check, build]
-    if: ${{ !cancelled() && needs.check.result == 'success' }}
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.check.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
