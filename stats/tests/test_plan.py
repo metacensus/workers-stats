@@ -108,15 +108,29 @@ def test_a_bad_byte_after_a_bom_is_named_by_its_file_offset(tmp_path):
         plan.load(path)
 
 
+def test_reads_names_only_its_calls_parameters():
+    assert list(plan.READS) == list(plan.CALLS)
+    for call, sentence in plan.READS.items():
+        names = {p.name for p in plan.CALLS[call]}
+        braced = set(re.findall(r"\{([^{}]*)\}", sentence))
+        assert braced <= names, (call, braced - names)
+        assert not re.search(r"[{}]", re.sub(r"\{[^{}]*\}", "", sentence)), call
+
+
 def test_registry_says_what_each_parameter_takes():
-    got = plan.registry()
-    assert got["effect_sizes"] == [
-        {"name": "input", "required": True, "pattern": plan.INPUT_FILE.pattern},
-        {"name": "measure", "required": True, "oneOf": ["odds_ratio", "risk_ratio"]},
-    ]
-    assert got["pool"][0] == {"name": "effect_sizes", "required": True, "step": "an earlier effect_sizes step's key"}
-    assert got["pool"][1] == {"name": "method", "default": "random_effects", "oneOf": ["fixed_effect", "random_effects"]}
-    assert got["not_poolable"][2] == {"name": "row"}
+    got = {item["call"]: item for item in plan.registry()["items"]}
+    assert list(got) == list(plan.CALLS)
+    assert got["effect_sizes"] == {
+        "call": "effect_sizes",
+        "reads": plan.READS["effect_sizes"],
+        "params": [
+            {"name": "input", "required": True, "pattern": plan.INPUT_FILE.pattern},
+            {"name": "measure", "required": True, "oneOf": ["odds_ratio", "risk_ratio"]},
+        ],
+    }
+    assert got["pool"]["params"][0] == {"name": "effect_sizes", "required": True, "refers": "effect_sizes"}
+    assert got["pool"]["params"][1] == {"name": "method", "defaultValue": "random_effects", "oneOf": ["fixed_effect", "random_effects"]}
+    assert got["not_poolable"]["params"][2] == {"name": "row"}
 
 
 def test_registry_is_the_calls_both_runners_hold():

@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -67,11 +68,19 @@ func Receipt(rows []byte, results *Results, revision uint32, now time.Time) *mcv
 // braces is a narrative's reference: "{s2/estimate}".
 var braces = regexp.MustCompile(`\{([^{}]+)\}`)
 
+// holds is what Check holds the findings to beyond the run they cite.
+type holds struct {
+	// ownStep holds each finding to what its own step computed.
+	ownStep bool
+	// narrative holds a narrative to the plan's pooling method and to each
+	// pool step's estimate.
+	narrative bool
+}
+
 // Check answers every way the agent's output fails the run it cites, each a
 // line the agent can act on; nil when it holds. The agent sets findings
-// alone: After fills the rest. With holdOwnStep, each finding is also held to
-// what its own step computed.
-func Check(out *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec, results *Results, holdOwnStep bool) error {
+// alone: After fills the rest.
+func Check(out *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec, results *Results, h holds) error {
 	c := &checker{
 		values:  map[string]bool{},
 		results: results,
@@ -112,6 +121,9 @@ func Check(out *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec, results *Re
 			for _, m := range braces.FindAllStringSubmatch(f.GetNarrative().GetText(), -1) {
 				c.required(at, m[1])
 			}
+			if h.narrative {
+				c.narrative(at, f.GetNarrative().GetText())
+			}
 		case mcv1.AnalysisFinding_NotPoolable:
 			n := f.GetNotPoolable()
 			if len(n.GetReasons()) == 0 {
@@ -123,7 +135,7 @@ func Check(out *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec, results *Re
 			}
 		}
 	}
-	if holdOwnStep {
+	if h.ownStep {
 		c.ownSteps(spec, out, results)
 	}
 	var marked []string
@@ -234,6 +246,56 @@ func param(s *mcv1.AnalysisStep, name string) string {
 		}
 	}
 	return ""
+}
+
+// methodPhrases is each pooling method as a narrative names it, lowercased,
+// with - and _ read as spaces.
+var methodPhrases = map[string]string{
+	"fixed effect":  "fixed_effect",
+	"random effect": "random_effects",
+}
+
+// narrative holds a narrative naming pooling methods to name one the plan's
+// pool steps use, and a narrative citing a pool step's interval to that
+// step's estimate.
+func (c *checker) narrative(at, text string) {
+	methods := map[string]bool{}
+	for _, s := range c.calls {
+		if s.GetCall() == "pool" {
+			// random_effects is the method's default, as plan.py gives it.
+			methods[cmp.Or(param(s, "method"), "random_effects")] = true
+		}
+	}
+	read := strings.NewReplacer("-", " ", "_", " ").Replace(strings.ToLower(text))
+	var named []string
+	planned := false
+	for _, phrase := range slices.Sorted(maps.Keys(methodPhrases)) {
+		if strings.Contains(read, phrase) {
+			named = append(named, phrase)
+			planned = planned || methods[methodPhrases[phrase]]
+		}
+	}
+	if len(named) > 0 && !planned {
+		var used []string
+		for _, m := range slices.Sorted(maps.Keys(methods)) {
+			used = append(used, strings.ReplaceAll(m, "_", " "))
+		}
+		c.fail("%s: the narrative names %s pooling, but the plan pools by %s: name the plan's method", at, strings.Join(named, " and "), strings.Join(used, " and "))
+	}
+	cited := map[string]bool{}
+	var pools []string
+	for _, m := range braces.FindAllStringSubmatch(text, -1) {
+		cited[m[1]] = true
+		step, value, _ := strings.Cut(m[1], "/")
+		if (value == "ci95_lower" || value == "ci95_upper") && c.calls[step].GetCall() == "pool" && !slices.Contains(pools, step) {
+			pools = append(pools, step)
+		}
+	}
+	for _, step := range pools {
+		if !cited[step+"/estimate"] {
+			c.fail("%s: the narrative cites step %s but not its estimate, {%[2]s/estimate}: state the pooled ratio", at, step)
+		}
+	}
 }
 
 // ownSteps holds each finding to what its own step computed in results.json.

@@ -3,6 +3,7 @@ package main
 
 import (
 	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
 	"go.uber.org/fx"
 
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
@@ -23,4 +24,5 @@ func register(w worker.WorkflowRegistry) {
 	operant.Register(w, analysis.Answerer(analysis.AnswerRName, analysis.RSandbox))
 	analysis.Conversation{Name: analysis.ConversePythonName, Answerer: analysis.AnswerPythonName}.Register(w)
 	analysis.Conversation{Name: analysis.ConverseRName, Answerer: analysis.AnswerRName}.Register(w)
+	w.RegisterWorkflowWithOptions(analysis.ListCalls, workflow.RegisterOptions{Name: analysis.ListCallsName})
 }

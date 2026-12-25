@@ -81,11 +81,17 @@ func asBefore() *mcv1.AnalysisUpdateRequest {
 	return out
 }
 
+// randomOnly pools the fixture's fixed-effect step, s2, by random effects, so
+// every pool step of its plan does.
+func randomOnly(s *mcv1.AnalysisSpec) { s.Plan[1].Params[1].Value = "random_effects" }
+
 func TestCheck(t *testing.T) {
 	tests := []struct {
 		name   string
+		spec   func(*mcv1.AnalysisSpec)
 		change func(*mcv1.AnalysisUpdateRequest)
 		before bool // the output Check held before findingsOwnStepChange, checked without it
+		loose  bool // checked without the narrative check, as before findingsNarrativeChange
 		error  string
 	}{
 		{name: "success - every reference resolves"},
@@ -109,6 +115,48 @@ func TestCheck(t *testing.T) {
 			name:   "error - a narrative citing no value",
 			change: func(o *mcv1.AnalysisUpdateRequest) { o.Findings[3].Narrative.Text = "About {s4/odds}." },
 			error:  `findings[3]: "s4/odds" is not a value`,
+		},
+		{
+			name: "error - a narrative naming fixed effect over random-effects pools",
+			spec: randomOnly,
+			change: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings[3].Narrative.Text = "The fixed-effect estimate: {s4/estimate}."
+			},
+			error: "findings[3]: the narrative names fixed effect pooling, but the plan pools by random effects: name the plan's method",
+		},
+		{
+			name: "success - a narrative naming random effects over random-effects pools",
+			spec: randomOnly,
+			change: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings[3].Narrative.Text = "The random_effects estimate: {s4/estimate}."
+			},
+		},
+		{
+			name: "success - a narrative contrasting random effects with fixed effect over random-effects pools",
+			spec: randomOnly,
+			change: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings[3].Narrative.Text = "Pooled by random effects rather than a fixed-effect model: {s4/estimate}."
+			},
+		},
+		{name: "success - a narrative naming no method", spec: randomOnly},
+		{
+			name:   "error - a narrative citing a pool step's interval without its estimate",
+			change: func(o *mcv1.AnalysisUpdateRequest) { o.Findings[3].Narrative.Text += " At least {s3/ci95_lower}." },
+			error:  "findings[3]: the narrative cites step s3 but not its estimate, {s3/estimate}: state the pooled ratio",
+		},
+		{
+			name: "success - a narrative citing a pool step's weight alone",
+			change: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings[3].Narrative.Text += " Weighed at {s3/weight/aronson-1948}."
+			},
+		},
+		{
+			name:  "success - a narrative checked without the narrative check keeps its method and citations",
+			spec:  randomOnly,
+			loose: true,
+			change: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings[3].Narrative.Text = "The fixed-effect estimate is at least {s3/ci95_lower}."
+			},
 		},
 		{
 			name:   "error - a step outside the plan",
@@ -248,7 +296,11 @@ func TestCheck(t *testing.T) {
 			if tt.change != nil {
 				tt.change(out)
 			}
-			err := Check(out, fixtureSpec(t), fixtureResults(t), !tt.before)
+			spec := fixtureSpec(t)
+			if tt.spec != nil {
+				tt.spec(spec)
+			}
+			err := Check(out, spec, fixtureResults(t), holds{ownStep: !tt.before, narrative: !tt.loose})
 			if tt.error == "" {
 				require.NoError(t, err)
 				return

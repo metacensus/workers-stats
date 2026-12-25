@@ -225,7 +225,7 @@ def test_cli_prints_the_registry(capsys):
     assert cli.main(["--calls"]) == 0
     printed = json.loads(capsys.readouterr().out)
     assert printed == plan.registry()
-    assert list(printed) == list(plan.CALLS)
+    assert [item["call"] for item in printed["items"]] == list(plan.CALLS)
 
 
 def test_cli_checks_a_plan_alone(tmp_path, capsys):
