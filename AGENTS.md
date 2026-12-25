@@ -17,3 +17,5 @@ Work lands through a branch and a pull request, with CI green before it merges. 
 ## The gate
 
 `make check` is what CI's check job runs, `make secrets` its secrets job; `make build test-image KIND=python|r|operant` is its image job, which `main.yml` repeats over the archive it pushes, and `make build KIND=python e2e` is the python leg's end-to-end test. Run them before a push.
+
+A change that adds a `GetVersion` marker first records the histories of the paths the marker changes, before it edits the workflow, so they are what `main` writes: `TestRecord` in `internal/analysis` says how, and `TestReplay` replays every history under `make check`.
