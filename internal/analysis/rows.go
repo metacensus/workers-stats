@@ -12,6 +12,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
+	mcanalysis "github.com/metacensus/library-api/go/analysis"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 	"github.com/metacensus/workers-stats/internal/api"
 )
@@ -95,32 +96,31 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 			results[s.GetPaperId()] = append(results[s.GetPaperId()], s.GetId())
 		}
 	}
-	papers := map[string]map[string][]*mcv1.ResultRow{}
+	papers := map[string]mcanalysis.Rows{}
 	studies := remaining(spec)
 	rows := make([]Row, 0, len(studies))
 	for _, s := range studies {
 		byKey, read := papers[s.GetPaperId()]
 		if !read {
-			byKey = map[string][]*mcv1.ResultRow{}
+			var held []*mcv1.Result
 			for _, id := range results[s.GetPaperId()] {
 				result := &mcv1.Result{}
 				if err := r.API.Call(ctx, "GetResult", &mcv1.ResultGetRequest{TopicId: spec.GetTopicId(), RunId: sel.GetRunId(), ResultId: id}, result); err != nil {
 					return nil, refused(err)
 				}
 				activity.RecordHeartbeat(ctx)
-				for _, row := range result.GetRows() {
-					byKey[row.GetKey()] = append(byKey[row.GetKey()], row)
-				}
+				held = append(held, result)
 			}
+			byKey = mcanalysis.RowsAt(held, sel.GetSchemaVersion())
 			papers[s.GetPaperId()] = byKey
 		}
 		row := Row{RowID: s.GetExposedRowId(), PaperID: s.GetPaperId()}
 		var err error
 		var exp, cmp *mcv1.ResultRow
-		if exp, row.TreatmentEvents, row.TreatmentTotal, err = arm(sel, frame, byKey, "exposed", s.GetExposedRowId(), s.GetPaperId()); err != nil {
+		if exp, row.TreatmentEvents, row.TreatmentTotal, err = arm(sel, frame, byKey, mcanalysis.Exposed, s.GetExposedRowId(), s.GetPaperId()); err != nil {
 			return nil, err
 		}
-		if cmp, row.ControlEvents, row.ControlTotal, err = arm(sel, frame, byKey, "comparator", s.GetComparatorRowId(), s.GetPaperId()); err != nil {
+		if cmp, row.ControlEvents, row.ControlTotal, err = arm(sel, frame, byKey, mcanalysis.Comparator, s.GetComparatorRowId(), s.GetPaperId()); err != nil {
 			return nil, err
 		}
 		if exp.GetParentKey() != cmp.GetParentKey() {
@@ -131,20 +131,20 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 	return rows, nil
 }
 
-func arm(sel *mcv1.AnalysisSelection, frame *mcv1.RunFrame, byKey map[string][]*mcv1.ResultRow, label, key, paper string) (found *mcv1.ResultRow, events, total uint64, err error) {
+// arms is the name a refusal gives each arm.
+var arms = map[mcanalysis.Role]string{mcanalysis.Exposed: "exposed", mcanalysis.Comparator: "comparator"}
+
+func arm(sel *mcv1.AnalysisSelection, frame *mcv1.RunFrame, byKey mcanalysis.Rows, role mcanalysis.Role, key, paper string) (found *mcv1.ResultRow, events, total uint64, err error) {
+	if why := mcanalysis.Refusal(sel, byKey, key, role); why != "" {
+		return nil, 0, 0, notStudies("the %s arm of %s, row %s, is not kept: %s. Choose another row for the study, or change the selection", arms[role], paper, key, why)
+	}
 	rows := byKey[key]
-	if len(rows) != 1 {
-		return nil, 0, 0, notStudies("the %s arm of %s is row %s, which the run's results at schema version %s hold %d times, not once. Choose another row for the study", label, paper, key, sel.GetSchemaVersion(), len(rows))
-	}
-	if err = fits(sel, byKey, rows[0], label, paper); err != nil {
-		return nil, 0, 0, err
-	}
 	counts := sel.GetCounts()
 	entity := rows[0].GetEntity()
-	if events, err = integer(rows[0], counts.GetEvents(), paper, !sel.GetIncludeDerived() && derived(frame, entity, counts.GetEvents())); err != nil {
+	if events, err = integer(rows[0], counts.GetEvents(), paper, !sel.GetIncludeDerived() && mcanalysis.Derived(frame, entity, counts.GetEvents())); err != nil {
 		return nil, 0, 0, err
 	}
-	if total, err = integer(rows[0], counts.GetTotal(), paper, !sel.GetIncludeDerived() && derived(frame, entity, counts.GetTotal())); err != nil {
+	if total, err = integer(rows[0], counts.GetTotal(), paper, !sel.GetIncludeDerived() && mcanalysis.Derived(frame, entity, counts.GetTotal())); err != nil {
 		return nil, 0, 0, err
 	}
 	if total == 0 || events > total {
@@ -160,21 +160,6 @@ func frameAt(run *mcv1.Run, version string) *mcv1.RunFrame {
 		}
 	}
 	return nil
-}
-
-// derived is the contract's meaning of include_derived, read from the frame.
-func derived(frame *mcv1.RunFrame, entity, field string) bool {
-	for _, e := range frame.GetEntities() {
-		if e.GetName() != entity {
-			continue
-		}
-		for _, f := range e.GetFields() {
-			if f.GetName() == field {
-				return f.GetMode() == "computed" || f.GetMode() == "read" || f.GetComputed() != nil
-			}
-		}
-	}
-	return false
 }
 
 // integer is a row's field as one Number, or one Quantity of scale count

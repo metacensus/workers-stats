@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/metacensus/library-agents v0.3.0-rc.7
-	github.com/metacensus/library-api v0.67.0
+	github.com/metacensus/library-api v0.72.1-0.20261225141449-0143d4eb6e16
 	github.com/stretchr/testify v1.12.1
 	go.temporal.io/api v1.64.6
 	go.temporal.io/sdk v1.53.0
