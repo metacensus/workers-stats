@@ -177,15 +177,15 @@ func (a *Activities) ListMessages(ctx context.Context, in *mcv1.AnalysisChatMess
 }
 
 // Reply posts the agent's message to a spec's conversation. Its inReplyTo
-// lets the API store one reply per member message, so any failure but a
-// refusal retries, and a 409 already_exists is the reply stored. A retry can
-// be refused for a reply that already landed, checked against a spec revised
-// since, so a retried refusal first looks for it.
+// lets the API store one Agent message per member message, so any failure but
+// a refusal retries. A first attempt's 409 already_exists is a refusal: an
+// earlier message, a failure note among them, holds the key. A retry can be
+// refused for a reply that already landed, as already_exists or checked
+// against a spec revised since, so a retried refusal first looks for it.
 func (a *Activities) Reply(ctx context.Context, in *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
 	out := &mcv1.AnalysisChatMessage{}
 	err := a.API.Call(ctx, "ReplyAnalysisChatMessage", in, out)
-	var e *api.Error
-	if err == nil || errors.As(err, &e) && e.Code == "already_exists" {
+	if err == nil {
 		return out, nil
 	}
 	var app *temporal.ApplicationError
@@ -200,14 +200,15 @@ func (a *Activities) Reply(ctx context.Context, in *mcv1.AnalysisChatMessageRepl
 	return out, app
 }
 
-// landed is the agent's reply to the message in names, nil when none is read.
+// landed is the Agent message holding in's inReplyTo and text, nil when none
+// is read.
 func (a *Activities) landed(ctx context.Context, in *mcv1.AnalysisChatMessageReplyRequest) *mcv1.AnalysisChatMessage {
 	list, err := a.ListMessages(ctx, &mcv1.AnalysisChatMessageListRequest{TopicId: in.GetTopicId(), AnalysisSpecId: in.GetAnalysisSpecId()})
 	if err != nil {
 		return nil
 	}
 	for _, m := range list.GetItems() {
-		if m.GetRole() == mcv1.AnalysisChatMessage_Agent && m.GetInReplyTo() == in.GetInReplyTo() {
+		if m.GetRole() == mcv1.AnalysisChatMessage_Agent && m.GetInReplyTo() == in.GetInReplyTo() && m.GetText() == in.GetText() {
 			return m
 		}
 	}

@@ -1,9 +1,11 @@
 package analysis
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
@@ -614,13 +617,16 @@ func TestAfterAnswer_Key(t *testing.T) {
 		inReplyTo    uint32
 		before       bool
 		listErr      error
+		taken        bool // Reply refuses the post as already_exists: a note took the key after the read.
 		wantFeedback string
 		wantEnds     string
 		wantAbout    *mcv1.AnalysisChatMessage_About
+		wantLog      string
 	}{
 		{name: "success - a reply naming an unanswered member message posts, its about from the same read", inReplyTo: 6, wantAbout: asked},
 		{name: "success - a reply to an older message posts beside a note holding a newer key", inReplyTo: 3, wantAbout: asked},
 		{name: "success - a run from before answerKeyChange posts an unset inReplyTo", before: true, wantAbout: asked},
+		{name: "success - a key a note took after the read is logged as lost, not reported posted", inReplyTo: 6, taken: true, wantAbout: asked, wantLog: "the answer lost its key to an earlier message"},
 		{name: "error - an unset inReplyTo is feedback", wantFeedback: "inReplyTo is unset"},
 		{name: "error - an inReplyTo naming an Agent message is feedback", inReplyTo: 2, wantFeedback: "inReplyTo 2 names no member message"},
 		{name: "error - an inReplyTo naming no message is feedback", inReplyTo: 9, wantFeedback: "inReplyTo 9 names no member message"},
@@ -629,11 +635,17 @@ func TestAfterAnswer_Key(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			var logged bytes.Buffer
+			suite := &testsuite.WorkflowTestSuite{}
+			suite.SetLogger(log.NewStructuredLogger(slog.New(slog.NewJSONHandler(&logged, nil))))
+			env := suite.NewTestWorkflowEnvironment()
 			var posted []*mcv1.AnalysisChatMessageReplyRequest
 			lists := 0
 			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
 				posted = append(posted, in)
+				if tt.taken {
+					return nil, temporal.NewNonRetryableApplicationError("taken", "already_exists", nil)
+				}
 				return &mcv1.AnalysisChatMessage{}, nil
 			})
 			register(env, ListMessagesName, func(context.Context, *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
@@ -666,6 +678,11 @@ func TestAfterAnswer_Key(t *testing.T) {
 				require.Equal(t, tt.inReplyTo, posted[0].GetInReplyTo())
 				require.True(t, proto.Equal(tt.wantAbout, posted[0].GetAbout()), "about %v", posted[0].GetAbout())
 				require.Equal(t, 1, lists)
+				if tt.wantLog != "" {
+					require.Contains(t, logged.String(), tt.wantLog)
+				} else {
+					require.NotContains(t, logged.String(), "lost its key")
+				}
 			}
 		})
 	}

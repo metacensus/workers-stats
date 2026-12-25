@@ -183,8 +183,10 @@ func newest(messages *mcv1.AnalysisChatMessageList) ([]byte, error) {
 // does not hold or a reply cannot carry, and a reply Plan, measures,
 // planNamesLeftOut, adjusted, stats-run or the API refuses as invalid, are
 // feedback to the agent, and so is an inReplyTo naming no member message
-// without an answer. Any other failure, a retryable artifact read among them,
-// ends the Operant, and the session notes it.
+// without an answer. An inReplyTo an earlier message took since is logged and
+// the reply dropped, since the agent cannot take the key back. Any other
+// failure, a retryable artifact read among them, ends the Operant, and the
+// session notes it.
 func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest, result *operant.Result[*mcv1.AnalysisChatMessageReplyRequest], sandbox *sandboxv1.Handle, sandboxName string) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
 	reply := proto.Clone(result.Output).(*mcv1.AnalysisChatMessageReplyRequest)
@@ -277,6 +279,10 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequ
 	}
 	if errors.As(err, &app) && slices.Contains(replyInvalid, app.Type()) {
 		return feedback(app.Message())
+	}
+	if errors.As(err, &app) && app.Type() == "already_exists" {
+		workflow.GetLogger(ctx).Error("the answer lost its key to an earlier message", "inReplyTo", reply.GetInReplyTo())
+		return nil
 	}
 	return ends(err)
 }
