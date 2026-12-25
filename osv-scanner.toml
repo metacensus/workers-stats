@@ -1,0 +1,7 @@
+# nexus-proto-annotations v0.1.0 was tagged before its repository carried a LICENSE.
+# Its copyright holder added an MIT LICENSE in upstream commit 835bd8d
+# (https://github.com/nexus-rpc/nexus-proto-annotations/blob/main/LICENSE).
+[[PackageOverrides]]
+name = "github.com/nexus-rpc/nexus-proto-annotations"
+ecosystem = "Go"
+license.override = ["MIT"]
