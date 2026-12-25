@@ -83,7 +83,22 @@ func asBefore() *mcv1.AnalysisUpdateRequest {
 
 // randomOnly pools the fixture's fixed-effect step, s2, by random effects, so
 // every pool step of its plan does.
-func randomOnly(s *mcv1.AnalysisSpec) { s.Plan[1].Params[1].Value = "random_effects" }
+func randomOnly(s *mcv1.AnalysisSpec) {
+	i := slices.IndexFunc(s.Plan, func(st *mcv1.AnalysisStep) bool { return st.GetStep() == "s2" })
+	if i < 0 {
+		panic("the fixture has no step s2")
+	}
+	j := slices.IndexFunc(s.Plan[i].Params, func(p *mcv1.AnalysisStep_Param) bool { return p.GetName() == "method" })
+	if j < 0 {
+		panic("step s2 has no method param")
+	}
+	s.Plan[i].Params[j].Value = "random_effects"
+}
+
+// noPool leaves the fixture's plan its non-pool steps.
+func noPool(s *mcv1.AnalysisSpec) {
+	s.Plan = slices.DeleteFunc(s.Plan, func(st *mcv1.AnalysisStep) bool { return st.GetCall() == "pool" })
+}
 
 func TestCheck(t *testing.T) {
 	tests := []struct {
@@ -143,6 +158,19 @@ func TestCheck(t *testing.T) {
 			name:   "error - a narrative citing a pool step's interval without its estimate",
 			change: func(o *mcv1.AnalysisUpdateRequest) { o.Findings[3].Narrative.Text += " At least {s3/ci95_lower}." },
 			error:  "findings[3]: the narrative cites step s3 but not its estimate, {s3/estimate}: state the pooled ratio",
+		},
+		{
+			name:   "error - a narrative citing a pool step's upper bound without its estimate",
+			change: func(o *mcv1.AnalysisUpdateRequest) { o.Findings[3].Narrative.Text += " At most {s3/ci95_upper}." },
+			error:  "findings[3]: the narrative cites step s3 but not its estimate, {s3/estimate}: state the pooled ratio",
+		},
+		{
+			name: "error - a narrative naming a method over a plan with no pool step",
+			spec: noPool,
+			change: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings[3].Narrative.Text = "The fixed-effect estimate: {s4/estimate}."
+			},
+			error: "findings[3]: the narrative names fixed effect pooling, but the plan pools nothing: name no pooling method",
 		},
 		{
 			name: "success - a narrative citing a pool step's weight alone",

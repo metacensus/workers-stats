@@ -23,7 +23,7 @@ check: shared lint test
 
 ## lint — fail if Go is unformatted or fails vet, a script has a syntax error, or a Dockerfile fails BuildKit's checks (needs Docker)
 lint:
-	test -z "$$(gofmt -l cmd internal)"
+	test -z "$$(gofmt -l cmd internal stats/fixtures)"
 	go vet ./...
 	sh -n scripts/test-image.sh
 	docker build --check -f sandbox/Dockerfile --target python .

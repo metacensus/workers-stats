@@ -11,6 +11,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal, TypedDict
 
 STEP = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 PAPER = re.compile(r"[^/\s]+")
@@ -103,13 +104,35 @@ READS: dict[str, str] = {
 }
 
 
-def registry() -> dict[str, list[dict[str, object]]]:
-    """CALLS and READS as `stats-run --calls` prints them: a list of calls in protojson form."""
-    items: list[dict[str, object]] = []
+class _ParamRequired(TypedDict):
+    name: str
+
+
+class ParamEntry(_ParamRequired, total=False):
+    required: Literal[True]
+    defaultValue: str
+    oneOf: list[str]
+    pattern: str
+    refers: str
+
+
+class CallEntry(TypedDict):
+    call: str
+    reads: str
+    params: list[ParamEntry]
+
+
+class CallList(TypedDict):
+    items: list[CallEntry]
+
+
+def registry() -> CallList:
+    """CALLS and READS as `stats-run --calls` prints them: the protojson form of the list of calls the API serves."""
+    items: list[CallEntry] = []
     for call, params in CALLS.items():
-        entries: list[dict[str, object]] = []
+        entries: list[ParamEntry] = []
         for p in params:
-            entry: dict[str, object] = {"name": p.name}
+            entry: ParamEntry = {"name": p.name}
             if p.default is None:
                 entry["required"] = True
             elif p.default:
