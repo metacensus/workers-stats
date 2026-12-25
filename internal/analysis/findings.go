@@ -41,6 +41,7 @@ func ParseResults(data []byte) (*Results, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	r := &Results{}
+	//workflowcheck:ignore decoding the same bytes into a struct gives the same value.
 	if err := d.Decode(r); err != nil {
 		return nil, fmt.Errorf("%s: %w", ResultsFile, err)
 	}
@@ -161,6 +162,7 @@ func (c *checker) kind(at string, f *mcv1.AnalysisFinding) {
 	if f.GetKind() == mcv1.AnalysisFinding_Unspecified {
 		c.fail("%s: no kind", at)
 	}
+	//workflowcheck:ignore every mismatch fails with the same message, naming f's kind and not the key the loop reached.
 	for kind, has := range set {
 		if has != (kind == f.GetKind()) {
 			c.fail("%s: kind %s holds that kind's message alone", at, f.GetKind())
@@ -347,6 +349,7 @@ func (c *checker) reasons(at string, n *mcv1.AnalysisNotPoolable, results *Resul
 	for _, r := range n.GetReasons() {
 		got[r.String()] = true
 	}
+	//workflowcheck:ignore maps.Equal's answer is order-free, and the keys it reports are sorted.
 	if !maps.Equal(want, got) {
 		c.fail("%s: reasons %v are not the plan's for its rows: %v", at, slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
 	}

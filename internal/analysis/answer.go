@@ -197,7 +197,7 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequ
 		if !utf8.Valid(data) || len(data) > artifactMax {
 			return feedback(fmt.Sprintf("%s is not text a reply can carry: name only text artifacts under %d KiB, or describe it in the reply", path, artifactMax>>10))
 		}
-		fmt.Fprintf(&text, "\n\n%s:\n```\n%s\n```", path, strings.TrimRight(string(data), "\n"))
+		fmt.Fprintf(&text, "\n\n%s:\n```\n%s\n```", path, strings.TrimRight(string(data), "\n")) //workflowcheck:ignore it formats strings alone.
 	}
 	reply.Text = text.String()
 	if strings.TrimSpace(reply.Text) == "" {

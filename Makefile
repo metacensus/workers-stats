@@ -8,10 +8,15 @@ help:
 ## check — every gate: lint and test
 check: lint test
 
-## lint — fail if Go is unformatted or fails vet, a script has a syntax error, or a Dockerfile fails BuildKit's checks (needs Docker)
+GOLANGCI_LINT := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
+WORKFLOWCHECK := go.temporal.io/sdk/contrib/tools/workflowcheck@v0.7.0
+
+## lint — fail if Go is unformatted or fails vet, golangci-lint or workflowcheck, a script has a syntax error, or a Dockerfile fails BuildKit's checks (needs Docker)
 lint:
 	test -z "$$(gofmt -l cmd internal)"
 	go vet ./...
+	go run $(GOLANGCI_LINT) run ./...
+	go run $(WORKFLOWCHECK) ./...
 	sh -n scripts/test-image.sh
 	docker build --check -f sandbox/Dockerfile --target python .
 	docker build --check -f sandbox/Dockerfile --target r .

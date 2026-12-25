@@ -1,0 +1,30 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - forbidigo
+    - govet
+    - nolintlint
+  settings:
+    errcheck:
+      check-blank: true
+      exclude-functions:
+        # A test server's handler has no one to report a failed write to; the
+        # client reading the response fails the test instead.
+        - (net/http.ResponseWriter).Write
+        # Closing a body once it is read loses nothing the read did not already
+        # report.
+        - (io.ReadCloser).Close
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^testing\.T\.Skip(f|Now)?$
+          msg: call a named gate that skips locally and fails under CI, as needsUV does
+    nolintlint:
+      require-explanation: true
+      require-specific: true

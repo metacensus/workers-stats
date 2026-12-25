@@ -235,7 +235,7 @@ func TestReply(t *testing.T) {
 						// The connection drops with no answer.
 						conn, _, err := w.(http.Hijacker).Hijack()
 						require.NoError(t, err)
-						_ = conn.Close()
+						require.NoError(t, conn.Close())
 						return
 					}
 					code := ""
