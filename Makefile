@@ -1,12 +1,15 @@
-.PHONY: check lint test secrets build test-image e2e shared
+.PHONY: check lint test secrets build test-image e2e shared release-guard
 
 .DEFAULT_GOAL := help
 
 # help, latest and release come from metacensus/skills' make/release.mk
 # at this commit; make fetches it into the gitignored .shared/ when it is missing.
-SHARED_REF := 7e91843ab5a55d55c1b59f9fd2898996aa083c40
-SHARED     := .shared/$(SHARED_REF)
-HOOKS_DIR  :=
+SHARED_REF      := 7e91843ab5a55d55c1b59f9fd2898996aa083c40
+SHARED          := .shared/$(SHARED_REF)
+HOOKS_DIR       :=
+RELEASE_CONFIRM := About to tag and push $$TAG.
+# No default: a release names its TYPE or VERSION.
+TYPE            ?=
 -include $(SHARED)/release.mk
 
 ## shared — fetch the shared make fragment at SHARED_REF
@@ -63,3 +66,16 @@ test-image:
 ## e2e — drive prepare, the gates and after over the fixture in the built stats-python image, against a fake API (run make build KIND=python first; needs Docker and Go)
 e2e:
 	E2E_SANDBOX_IMAGE=$(IMAGE) go test -v -run '^TestE2E$$' -count=1 ./internal/analysis | tee /dev/stderr | grep -q -e '--- PASS: TestE2E '
+
+## release-guard — fetch origin's tags, then refuse a release while the tree is dirty or HEAD is off origin/main
+release-guard:
+	@set -e; \
+	git fetch -q --tags origin main; \
+	if [ -n "$$(git status --porcelain)" ]; then \
+		echo "Error: working tree is dirty; commit or clean it before releasing"; \
+		exit 1; \
+	fi; \
+	if ! git merge-base --is-ancestor HEAD origin/main; then \
+		echo "Error: HEAD is not on origin/main; refusing to tag"; \
+		exit 1; \
+	fi
