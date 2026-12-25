@@ -104,8 +104,9 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  # Runs no image. Each image publishes on its own: a leg whose build failed
-  # finds no archive to push and fails.
+  # Runs no image. Each image publishes on its own: a leg whose build left no
+  # archive, and has nothing to reuse, fails in one line before it assumes the
+  # push role.
   publish:
     name: Publish ${{ matrix.kind }}
     needs: [check, build]
@@ -113,6 +114,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
+      actions: read
       contents: read
       id-token: write
     strategy:
@@ -138,6 +140,30 @@ jobs:
         run: |
           if [ -z "$ROLE" ]; then
             echo "::error title=Missing variable::$ROLE_VAR is not set. Set it to this image's push role: gh variable set $ROLE_VAR --repo $GITHUB_REPOSITORY --body <arn>"
+            exit 1
+          fi
+
+      - name: Require the push tools
+        run: |
+          command -v skopeo >/dev/null || { echo "::error::skopeo is not on this runner"; exit 1; }
+          docker buildx version >/dev/null 2>&1 || { echo "::error::docker buildx is not on this runner"; exit 1; }
+
+      # The archive lives in this run, uploaded by this kind's build leg. A push
+      # run's first attempt has no sha- image to reuse, so without the archive
+      # there is nothing to push; a re-run or the weekly rebuild goes on to look
+      # for an image to reuse.
+      - name: Find this leg's archive
+        id: archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KIND: ${{ matrix.kind }}
+          EVENT: ${{ github.event_name }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=image-$KIND" --jq '[.artifacts[] | select(.expired | not)] | length')
+          echo "found=$([ "$count" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          if [ "$count" -eq 0 ] && [ "$EVENT" = push ] && [ "$ATTEMPT" = 1 ]; then
+            echo "::error title=No tested image::Build $KIND left no tested archive, so there is nothing to push; see that job's log"
             exit 1
           fi
 
@@ -187,6 +213,14 @@ jobs:
           else tag=
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Require the archive for the tag to push
+        if: steps.plan.outputs.tag != '' && steps.archive.outputs.found != 'true'
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          echo "::error title=No tested image::Build $KIND left no tested archive, so there is nothing to push; see that job's log"
+          exit 1
 
       - if: steps.plan.outputs.tag != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
