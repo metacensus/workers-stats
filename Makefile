@@ -1,12 +1,22 @@
-.PHONY: help check lint test secrets build test-image e2e
+.PHONY: check lint test secrets build test-image e2e shared
 
 .DEFAULT_GOAL := help
 
-help:
-	@awk -F' — ' '/^## /{ sub(/^## /, ""); printf "  make %-14s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
+# help, latest and release come from metacensus/skills' make/release.mk
+# at this commit; make fetches it into the gitignored .shared/ when it is missing.
+SHARED_REF := 7e91843ab5a55d55c1b59f9fd2898996aa083c40
+SHARED     := .shared/$(SHARED_REF)
+HOOKS_DIR  :=
+-include $(SHARED)/release.mk
+
+## shared — fetch the shared make fragment at SHARED_REF
+shared: $(SHARED)/release.mk
+
+$(SHARED)/release.mk:
+	mkdir -p $(@D) && curl -fsSL https://raw.githubusercontent.com/metacensus/skills/$(SHARED_REF)/make/release.mk -o $@.tmp && mv $@.tmp $@
 
 ## check — every gate: lint and test
-check: lint test
+check: shared lint test
 
 ## lint — fail if Go is unformatted or fails vet, a script has a syntax error, or a Dockerfile fails BuildKit's checks (needs Docker)
 lint:
