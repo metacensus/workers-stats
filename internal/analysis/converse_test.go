@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -28,39 +29,61 @@ func TestConverse(t *testing.T) {
 		// failErr ends the first answerer on its first message, through a
 		// CallModel that fails with it.
 		failErr error
-		// replyErr fails every reply the session posts.
+		// replyErr fails every reply the session posts; listFails fails the
+		// read of the conversation it numbers, from 1.
 		replyErr   error
+		listFails  int
+		before     bool
 		wantHanded []string
 		wantNotes  []string
 	}{
 		{
 			name:       "success - one answerer is handed each new member message, once, in order",
-			wantHanded: []string{"answer-2:user:a:why RR?", "answer-2:user:b:and OR?", "answer-2:user:a:thanks"},
+			wantHanded: []string{"answer-2:user:a:[seq] 2\n\nwhy RR?", "answer-2:user:b:[seq] 4\n\nand OR?", "answer-2:user:a:[seq] 5\n\nthanks"},
 		},
 		{
 			name:       "error - an answerer that ends is noted, and the next message starts another",
 			failErr:    leaseTimeout,
-			wantHanded: []string{"answer-2:user:a:why RR?", "answer-4:user:b:and OR?", "answer-4:user:a:thanks"},
-			wantNotes:  []string{Note},
+			wantHanded: []string{"answer-2:user:a:[seq] 2\n\nwhy RR?", "answer-4:user:b:[seq] 4\n\nand OR?", "answer-4:user:a:[seq] 5\n\nthanks"},
+			wantNotes:  []string{"2:" + Note},
 		},
 		{
 			name:       "error - an answerer the model refused is noted as declined",
 			failErr:    temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil, agent.Refusal{Category: "cyber"}),
-			wantHanded: []string{"answer-2:user:a:why RR?", "answer-4:user:b:and OR?", "answer-4:user:a:thanks"},
-			wantNotes:  []string{RefusedNote},
+			wantHanded: []string{"answer-2:user:a:[seq] 2\n\nwhy RR?", "answer-4:user:b:[seq] 4\n\nand OR?", "answer-4:user:a:[seq] 5\n\nthanks"},
+			wantNotes:  []string{"2:" + RefusedNote},
 		},
 		{
 			name:       "error - an answerer stopped by a spent budget posts the spent note",
 			failErr:    temporal.NewNonRetryableApplicationError("spend limit reached", "SpendLimit", nil),
-			wantHanded: []string{"answer-2:user:a:why RR?", "answer-4:user:b:and OR?", "answer-4:user:a:thanks"},
-			wantNotes:  []string{SpentNote},
+			wantHanded: []string{"answer-2:user:a:[seq] 2\n\nwhy RR?", "answer-4:user:b:[seq] 4\n\nand OR?", "answer-4:user:a:[seq] 5\n\nthanks"},
+			wantNotes:  []string{"2:" + SpentNote},
 		},
 		{
-			name:       "error - a note that fails to post is tried once, and the session goes on",
+			name:       "error - a note that is refused is logged, and the session goes on",
 			failErr:    leaseTimeout,
-			replyErr:   temporal.NewNonRetryableApplicationError("connection reset", "Ambiguous", nil),
+			replyErr:   temporal.NewNonRetryableApplicationError("403 not_member: no", "not_member", nil),
+			wantHanded: []string{"answer-2:user:a:[seq] 2\n\nwhy RR?", "answer-4:user:b:[seq] 4\n\nand OR?", "answer-4:user:a:[seq] 5\n\nthanks"},
+			wantNotes:  []string{"2:" + Note},
+		},
+		{
+			name:       "error - a conversation not read is noted as the answer to the first message signalled",
+			listFails:  1,
+			wantHanded: []string{"answer-4:user:b:[seq] 4\n\nand OR?", "answer-4:user:a:[seq] 5\n\nthanks"},
+			wantNotes:  []string{"2:" + Note},
+		},
+		{
+			name:       "error - a re-signal not read is noted past the message already handed",
+			listFails:  3,
+			wantHanded: []string{"answer-2:user:a:[seq] 2\n\nwhy RR?", "answer-2:user:b:[seq] 4\n\nand OR?", "answer-2:user:a:[seq] 5\n\nthanks"},
+			wantNotes:  []string{"5:" + Note},
+		},
+		{
+			name:       "success - a run from before replyKeyChange hands the text alone on and posts its note unkeyed",
+			failErr:    leaseTimeout,
+			before:     true,
 			wantHanded: []string{"answer-2:user:a:why RR?", "answer-4:user:b:and OR?", "answer-4:user:a:thanks"},
-			wantNotes:  []string{Note},
+			wantNotes:  []string{"0:" + Note},
 		},
 	}
 	for _, tt := range tests {
@@ -72,8 +95,12 @@ func TestConverse(t *testing.T) {
 				{Seq: 1, Role: mcv1.AnalysisChatMessage_Member, UserId: "user:a", Text: "before"},
 			}
 			var handed, notes []string
+			lists := 0
 			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
 				require.Equal(t, spec.GetAnalysisSpecId(), in.GetAnalysisSpecId())
+				if lists++; lists == tt.listFails {
+					return nil, temporal.NewNonRetryableApplicationError("503 unavailable: down", "unavailable", nil)
+				}
 				out := &mcv1.AnalysisChatMessageList{}
 				for _, m := range messages {
 					if m.GetSeq() > in.GetAfter() {
@@ -83,7 +110,7 @@ func TestConverse(t *testing.T) {
 				return out, nil
 			})
 			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
-				notes = append(notes, in.GetText())
+				notes = append(notes, fmt.Sprint(in.GetInReplyTo(), ":", in.GetText()))
 				return &mcv1.AnalysisChatMessage{}, tt.replyErr
 			})
 			register(env, callModel, func(context.Context) error { return tt.failErr })
@@ -112,6 +139,9 @@ func TestConverse(t *testing.T) {
 				}
 			}, workflow.RegisterOptions{Name: AnswerPythonName})
 			Conversation{Name: ConversePythonName, Answerer: AnswerPythonName}.Register(env)
+			if tt.before {
+				env.OnGetVersion(replyKeyChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 
 			post := func(at time.Duration, m ...*mcv1.AnalysisChatMessage) {
 				env.RegisterDelayedCallback(func() {
@@ -209,7 +239,7 @@ func TestConverse_ContinuedRunAnswersWhatArrivedAsItContinued(t *testing.T) {
 		listErr    error
 		wantHanded []string
 	}{
-		{name: "success - a message after seen is handed on at once", wantHanded: []string{"answer-6:user:a:while you continued"}},
+		{name: "success - a message after seen is handed on at once", wantHanded: []string{"answer-6:user:a:[seq] 6\n\nwhile you continued"}},
 		{name: "success - a run from before the change waits for a signal", before: true},
 		{name: "error - a catch-up read that fails is logged, and nothing is posted", listErr: temporal.NewNonRetryableApplicationError("503 unavailable: down", "unavailable", nil)},
 	}
@@ -327,9 +357,9 @@ func TestConverse_MessageAboutAFinding(t *testing.T) {
 		wantContains []string
 		wantRead     int
 	}{
-		{name: "success - a message about a finding hands on its finding and values", about: about, wantText: "explain this", wantContains: []string{`"pool/estimate"`, `"1.25"`}, wantRead: 1},
-		{name: "success - a message about nothing hands on its text alone", wantText: "explain this"},
-		{name: "error - a read that fails hands the text on without the block", about: about, readErr: temporal.NewNonRetryableApplicationError("503 unavailable: down", "unavailable", nil), wantText: "explain this", wantRead: 1},
+		{name: "success - a message about a finding hands on its finding and values", about: about, wantText: "[seq] 1\n\nexplain this", wantContains: []string{`"pool/estimate"`, `"1.25"`}, wantRead: 1},
+		{name: "success - a message about nothing hands on its text alone", wantText: "[seq] 1\n\nexplain this"},
+		{name: "error - a read that fails hands the text on without the block", about: about, readErr: temporal.NewNonRetryableApplicationError("503 unavailable: down", "unavailable", nil), wantText: "[seq] 1\n\nexplain this", wantRead: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -504,9 +534,9 @@ func TestConverse_MessageAboutACell(t *testing.T) {
 
 			require.True(t, env.IsWorkflowCompleted())
 			require.Len(t, handed, 1)
-			require.True(t, strings.HasPrefix(handed[0], "explain this"))
+			require.True(t, strings.HasPrefix(handed[0], "[seq] 1\n\nexplain this"))
 			if tt.wantTextAlone {
-				require.Equal(t, "explain this", handed[0])
+				require.Equal(t, "[seq] 1\n\nexplain this", handed[0])
 			}
 			for _, w := range tt.wantContains {
 				require.Contains(t, handed[0], w)
@@ -550,7 +580,7 @@ func TestConverse_EndsWhenIdle(t *testing.T) {
 				m  *mcv1.AnalysisChatMessage
 			}{{time.Minute, member(1, "why RR?")}},
 			cancelAt:      3 * idleEnd,
-			wantHanded:    []string{"answer-1:why RR?"},
+			wantHanded:    []string{"answer-1:[seq] 1\n\nwhy RR?"},
 			wantEndAt:     time.Minute + idleEnd,
 			wantCancelled: 1,
 		},
@@ -561,7 +591,7 @@ func TestConverse_EndsWhenIdle(t *testing.T) {
 				m  *mcv1.AnalysisChatMessage
 			}{{time.Minute, member(1, "why RR?")}, {time.Minute + idleEnd - time.Second, member(2, "and OR?")}},
 			cancelAt:      4 * idleEnd,
-			wantHanded:    []string{"answer-1:why RR?", "answer-1:and OR?"},
+			wantHanded:    []string{"answer-1:[seq] 1\n\nwhy RR?", "answer-1:[seq] 2\n\nand OR?"},
 			wantEndAt:     time.Minute + 2*idleEnd - time.Second,
 			wantCancelled: 1,
 		},
@@ -573,7 +603,7 @@ func TestConverse_EndsWhenIdle(t *testing.T) {
 				m  *mcv1.AnalysisChatMessage
 			}{{time.Minute, member(3, "and OR?")}},
 			cancelAt:      3 * idleEnd,
-			wantHanded:    []string{"answer-3:and OR?"},
+			wantHanded:    []string{"answer-3:[seq] 3\n\nand OR?"},
 			wantEndAt:     time.Minute + idleEnd,
 			wantCancelled: 1,
 		},
@@ -585,7 +615,7 @@ func TestConverse_EndsWhenIdle(t *testing.T) {
 				m  *mcv1.AnalysisChatMessage
 			}{{time.Minute, member(1, "why RR?")}},
 			cancelAt:      2 * idleEnd,
-			wantHanded:    []string{"answer-1:why RR?"},
+			wantHanded:    []string{"answer-1:[seq] 1\n\nwhy RR?"},
 			wantCancelled: 1,
 		},
 	}
@@ -655,6 +685,57 @@ func TestConverse_EndsWhenIdle(t *testing.T) {
 			require.Equal(t, tt.wantHanded, handed)
 			require.Equal(t, tt.wantCancelled, cancelled)
 			require.Empty(t, notes)
+		})
+	}
+}
+
+func TestConverse_HandOffNote(t *testing.T) {
+	spec := &mcv1.AnalysisChatMessageListRequest{TopicId: "topic:bcg", AnalysisSpecId: "analysisspec:bcg"}
+	tests := []struct {
+		name string
+		// takes is how many messages the answerer takes before it completes.
+		takes     int
+		wantNotes []string
+	}{
+		{name: "error - a message not handed on is noted as its answer, and the answerer's end as the last handed", takes: 1, wantNotes: []string{"2:" + Note, "1:" + Note}},
+		{name: "error - an answerer handed nothing is noted on the newest message, and its end only logged", wantNotes: []string{"2:" + Note}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			// Seq 2's cell is read before it is handed on, so the answerer
+			// completes in between.
+			messages := &mcv1.AnalysisChatMessageList{Items: []*mcv1.AnalysisChatMessage{
+				{Seq: 1, Role: mcv1.AnalysisChatMessage_Member, UserId: "user:a", Text: "why RR?"},
+				{Seq: 2, Role: mcv1.AnalysisChatMessage_Member, UserId: "user:a", Text: "and this?", About: &mcv1.AnalysisChatMessage_About{Cell: &mcv1.AnalysisCell{RowId: "r", Field: "f"}}},
+			}}
+			var notes []string
+			register(env, ListMessagesName, func(context.Context, *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
+				return messages, nil
+			})
+			register(env, ReadCellName, func(context.Context, *mcv1.AnalysisSpecGetRequest, *mcv1.AnalysisCell) (*mcv1.Result, error) {
+				return &mcv1.Result{}, nil
+			})
+			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
+				notes = append(notes, fmt.Sprint(in.GetInReplyTo(), ":", in.GetText()))
+				return &mcv1.AnalysisChatMessage{}, nil
+			})
+			env.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ *mcv1.AnalysisChatMessageListRequest) error {
+				for range tt.takes {
+					workflow.GetSignalChannel(ctx, operant.MessageSignalName).Receive(ctx, nil)
+				}
+				return nil
+			}, workflow.RegisterOptions{Name: AnswerPythonName})
+			Conversation{Name: ConversePythonName, Answerer: AnswerPythonName}.Register(env)
+			env.RegisterDelayedCallback(func() {
+				env.SignalWorkflow(MessageSignalName, &mcv1.AnalysisChatMessageListRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetAnalysisSpecId()})
+			}, time.Minute)
+			env.RegisterDelayedCallback(env.CancelWorkflow, time.Hour)
+
+			env.ExecuteWorkflow(ConversePythonName, spec)
+
+			require.True(t, env.IsWorkflowCompleted())
+			require.Equal(t, tt.wantNotes, notes)
 		})
 	}
 }

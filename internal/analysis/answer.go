@@ -47,9 +47,8 @@ const (
 // about; any other ends the Operant.
 var replyInvalid = []string{"message_invalid", "stale_revision", "sandbox_changed", "invalid_content"}
 
-// posting runs Reply, which retries only a failure that proves nothing was
-// written: a reply posted twice is seen twice. Its timeout outlasts the API
-// client's, so a call that hangs fails in the activity, unretried.
+// posting runs Reply. Its timeout outlasts the API client's, so a call that
+// hangs fails in the activity.
 func posting(ctx workflow.Context) workflow.Context {
 	opts := workflow.GetActivityOptions(ctx)
 	opts.StartToCloseTimeout = 2 * time.Minute
@@ -78,6 +77,10 @@ const proposalLeftOutChange = "proposal-left-out"
 
 // answerAboutChange gates the reply's about.
 const answerAboutChange = "answer-about"
+
+// answerKeyChange gates holding the reply's inReplyTo to a member message no
+// Agent message answers.
+const answerKeyChange = "answer-reply-key"
 
 // bounded retries an activity a few times over about a minute.
 var bounded = &temporal.RetryPolicy{InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 30 * time.Second, MaximumAttempts: 5}
@@ -173,9 +176,9 @@ func newest(messages *mcv1.AnalysisChatMessageList) ([]byte, error) {
 // text, read here before the sandbox is released. An artifact the sandbox
 // does not hold or a reply cannot carry, and a reply Plan, measures,
 // planNamesLeftOut, stats-run or the API refuses as invalid, are feedback to
-// the agent. The reply posts at most once: Reply retries only a failure that
-// proves nothing was written, and any other failure, a retryable artifact read
-// among them, ends the Operant, and the session notes it.
+// the agent, and so is an inReplyTo naming no member message without an
+// answer. Any other failure, a retryable artifact read among them, ends the
+// Operant, and the session notes it.
 func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest, result *operant.Result[*mcv1.AnalysisChatMessageReplyRequest], sandbox *sandboxv1.Handle, sandboxName string) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
 	reply := proto.Clone(result.Output).(*mcv1.AnalysisChatMessageReplyRequest)
@@ -236,12 +239,25 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequ
 			}
 		}
 	}
+	var list *mcv1.AnalysisChatMessageList
+	if workflow.GetVersion(ctx, answerKeyChange, workflow.DefaultVersion, 1) == 1 {
+		var err error
+		if list, err = messages(ctx, charter); err != nil {
+			return ends(err)
+		}
+		if why := unanswered(list, reply.GetInReplyTo()); why != "" {
+			return feedback(why)
+		}
+	}
 	if workflow.GetVersion(ctx, answerAboutChange, workflow.DefaultVersion, 1) == 1 && proto.Size(reply.GetAbout()) == 0 {
-		about, err := unansweredAbout(ctx, charter)
+		var err error
+		if list == nil {
+			list, err = messages(ctx, charter)
+		}
 		if err != nil {
 			workflow.GetLogger(ctx).Error("about not read for the reply", "error", err)
 		}
-		reply.About = about
+		reply.About = unansweredAbout(list)
 	}
 	err := workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil)
 	var app *temporal.ApplicationError
@@ -254,15 +270,40 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequ
 	return ends(err)
 }
 
-// unansweredAbout is the about of the newest member message after the last
-// Agent reply that has one, nil when none does.
-func unansweredAbout(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessage_About, error) {
+// messages reads the whole conversation.
+func messages(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
 	var list *mcv1.AnalysisChatMessageList
 	req := &mcv1.AnalysisChatMessageListRequest{TopicId: charter.GetTopicId(), AnalysisSpecId: charter.GetAnalysisSpecId()}
-	if err := workflow.ExecuteActivity(ctx, ListMessagesName, req).Get(ctx, &list); err != nil {
-		return nil, err
+	err := workflow.ExecuteActivity(ctx, ListMessagesName, req).Get(ctx, &list)
+	return list, err
+}
+
+// unanswered is why seq is no member message of list that no Agent message
+// answers, "" when it is one.
+func unanswered(list *mcv1.AnalysisChatMessageList, seq uint32) string {
+	const set = "set inReplyTo to the seq of the newest member message the reply answers"
+	if seq == 0 {
+		return "inReplyTo is unset: " + set
 	}
+	member := false
+	for _, m := range list.GetItems() {
+		switch {
+		case m.GetRole() == mcv1.AnalysisChatMessage_Agent && m.GetInReplyTo() == seq:
+			return fmt.Sprintf("message %d already has a reply: answer one that has none, and %s", seq, set)
+		case m.GetRole() == mcv1.AnalysisChatMessage_Member && m.GetSeq() == seq:
+			member = true
+		}
+	}
+	if !member {
+		return fmt.Sprintf("inReplyTo %d names no member message: %s", seq, set)
+	}
+	return ""
+}
+
+// unansweredAbout is the about of the newest member message of list after the
+// last Agent reply that has one, nil when none does.
+func unansweredAbout(list *mcv1.AnalysisChatMessageList) *mcv1.AnalysisChatMessage_About {
 	var replied, seq uint32
 	var about *mcv1.AnalysisChatMessage_About
 	for _, m := range list.GetItems() {
@@ -274,9 +315,9 @@ func unansweredAbout(ctx workflow.Context, charter *mcv1.AnalysisChatMessageList
 		}
 	}
 	if seq < replied {
-		return nil, nil
+		return nil
 	}
-	return about, nil
+	return about
 }
 
 // checksProposals reports whether stats-run checks a proposal's plan in

@@ -115,6 +115,5 @@ func TestCallNeedsAToken(t *testing.T) {
 	c := &Client{BaseURL: s.URL, TokenFile: token(t, " \n"), HTTP: s.Client()}
 	err := c.Call(context.Background(), "GetAnalysis", &mcv1.AnalysisGetRequest{TopicId: "t", AnalysisId: "a"}, &mcv1.Analysis{})
 	require.ErrorContains(t, err, "is empty")
-	require.ErrorIs(t, err, ErrUnsent)
 	require.Empty(t, got.method)
 }

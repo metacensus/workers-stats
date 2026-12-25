@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"slices"
 
@@ -177,23 +176,42 @@ func (a *Activities) ListMessages(ctx context.Context, in *mcv1.AnalysisChatMess
 	return out, refused(a.API.Call(ctx, "ListAnalysisChatMessages", in, out))
 }
 
-// Reply posts the agent's message to a spec's conversation, at most once: a
-// reply posted twice is seen twice. Only a failure that proves nothing was
-// written retries; a refusal is non-retryable, typed by its code, and any
-// other failure non-retryable as Ambiguous. An activity timeout, a worker
-// killed mid-call, is the one failure it cannot see: Temporal retries it,
-// though the call may have written.
+// Reply posts the agent's message to a spec's conversation. Its inReplyTo
+// lets the API store one reply per member message, so any failure but a
+// refusal retries, and a 409 already_exists is the reply stored. A retry can
+// be refused for a reply that already landed, checked against a spec revised
+// since, so a retried refusal first looks for it.
 func (a *Activities) Reply(ctx context.Context, in *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
 	out := &mcv1.AnalysisChatMessage{}
 	err := a.API.Call(ctx, "ReplyAnalysisChatMessage", in, out)
-	if err == nil || unwritten(err) {
-		return out, err
+	var e *api.Error
+	if err == nil || errors.As(err, &e) && e.Code == "already_exists" {
+		return out, nil
 	}
 	var app *temporal.ApplicationError
-	if errors.As(refused(err), &app) {
-		return out, app
+	if !errors.As(refused(err), &app) {
+		return out, err
 	}
-	return out, temporal.NewNonRetryableApplicationError(err.Error(), "Ambiguous", nil)
+	if activity.GetInfo(ctx).Attempt > 1 && in.GetInReplyTo() > 0 {
+		if landed := a.landed(ctx, in); landed != nil {
+			return landed, nil
+		}
+	}
+	return out, app
+}
+
+// landed is the agent's reply to the message in names, nil when none is read.
+func (a *Activities) landed(ctx context.Context, in *mcv1.AnalysisChatMessageReplyRequest) *mcv1.AnalysisChatMessage {
+	list, err := a.ListMessages(ctx, &mcv1.AnalysisChatMessageListRequest{TopicId: in.GetTopicId(), AnalysisSpecId: in.GetAnalysisSpecId()})
+	if err != nil {
+		return nil
+	}
+	for _, m := range list.GetItems() {
+		if m.GetRole() == mcv1.AnalysisChatMessage_Agent && m.GetInReplyTo() == in.GetInReplyTo() {
+			return m
+		}
+	}
+	return nil
 }
 
 // refused makes a refusal non-retryable, typed by its code; a timeout, a
@@ -205,18 +223,6 @@ func refused(err error) error {
 		return temporal.NewNonRetryableApplicationError(e.Error(), e.Code, nil)
 	}
 	return err
-}
-
-// unwritten reports whether err proves the API wrote nothing: a request never
-// sent, a connection never made, a 401 or a rate limit. A 503 unavailable
-// does not: it covers a commit whose outcome is unknown.
-func unwritten(err error) bool {
-	var e *api.Error
-	if errors.As(err, &e) {
-		return e.Status == http.StatusUnauthorized || e.Status == http.StatusTooManyRequests
-	}
-	var op *net.OpError
-	return errors.Is(err, api.ErrUnsent) || errors.As(err, &op) && op.Op == "dial"
 }
 
 // ReadTranscript answers MessagesFile's bytes: the newest of the
