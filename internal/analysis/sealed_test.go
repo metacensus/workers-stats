@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -17,20 +18,24 @@ import (
 
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
 
 func TestFailUnsealed(t *testing.T) {
 	tests := []struct {
-		name     string
-		err      error
-		wantType string
-		wantFail string
-		wantLog  string
-		// unversioned pins spendLimitChange at DefaultVersion.
-		unversioned bool
-		// unread wants spendLimitChange never read.
+		name string
+		err  error
+		// readErr is what a ReadAnalysis the run makes fails with, ending the run.
+		readErr      error
+		wantType     string
+		wantFail     string
+		wantLog      string
+		wantCategory string
+		// unversioned is the marker pinned at DefaultVersion.
+		unversioned string
+		// unread wants spendLimitChange and analyzerRefusedChange never read.
 		unread bool
 	}{
 		{
@@ -84,10 +89,42 @@ func TestFailUnsealed(t *testing.T) {
 			name:        "error - a spent budget before spend-limit-fails ends the run as it was",
 			err:         temporal.NewNonRetryableApplicationError("spend limit reached", "SpendLimit", nil),
 			wantType:    "SpendLimit",
-			unversioned: true,
+			unversioned: spendLimitChange,
 		},
 		{
-			name:     "error - another error fails as it was without reading spend-limit-fails",
+			name:         "error - a run ended on a refusal posts it Failed with the refused reason",
+			err:          temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil, agent.Refusal{Category: "cyber"}),
+			wantType:     "AnalysisFailed",
+			wantFail:     refusedWhy,
+			wantLog:      "model refused: x",
+			wantCategory: "cyber",
+		},
+		{
+			name:        "error - a refusal before analyzer-refused-fails ends the run as it was",
+			err:         temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil, agent.Refusal{Category: "cyber"}),
+			wantType:    "Refusal",
+			unversioned: analyzerRefusedChange,
+		},
+		{
+			name:     "error - a rejected request fails as it was without reading a marker",
+			err:      temporal.NewNonRetryableApplicationError("model rejected the request", "Rejected", nil),
+			wantType: "Rejected",
+			unread:   true,
+		},
+		{
+			name:     "error - an analysis already posted Failed is not posted again",
+			err:      temporal.NewNonRetryableApplicationError(notTheSpec, "AnalysisFailed", nil),
+			wantType: "AnalysisFailed",
+			unread:   true,
+		},
+		{
+			name:     "error - a Prepare read out of retries fails as it was without reading a marker",
+			readErr:  temporal.NewApplicationError("hq unavailable", "Unavailable"),
+			wantType: "Unavailable",
+			unread:   true,
+		},
+		{
+			name:     "error - another error fails as it was without reading a marker",
 			err:      temporal.NewNonRetryableApplicationError("sandbox lease timed out", "SandboxLeaseTimeout", nil),
 			wantType: "SandboxLeaseTimeout",
 			unread:   true,
@@ -107,15 +144,26 @@ func TestFailUnsealed(t *testing.T) {
 				posted = append(posted, in)
 				return &mcv1.Analysis{}, nil
 			})
-			sealed{env}.RegisterWorkflowWithOptions(func(workflow.Context, converter.RawValue, *operantv1.Resume, *operantv1.Origin) (*operantv1.Result, error) {
+			if tt.readErr != nil {
+				register(env, ReadAnalysisName, func(context.Context, *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
+					return nil, tt.readErr
+				})
+			}
+			sealed{env}.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ converter.RawValue, _ *operantv1.Resume, _ *operantv1.Origin) (*operantv1.Result, error) {
+				if tt.readErr != nil {
+					ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
+					return nil, workflow.ExecuteActivity(ctx, ReadAnalysisName, charter).Get(ctx, nil)
+				}
 				return nil, tt.err
 			}, workflow.RegisterOptions{Name: AnalyzePythonName})
-			if tt.unversioned {
-				env.OnGetVersion(spendLimitChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			if tt.unversioned != "" {
+				env.OnGetVersion(tt.unversioned, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
 			read := 0
 			if tt.unread {
-				env.OnGetVersion(spendLimitChange, workflow.DefaultVersion, 1).Run(func(mock.Arguments) { read++ }).Return(workflow.Version(1))
+				for _, marker := range []string{spendLimitChange, analyzerRefusedChange} {
+					env.OnGetVersion(marker, workflow.DefaultVersion, 1).Run(func(mock.Arguments) { read++ }).Return(workflow.Version(1))
+				}
 			}
 			payload, err := converter.GetDefaultDataConverter().ToPayload(charter)
 			require.NoError(t, err)
@@ -124,7 +172,10 @@ func TestFailUnsealed(t *testing.T) {
 			err = env.GetWorkflowError()
 
 			requireFault(t, logged.String(), tt.wantLog, "")
-			require.Zero(t, read, "spend-limit-fails read")
+			require.Zero(t, read, "a marker read")
+			if tt.wantCategory != "" {
+				require.Contains(t, logged.String(), `"refusalCategory":"`+tt.wantCategory+`"`)
+			}
 			if tt.wantType == "" {
 				require.NoError(t, err)
 				require.Empty(t, posted)
