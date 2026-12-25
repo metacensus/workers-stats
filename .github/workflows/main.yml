@@ -70,11 +70,18 @@ jobs:
         with:
           persist-credentials: false
 
+      # A directory's checkout time is part of what a COPY of it hashes to, so a
+      # fixed one lets the cached layers hit, as in ci.yml.
+      - run: find . -path ./.git -prune -o -exec touch -h -d 2000-01-01 {} +
+
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # One platform, the nodes', and no attestations: the archive holds a
       # single manifest rather than an index, so the repository's untagged-image
       # expiry cannot remove a platform an index still references.
+      # Layers are cached under the per-kind scope ci.yml's image jobs use, so a
+      # run on main warms the cache pull requests read. The weekly run skips
+      # reading it for its build, then writes the fresh layers back.
       - name: Build an OCI archive
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -84,6 +91,8 @@ jobs:
           platforms: linux/arm64
           provenance: false
           no-cache: ${{ github.event_name == 'schedule' }}
+          cache-from: type=gha,scope=${{ matrix.kind }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.kind }}
           outputs: type=oci,dest=${{ runner.temp }}/image.tar,name=${{ env.IMAGE }}
 
       - name: Test the archive's image
