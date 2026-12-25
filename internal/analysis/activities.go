@@ -52,12 +52,12 @@ func (a *Activities) Register(w worker.ActivityRegistry) {
 
 func (a *Activities) ReadAnalysis(ctx context.Context, in *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
 	out := &mcv1.Analysis{}
-	return out, refused(a.API.Call(ctx, "GetAnalysis", in, out))
+	return out, Refused(a.API.Call(ctx, "GetAnalysis", in, out))
 }
 
 func (a *Activities) ReadSpec(ctx context.Context, in *mcv1.AnalysisSpecGetRequest) (*mcv1.AnalysisSpec, error) {
 	spec := &mcv1.AnalysisSpec{}
-	return spec, refused(a.API.Call(ctx, "GetAnalysisSpec", in, spec))
+	return spec, Refused(a.API.Call(ctx, "GetAnalysisSpec", in, spec))
 }
 
 // ReadCell is the row of the run the spec selects that a cell names, with
@@ -74,7 +74,7 @@ func (a *Activities) ReadCell(ctx context.Context, in *mcv1.AnalysisSpecGetReque
 	}
 	list := &mcv1.ResultList{}
 	if err := a.API.Call(ctx, "ListResults", &mcv1.ResultListRequest{TopicId: in.GetTopicId(), RunId: sel.GetRunId()}, list); err != nil {
-		return nil, refused(err)
+		return nil, Refused(err)
 	}
 	activity.RecordHeartbeat(ctx)
 	named := map[string]bool{}
@@ -96,7 +96,7 @@ func (a *Activities) ReadCell(ctx context.Context, in *mcv1.AnalysisSpecGetReque
 	for _, id := range slices.Concat(first, rest) {
 		result := &mcv1.Result{}
 		if err := a.API.Call(ctx, "GetResult", &mcv1.ResultGetRequest{TopicId: in.GetTopicId(), RunId: sel.GetRunId(), ResultId: id}, result); err != nil {
-			return nil, refused(err)
+			return nil, Refused(err)
 		}
 		activity.RecordHeartbeat(ctx)
 		for _, row := range result.GetRows() {
@@ -167,13 +167,13 @@ func misread(format string, args ...any) error {
 
 func (a *Activities) PostAnalysis(ctx context.Context, in *mcv1.AnalysisUpdateRequest) (*mcv1.Analysis, error) {
 	out := &mcv1.Analysis{}
-	return out, refused(a.API.Call(ctx, "UpdateAnalysis", in, out))
+	return out, Refused(a.API.Call(ctx, "UpdateAnalysis", in, out))
 }
 
 // ListMessages reads a spec's conversation after in.after, oldest first.
 func (a *Activities) ListMessages(ctx context.Context, in *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
 	out := &mcv1.AnalysisChatMessageList{}
-	return out, refused(a.API.Call(ctx, "ListAnalysisChatMessages", in, out))
+	return out, Refused(a.API.Call(ctx, "ListAnalysisChatMessages", in, out))
 }
 
 // Reply posts the agent's message to a spec's conversation. Its inReplyTo
@@ -189,7 +189,7 @@ func (a *Activities) Reply(ctx context.Context, in *mcv1.AnalysisChatMessageRepl
 		return out, nil
 	}
 	var app *temporal.ApplicationError
-	if !errors.As(refused(err), &app) {
+	if !errors.As(Refused(err), &app) {
 		return out, err
 	}
 	if activity.GetInfo(ctx).Attempt > 1 && in.GetInReplyTo() > 0 {
@@ -215,9 +215,9 @@ func (a *Activities) landed(ctx context.Context, in *mcv1.AnalysisChatMessageRep
 	return nil
 }
 
-// refused makes a refusal non-retryable, typed by its code; a timeout, a
+// Refused makes a refusal non-retryable, typed by its code; a timeout, a
 // rate limit, a 401 while the token file rotates, and any other error retry.
-func refused(err error) error {
+func Refused(err error) error {
 	var e *api.Error
 	if errors.As(err, &e) && e.Status >= http.StatusBadRequest && e.Status < http.StatusInternalServerError &&
 		e.Status != http.StatusRequestTimeout && e.Status != http.StatusTooManyRequests && e.Status != http.StatusUnauthorized {

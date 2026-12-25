@@ -51,7 +51,7 @@ func TestPrepareAnswer(t *testing.T) {
 				return &mcv1.AnalysisSpec{Id: in.GetAnalysisSpecId(), Revision: 4}, nil
 			})
 			list := &mcv1.AnalysisChatMessageList{Items: []*mcv1.AnalysisChatMessage{{Seq: 1, Text: "why RR?"}}}
-			transcript, err := pretty(list)
+			transcript, err := Pretty(list)
 			require.NoError(t, err)
 			var read []string
 			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {

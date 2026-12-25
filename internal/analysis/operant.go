@@ -86,6 +86,6 @@ func afterOrFault(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result
 		return after(ctx, charter, result, sandbox)
 	}
 	ctx, _ = workflow.NewDisconnectedContext(ctx)
-	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
 	return fault(ctx, charter, result.Quit)
 }

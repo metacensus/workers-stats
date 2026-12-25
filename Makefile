@@ -67,7 +67,7 @@ endif
 build:
 	docker build --platform linux/arm64 $(BUILD) -t $(IMAGE) .
 
-## test-image — check IMAGE with the network off: a sandbox's toolchain, or the worker's startup (KIND=python|r|operant; needs Docker)
+## test-image — check IMAGE with the network off: a sandbox's toolchain, or each worker's startup (KIND=python|r|operant; needs Docker)
 test-image:
 	scripts/test-image.sh $(IMAGE) $(KIND)
 

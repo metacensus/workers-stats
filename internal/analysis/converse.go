@@ -302,9 +302,9 @@ func (s *session) ended(ctx workflow.Context, err error) {
 // regardless.
 func (s *session) note(ctx workflow.Context, seq uint32, what string, err error) {
 	text, category := Note, ""
-	if spent(err) {
+	if Spent(err) {
 		text = SpentNote
-	} else if c, ok := refusal(err); ok {
+	} else if c, ok := Refusal(err); ok {
 		text, category = RefusedNote, c
 	}
 	workflow.GetLogger(ctx).Error(what, "error", err, "refusalCategory", category)
@@ -315,15 +315,15 @@ func (s *session) note(ctx workflow.Context, seq uint32, what string, err error)
 		}
 		reply.InReplyTo = seq
 	}
-	if err := workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil); err != nil {
+	if err := workflow.ExecuteActivity(Posting(ctx), ReplyName, reply).Get(ctx, nil); err != nil {
 		workflow.GetLogger(ctx).Error("failure note not posted", "error", err)
 	}
 }
 
-// refusal reports whether err is the model's refusal, and its category:
+// Refusal reports whether err is the model's refusal, and its category:
 // empty when the response names none or the refusal predates the library
 // carrying it.
-func refusal(err error) (string, bool) {
+func Refusal(err error) (string, bool) {
 	var app *temporal.ApplicationError
 	if !errors.As(err, &app) || app.Type() != "Refusal" {
 		return "", false
@@ -338,8 +338,8 @@ func refusal(err error) (string, bool) {
 // reached; the library exports no name for it, so it is matched by its type.
 const spendLimit = "SpendLimit"
 
-// spent reports whether err is the agent's spent budget.
-func spent(err error) bool {
+// Spent reports whether err is the agent's spent budget.
+func Spent(err error) bool {
 	var app *temporal.ApplicationError
 	return errors.As(err, &app) && app.Type() == spendLimit
 }
