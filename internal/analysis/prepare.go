@@ -35,6 +35,9 @@ const (
 
 	// spentWhy is what a member reads of an analysis the agent's spent budget stopped.
 	spentWhy = "the stats agent's budget is spent for now. Start the analysis again later"
+
+	// refusedWhy is what a member reads of an analysis whose findings the model declined to write.
+	refusedWhy = "the model declined to write this analysis's findings. Rewording the spec's question or plan may help; starting it again as it is will not"
 )
 
 // specFaults is the types of ReadRows' refusals a change to the spec fixes,

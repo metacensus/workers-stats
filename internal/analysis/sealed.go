@@ -20,6 +20,9 @@ import (
 // spendLimitChange gates failing an Analysis the agent's spent budget stopped.
 const spendLimitChange = "spend-limit-fails"
 
+// analyzerRefusedChange gates failing an Analysis whose findings the model declined to write.
+const analyzerRefusedChange = "analyzer-refused-fails"
+
 // A lease denial ends the Operant before Prepare, which no hook sees.
 func RegisterAnalyzer(w worker.WorkflowRegistry, name, sandbox string, kind mcv1.AnalysisSandbox_Kind) {
 	operant.Register(sealed{w}, Analyzer(name, sandbox, kind))
@@ -34,8 +37,26 @@ func (s sealed) RegisterWorkflowWithOptions(w any, options workflow.RegisterOpti
 	}
 	s.WorkflowRegistry.RegisterWorkflowWithOptions(func(ctx workflow.Context, charter converter.RawValue, resume *operantv1.Resume, origin *operantv1.Origin) (*operantv1.Result, error) {
 		result, err := run(ctx, charter, resume, origin)
-		return result, failUnsealed(ctx, charter, failSpent(ctx, charter, err))
+		return result, failUnsealed(ctx, charter, failSpent(ctx, charter, failRefused(ctx, charter, err)))
 	}, options)
+}
+
+// failRefused posts the Analysis Failed with refusedWhy when the model
+// refused a turn, logging the cause; the post runs disconnected so a
+// cancellation cannot drop it.
+func failRefused(ctx workflow.Context, raw converter.RawValue, err error) error {
+	category, ok := refusal(err)
+	if !ok || workflow.GetVersion(ctx, analyzerRefusedChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		return err
+	}
+	var charter *mcv1.AnalysisGetRequest
+	if converter.GetDefaultDataConverter().FromPayload(raw.Payload(), &charter) != nil {
+		return err
+	}
+	workflow.GetLogger(ctx).Error("analysis stopped by the model's refusal", "analysisId", charter.GetAnalysisId(), "detail", err.Error(), "refusalCategory", category)
+	ctx, _ = workflow.NewDisconnectedContext(ctx)
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
+	return fail(ctx, charter, refusedWhy)
 }
 
 // failSpent posts the Analysis Failed with spentWhy when the agent's spent
