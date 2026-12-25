@@ -58,6 +58,9 @@ const (
 	explainCellChange = "explain-cell"
 	// idleEndChange gates the session's ending when idle.
 	idleEndChange = "idle-end"
+	// replyKeyChange gates handing each message on with its seq, and keying
+	// a failure note to the member message it answers.
+	replyKeyChange = "reply-key"
 )
 
 // Conversation is a ConverseSpec workflow, which hands each new member
@@ -81,6 +84,8 @@ type session struct {
 	// left unhanded, and a run that continues as new notes an answer it
 	// cancels.
 	noting bool
+	// keyed is replyKeyChange's.
+	keyed bool
 }
 
 func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisChatMessageListRequest) error {
@@ -90,6 +95,7 @@ func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisChatMessageLi
 	})
 	s := &session{Conversation: c, spec: spec, seen: spec.GetAfter()}
 	s.noting = workflow.GetVersion(ctx, noteDroppedChange, workflow.DefaultVersion, 1) == 1
+	s.keyed = workflow.GetVersion(ctx, replyKeyChange, workflow.DefaultVersion, 1) == 1
 	ending := workflow.GetVersion(ctx, idleEndChange, workflow.DefaultVersion, 1) == 1
 	// A continued run answers any message signalled while the last drained;
 	// a read that fails here is only logged, since no one may be waiting.
@@ -147,7 +153,7 @@ func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisChatMessageLi
 func (s *session) answer(ctx workflow.Context, after uint32) {
 	fresh, err := s.fresh(ctx, after)
 	if err != nil {
-		s.note(ctx, "conversation not read", err)
+		s.note(ctx, s.seen, "conversation not read", err)
 		return
 	}
 	s.hand(ctx, fresh)
@@ -171,21 +177,27 @@ func (s *session) fresh(ctx workflow.Context, after uint32) ([]*mcv1.AnalysisCha
 	return fresh, nil
 }
 
-// hand hands the answerer fresh, starting one if none runs.
+// hand hands the answerer fresh, starting one if none runs. A failure is
+// noted as the answer to the newest of fresh, which no answerer was handed.
 func (s *session) hand(ctx workflow.Context, fresh []*mcv1.AnalysisChatMessage) {
 	if len(fresh) == 0 {
 		return
 	}
+	newest := fresh[len(fresh)-1].GetSeq()
 	if s.answerer == nil {
 		if err := s.start(ctx, fresh[0].GetSeq()); err != nil {
-			s.note(ctx, "answerer not started", err)
+			s.note(ctx, newest, "answerer not started", err)
 			return
 		}
 	}
 	for _, m := range fresh {
-		in := &operantv1.MessageInput{From: m.GetUserId(), Text: m.GetText() + s.explain(ctx, m.GetAbout())}
+		text := m.GetText()
+		if s.keyed {
+			text = fmt.Sprintf("[seq] %d\n\n%s", m.GetSeq(), text)
+		}
+		in := &operantv1.MessageInput{From: m.GetUserId(), Text: text + s.explain(ctx, m.GetAbout())}
 		if err := s.answerer.SignalChildWorkflow(ctx, operant.MessageSignalName, in).Get(ctx, nil); err != nil {
-			s.note(ctx, "message not handed on", err)
+			s.note(ctx, newest, "message not handed on", err)
 			return
 		}
 		s.seen = m.GetSeq()
@@ -276,18 +288,26 @@ func (s *session) ended(ctx workflow.Context, err error) {
 	if err == nil {
 		err = errors.New("it ended")
 	}
-	s.note(ctx, "answerer ended", err)
+	s.note(ctx, s.seen, "answerer ended", err)
 }
 
-// note logs what went wrong and replies with the member's view of it, at
-// most once; the conversation goes on regardless.
-func (s *session) note(ctx workflow.Context, what string, err error) {
+// note logs what went wrong and replies with the member's view of it as the
+// answer to member message seq, which a real answer already holding it
+// leaves unposted; with no seq it is only logged. The conversation goes on
+// regardless.
+func (s *session) note(ctx workflow.Context, seq uint32, what string, err error) {
 	text, category := Note, ""
 	if c, ok := refusal(err); ok {
 		text, category = RefusedNote, c
 	}
 	workflow.GetLogger(ctx).Error(what, "error", err, "refusalCategory", category)
 	reply := &mcv1.AnalysisChatMessageReplyRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), Text: text}
+	if s.keyed {
+		if seq == 0 {
+			return
+		}
+		reply.InReplyTo = seq
+	}
 	if err := workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil); err != nil {
 		workflow.GetLogger(ctx).Error("failure note not posted", "error", err)
 	}
@@ -319,7 +339,7 @@ func (s *session) drained(ctx workflow.Context, waited time.Duration) bool {
 	if waited < replyWait {
 		return false
 	}
-	s.note(ctx, "answer cancelled by continue-as-new", fmt.Errorf("no reply in %v", replyWait))
+	s.note(ctx, s.seen, "answer cancelled by continue-as-new", fmt.Errorf("no reply in %v", replyWait))
 	return true
 }
 

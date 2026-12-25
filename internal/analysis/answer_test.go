@@ -358,11 +358,11 @@ func TestAfterAnswer(t *testing.T) {
 			wantPosts: 1,
 		},
 		{
-			name:      "error - a reply that fails posts once and ends the Operant",
+			name:      "error - a reply that fails past its retries ends the Operant",
 			text:      "x",
-			replyErr:  temporal.NewNonRetryableApplicationError("connection reset", "Ambiguous", nil),
+			replyErr:  errors.New("connection reset"),
 			wantEnds:  "connection reset",
-			wantPosts: 1,
+			wantPosts: 5,
 		},
 	}
 	for _, tt := range tests {
@@ -374,7 +374,7 @@ func TestAfterAnswer(t *testing.T) {
 				return &mcv1.AnalysisChatMessage{}, tt.replyErr
 			})
 			register(env, ListMessagesName, func(context.Context, *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
-				return &mcv1.AnalysisChatMessageList{}, nil
+				return &mcv1.AnalysisChatMessageList{Items: []*mcv1.AnalysisChatMessage{{Seq: 1, Role: mcv1.AnalysisChatMessage_Member}}}, nil
 			})
 			register(env, sandboxv1.GetFileActivityName, func(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
 				data, ok := tt.artifacts[in.GetPath()]
@@ -393,7 +393,7 @@ func TestAfterAnswer(t *testing.T) {
 			if tt.missing != "" {
 				paths = append(paths, tt.missing)
 			}
-			result := &operant.Result[*mcv1.AnalysisChatMessageReplyRequest]{Output: &mcv1.AnalysisChatMessageReplyRequest{TopicId: "other", Text: tt.text, About: tt.about, Proposal: tt.proposal}, Artifacts: paths}
+			result := &operant.Result[*mcv1.AnalysisChatMessageReplyRequest]{Output: &mcv1.AnalysisChatMessageReplyRequest{TopicId: "other", Text: tt.text, About: tt.about, Proposal: tt.proposal, InReplyTo: 1}, Artifacts: paths}
 
 			var checked []byte
 			register(env, sandboxv1.PutFileActivityName, func(_ context.Context, in *sandboxv1.PutFileInput) (*sandboxv1.PutFileResult, error) {
@@ -481,6 +481,9 @@ func TestAnswerer_EachSandboxIsToldOfStatsRun(t *testing.T) {
 	require.Contains(t, Answerer(AnswerRName, RSandbox).Agent.Prompt.Fixed, "stats-run --calls")
 }
 
+// TestAfterAnswer_About replays runs from before answerKeyChange, which read
+// the conversation for the about alone; TestAfterAnswer_Key holds the about
+// read with the key.
 func TestAfterAnswer_About(t *testing.T) {
 	asked := &mcv1.AnalysisChatMessage_About{AnalysisId: "analysis:1", Step: "s2", Ref: "s2/estimate"}
 	own := &mcv1.AnalysisChatMessage_About{AnalysisId: "analysis:2"}
@@ -520,6 +523,7 @@ func TestAfterAnswer_About(t *testing.T) {
 				listed = true
 				return &mcv1.AnalysisChatMessageList{Items: tt.messages}, tt.listErr
 			})
+			env.OnGetVersion(answerKeyChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			if tt.before {
 				env.OnGetVersion(answerAboutChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
@@ -535,6 +539,75 @@ func TestAfterAnswer_About(t *testing.T) {
 				return
 			}
 			require.True(t, proto.Equal(tt.want, posted[0].GetAbout()), "about %v", posted[0].GetAbout())
+		})
+	}
+}
+
+func TestAfterAnswer_Key(t *testing.T) {
+	asked := &mcv1.AnalysisChatMessage_About{AnalysisId: "analysis:1"}
+	messages := []*mcv1.AnalysisChatMessage{
+		{Seq: 1, Role: mcv1.AnalysisChatMessage_Member},
+		{Seq: 2, Role: mcv1.AnalysisChatMessage_Agent, InReplyTo: 1},
+		{Seq: 3, Role: mcv1.AnalysisChatMessage_Member, About: asked},
+	}
+	tests := []struct {
+		name      string
+		inReplyTo uint32
+		// before replays a run from before answerKeyChange.
+		before       bool
+		listErr      error
+		wantFeedback string
+		wantEnds     string
+		wantAbout    *mcv1.AnalysisChatMessage_About
+	}{
+		{name: "success - a reply naming an unanswered member message posts, its about from the same read", inReplyTo: 3, wantAbout: asked},
+		{name: "success - a run from before answerKeyChange posts an unset inReplyTo", before: true, wantAbout: asked},
+		{name: "error - an unset inReplyTo is feedback", wantFeedback: "inReplyTo is unset"},
+		{name: "error - an inReplyTo naming an Agent message is feedback", inReplyTo: 2, wantFeedback: "inReplyTo 2 names no member message"},
+		{name: "error - an inReplyTo naming no message is feedback", inReplyTo: 9, wantFeedback: "inReplyTo 9 names no member message"},
+		{name: "error - an inReplyTo naming an answered member message is feedback", inReplyTo: 1, wantFeedback: "message 1 already has a reply"},
+		{name: "error - a conversation that cannot be read ends the Operant", inReplyTo: 3, listErr: errors.New("down"), wantEnds: "down"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			var posted []*mcv1.AnalysisChatMessageReplyRequest
+			lists := 0
+			register(env, ReplyName, func(_ context.Context, in *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
+				posted = append(posted, in)
+				return &mcv1.AnalysisChatMessage{}, nil
+			})
+			register(env, ListMessagesName, func(context.Context, *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
+				lists++
+				return &mcv1.AnalysisChatMessageList{Items: messages}, tt.listErr
+			})
+			if tt.before {
+				env.OnGetVersion(answerKeyChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			result := &operant.Result[*mcv1.AnalysisChatMessageReplyRequest]{Output: &mcv1.AnalysisChatMessageReplyRequest{Text: "x", InReplyTo: tt.inReplyTo}}
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				return afterAnswer(ctx, conversation, result, nil, PythonSandbox)
+			})
+			err := env.GetWorkflowError()
+
+			var app *temporal.ApplicationError
+			switch {
+			case tt.wantFeedback != "":
+				require.ErrorAs(t, err, &app)
+				require.Equal(t, "FindingsRefused", app.Type())
+				require.Contains(t, app.Message(), tt.wantFeedback)
+				require.Empty(t, posted)
+			case tt.wantEnds != "":
+				require.ErrorContains(t, err, tt.wantEnds)
+				require.False(t, errors.As(err, &app) && app.Type() == "FindingsRefused")
+				require.Empty(t, posted)
+			default:
+				require.NoError(t, err)
+				require.Len(t, posted, 1)
+				require.Equal(t, tt.inReplyTo, posted[0].GetInReplyTo())
+				require.True(t, proto.Equal(tt.wantAbout, posted[0].GetAbout()), "about %v", posted[0].GetAbout())
+				require.Equal(t, 1, lists)
+			}
 		})
 	}
 }

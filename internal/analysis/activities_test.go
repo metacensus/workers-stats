@@ -182,31 +182,70 @@ func TestReply(t *testing.T) {
 		// answers 200.
 		statuses []int
 		code     string
+		// codes, when set, are each status's code in place of code.
+		codes []string
+		// listed is the conversation a retried refusal reads.
+		listed []*mcv1.AnalysisChatMessage
 		// down closes the server first, so no connection is made; noToken
 		// leaves the token file unwritten, so no request is sent.
 		down      bool
 		noToken   bool
 		wantCalls int
+		wantLists int
 		wantErr   string
 	}{
 		{name: "success - posted", wantCalls: 1},
 		{name: "success - a rate limit retries", statuses: []int{http.StatusTooManyRequests}, code: "rate_limited", wantCalls: 2},
 		{name: "success - a 401 while the token file rotates retries", statuses: []int{http.StatusUnauthorized}, code: "unauthenticated", wantCalls: 2},
-		{name: "error - a refusal ends unretried, typed by its code", statuses: []int{http.StatusConflict}, code: "stale_revision", wantCalls: 1, wantErr: "stale_revision"},
-		{name: "error - a server error may have written, and ends unretried", statuses: []int{http.StatusBadGateway}, wantCalls: 1, wantErr: "Ambiguous"},
-		{name: "error - a timeout may have written, and ends unretried", statuses: []int{http.StatusRequestTimeout}, wantCalls: 1, wantErr: "Ambiguous"},
-		{name: "error - a 503 unavailable may have committed, and ends unretried", statuses: []int{http.StatusServiceUnavailable}, code: "unavailable", wantCalls: 1, wantErr: "Ambiguous"},
+		{name: "success - a 409 already_exists is the reply stored", statuses: []int{http.StatusConflict}, code: "already_exists", wantCalls: 1},
+		{name: "success - a server error retries", statuses: []int{http.StatusBadGateway}, wantCalls: 2},
+		{name: "success - a timeout retries", statuses: []int{http.StatusRequestTimeout}, wantCalls: 2},
+		{name: "success - a 503 unavailable retries, and its commit answers 409 already_exists", statuses: []int{http.StatusServiceUnavailable, http.StatusConflict}, codes: []string{"unavailable", "already_exists"}, wantCalls: 2},
+		{
+			name:     "success - a retried refusal of a reply that landed is done",
+			statuses: []int{http.StatusServiceUnavailable, http.StatusUnprocessableEntity}, codes: []string{"unavailable", "invalid_content"},
+			listed:    []*mcv1.AnalysisChatMessage{{Seq: 4, Role: mcv1.AnalysisChatMessage_Member}, {Seq: 5, Role: mcv1.AnalysisChatMessage_Agent, InReplyTo: 4}},
+			wantCalls: 2, wantLists: 1,
+		},
+		{
+			name:     "error - a retried refusal stands when no Agent message answers the same message",
+			statuses: []int{http.StatusServiceUnavailable, http.StatusUnprocessableEntity}, codes: []string{"unavailable", "invalid_content"},
+			listed:    []*mcv1.AnalysisChatMessage{{Seq: 4, Role: mcv1.AnalysisChatMessage_Member}, {Seq: 5, Role: mcv1.AnalysisChatMessage_Member, InReplyTo: 4}, {Seq: 6, Role: mcv1.AnalysisChatMessage_Agent, InReplyTo: 3}},
+			wantCalls: 2, wantLists: 1, wantErr: "invalid_content",
+		},
+		{name: "error - a 409 stale_revision ends unretried, typed by its code", statuses: []int{http.StatusConflict}, code: "stale_revision", wantCalls: 1, wantErr: "stale_revision"},
+		{name: "error - a 422 ends unretried, typed by its code, the conversation unread", statuses: []int{http.StatusUnprocessableEntity}, code: "invalid_content", wantCalls: 1, wantErr: "invalid_content"},
 		{name: "error - a request never sent retries until the policy ends it", noToken: true, wantErr: "not sent"},
 		{name: "error - a connection never made retries until the policy ends it", down: true, wantErr: "dial"},
+		{name: "error - an unclear transport failure retries until the policy ends it", statuses: []int{0, 0, 0, 0, 0}, wantCalls: 5, wantErr: "EOF"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			calls := 0
-			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls, lists := 0, 0
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					lists++
+					data, err := protojson.Marshal(&mcv1.AnalysisChatMessageList{Items: tt.listed})
+					require.NoError(t, err)
+					_, _ = w.Write(data)
+					return
+				}
 				calls++
 				if calls <= len(tt.statuses) {
-					w.WriteHeader(tt.statuses[calls-1])
-					_, _ = w.Write([]byte(`{"error": "no", "code": "` + tt.code + `"}`))
+					status := tt.statuses[calls-1]
+					if status == 0 {
+						// The connection drops with no answer.
+						conn, _, err := w.(http.Hijacker).Hijack()
+						require.NoError(t, err)
+						_ = conn.Close()
+						return
+					}
+					code := tt.code
+					if tt.codes != nil {
+						code = tt.codes[calls-1]
+					}
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte(`{"error": "no", "code": "` + code + `"}`))
 					return
 				}
 				_, _ = w.Write([]byte(`{}`))
@@ -226,20 +265,20 @@ func TestReply(t *testing.T) {
 
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
-				reply := &mcv1.AnalysisChatMessageReplyRequest{TopicId: "t", AnalysisSpecId: "s", Text: "x"}
+				reply := &mcv1.AnalysisChatMessageReplyRequest{TopicId: "t", AnalysisSpecId: "s", Text: "x", InReplyTo: 4}
 				return workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil)
 			})
 			err := env.GetWorkflowError()
 
 			require.Equal(t, tt.wantCalls, calls)
+			require.Equal(t, tt.wantLists, lists)
 			if tt.wantErr == "" {
 				require.NoError(t, err)
 				return
 			}
 			require.ErrorContains(t, err, tt.wantErr)
-			if tt.down || tt.noToken {
-				require.NotContains(t, err.Error(), "Ambiguous")
-			}
+			var app *temporal.ApplicationError
+			require.Equal(t, tt.code != "" || tt.codes != nil, errors.As(err, &app) && app.NonRetryable())
 		})
 	}
 }
