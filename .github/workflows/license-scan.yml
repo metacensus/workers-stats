@@ -16,4 +16,4 @@ jobs:
   license-scan:
     permissions:
       contents: read
-    uses: metacensus/skills/.github/workflows/license-scan.yml@c4fd17e7222b3aee7d1f7d5c7b5dbfed7558952c # main
+    uses: metacensus/skills/.github/workflows/license-scan.yml@9b746af9178185b6d625a5d3aebb6f4d1cedc74d # main
