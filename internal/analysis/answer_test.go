@@ -82,6 +82,40 @@ func TestPrepareAnswer(t *testing.T) {
 	}
 }
 
+// A warm wake runs prepareAnswer again over the files the last staged: it
+// stages the spec's latest revision over them.
+func TestPrepareAnswer_AgainStagesTheLatestRevision(t *testing.T) {
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	revision := uint32(3)
+	register(env, ReadSpecName, func(_ context.Context, in *mcv1.AnalysisSpecGetRequest) (*mcv1.AnalysisSpec, error) {
+		revision++
+		return &mcv1.AnalysisSpec{Id: in.GetAnalysisSpecId(), Revision: revision}, nil
+	})
+	register(env, TranscriptName, func(context.Context, *mcv1.AnalysisChatMessageListRequest) ([]byte, error) {
+		return []byte("{}"), nil
+	})
+	var put []string
+	staged := map[string][]byte{}
+	register(env, sandboxv1.PutFileActivityName, func(_ context.Context, in *sandboxv1.PutFileInput) (*sandboxv1.PutFileResult, error) {
+		put = append(put, in.GetPath())
+		staged[in.GetPath()] = in.GetData()
+		return &sandboxv1.PutFileResult{}, nil
+	})
+
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		if err := prepareAnswer(ctx, conversation, sandbox); err != nil {
+			return err
+		}
+		return prepareAnswer(ctx, conversation, sandbox)
+	})
+
+	require.NoError(t, env.GetWorkflowError())
+	require.Equal(t, []string{SpecFile, MessagesFile, SpecFile, MessagesFile}, put)
+	spec := &mcv1.AnalysisSpec{}
+	require.NoError(t, protojson.Unmarshal(staged[SpecFile], spec))
+	require.Equal(t, uint32(5), spec.GetRevision())
+}
+
 func TestReadTranscript_TheNewestMessagesThatFit(t *testing.T) {
 	// Twenty messages of 100 KiB each: about twice what a file may move.
 	list := &mcv1.AnalysisChatMessageList{}
