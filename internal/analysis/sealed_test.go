@@ -27,6 +27,8 @@ func TestFailUnsealed(t *testing.T) {
 		wantType string
 		wantFail string
 		wantLog  string
+		// unversioned pins spendLimitChange at DefaultVersion.
+		unversioned bool
 	}{
 		{
 			name: "error - a lease denied as not sealed posts a fault",
@@ -69,6 +71,19 @@ func TestFailUnsealed(t *testing.T) {
 			wantType: "SandboxNotSealed",
 		},
 		{
+			name:     "error - a run ended on a spent budget posts it Failed with the spent reason",
+			err:      temporal.NewNonRetryableApplicationError("spend limit reached", "SpendLimit", nil),
+			wantType: "AnalysisFailed",
+			wantFail: spentWhy,
+			wantLog:  "spend limit reached",
+		},
+		{
+			name:        "error - a spent budget before spend-limit-fails ends the run as it was",
+			err:         temporal.NewNonRetryableApplicationError("spend limit reached", "SpendLimit", nil),
+			wantType:    "SpendLimit",
+			unversioned: true,
+		},
+		{
 			name: "success - a run that ends well posts nothing",
 		},
 	}
@@ -86,6 +101,9 @@ func TestFailUnsealed(t *testing.T) {
 			sealed{env}.RegisterWorkflowWithOptions(func(workflow.Context, converter.RawValue, *operantv1.Resume, *operantv1.Origin) (*operantv1.Result, error) {
 				return nil, tt.err
 			}, workflow.RegisterOptions{Name: AnalyzePythonName})
+			if tt.unversioned {
+				env.OnGetVersion(spendLimitChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
 			payload, err := converter.GetDefaultDataConverter().ToPayload(charter)
 			require.NoError(t, err)
 
