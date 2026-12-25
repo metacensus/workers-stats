@@ -1,2 +1,4 @@
 # The shared make fragment, which the Makefile fetches at SHARED_REF.
 /.shared/
+# golangci-lint and workflowcheck, which make tools installs.
+/.bin/

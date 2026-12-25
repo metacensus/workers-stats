@@ -40,7 +40,7 @@ const sandboxImageEnv = "E2E_SANDBOX_IMAGE"
 func TestE2E(t *testing.T) {
 	image := os.Getenv(sandboxImageEnv)
 	if image == "" {
-		t.Skipf("%s names the built stats-python image", sandboxImageEnv) //nolint:forbidigo // opt-in: make e2e sets it over a built image, and make check runs without one.
+		t.Skipf("%s names the built stats-python image", sandboxImageEnv) //nolint:forbidigo // opt-in: make e2e sets it over a built image, make check runs without one, and make e2e fails unless TestE2E passes.
 	}
 
 	t.Run("success - the fixture's findings post Complete, every reference and cell resolving", func(t *testing.T) {

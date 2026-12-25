@@ -258,6 +258,8 @@ var methodPhrases = map[string]string{
 // narrative holds a narrative naming pooling methods to name one the plan's
 // pool steps use, and a narrative citing a pool step's interval to that
 // step's estimate.
+//
+//workflowcheck:ignore its range over a map builds a set, and it reads every map in order through sorted keys.
 func (c *checker) narrative(at, text string) {
 	methods := map[string]bool{}
 	for _, s := range c.calls {
