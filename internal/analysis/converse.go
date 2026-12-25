@@ -86,9 +86,8 @@ type session struct {
 	// noting is noteDroppedChange's: a continued run picks up what the last
 	// left unhanded, and a run that continues as new notes an answer it
 	// cancels.
-	noting bool
-	// keyed is replyKeyChange's.
-	keyed bool
+	noting     bool
+	replyKeyed bool
 }
 
 func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisChatMessageListRequest) error {
@@ -98,7 +97,7 @@ func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisChatMessageLi
 	})
 	s := &session{Conversation: c, spec: spec, seen: spec.GetAfter()}
 	s.noting = workflow.GetVersion(ctx, noteDroppedChange, workflow.DefaultVersion, 1) == 1
-	s.keyed = workflow.GetVersion(ctx, replyKeyChange, workflow.DefaultVersion, 1) == 1
+	s.replyKeyed = workflow.GetVersion(ctx, replyKeyChange, workflow.DefaultVersion, 1) == 1
 	ending := workflow.GetVersion(ctx, idleEndChange, workflow.DefaultVersion, 1) == 1
 	// A continued run answers any message signalled while the last drained;
 	// a read that fails here is only logged, since no one may be waiting.
@@ -152,11 +151,13 @@ func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisChatMessageLi
 
 // answer hands the answerer each member message after both after and the
 // last it was handed, starting one if none runs. Older messages reach it
-// through the transcript Prepare stages.
+// through the transcript Prepare stages. A read that fails is noted as the
+// answer to after+1, the first message the signal announced, which no
+// answerer was handed.
 func (s *session) answer(ctx workflow.Context, after uint32) {
 	fresh, err := s.fresh(ctx, after)
 	if err != nil {
-		s.note(ctx, s.seen, "conversation not read", err)
+		s.note(ctx, after+1, "conversation not read", err)
 		return
 	}
 	s.hand(ctx, fresh)
@@ -195,7 +196,7 @@ func (s *session) hand(ctx workflow.Context, fresh []*mcv1.AnalysisChatMessage) 
 	}
 	for _, m := range fresh {
 		text := m.GetText()
-		if s.keyed {
+		if s.replyKeyed {
 			text = fmt.Sprintf("[seq] %d\n\n%s", m.GetSeq(), text)
 		}
 		in := &operantv1.MessageInput{From: m.GetUserId(), Text: text + s.explain(ctx, m.GetAbout())}
@@ -307,7 +308,7 @@ func (s *session) note(ctx workflow.Context, seq uint32, what string, err error)
 	}
 	workflow.GetLogger(ctx).Error(what, "error", err, "refusalCategory", category)
 	reply := &mcv1.AnalysisChatMessageReplyRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), Text: text}
-	if s.keyed {
+	if s.replyKeyed {
 		if seq == 0 {
 			return
 		}
@@ -344,7 +345,9 @@ func spent(err error) bool {
 
 // drained reports whether the run may continue as new: the answerer has
 // replied, or waited is past replyWait, when the answer continuing as new
-// cancels is noted.
+// cancels is noted. An answer posting as the note does can lose to it, the
+// note then holding its message: that takes no reply in replyWait and then
+// one in that moment, and is accepted.
 func (s *session) drained(ctx workflow.Context, waited time.Duration) bool {
 	if !s.noting {
 		return waited >= replyWait || s.replied(ctx)

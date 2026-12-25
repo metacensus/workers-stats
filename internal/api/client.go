@@ -40,14 +40,11 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("%d %s: %s", e.Status, e.Code, e.Text)
 }
 
-// ErrUnsent wraps a Call's failure before its request was sent.
-var ErrUnsent = errors.New("not sent")
-
 // Call sends in to the route named rpc and decodes its answer into out.
 func (c *Client) Call(ctx context.Context, rpc string, in, out proto.Message) error {
 	req, err := c.request(ctx, rpc, in)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrUnsent, err)
+		return err
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {

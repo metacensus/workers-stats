@@ -181,9 +181,7 @@ func TestReply(t *testing.T) {
 		// statuses are the API's answers, one per call; past the last it
 		// answers 200.
 		statuses []int
-		code     string
-		// codes, when set, are each status's code in place of code.
-		codes []string
+		codes    []string
 		// listed is the conversation a retried refusal reads.
 		listed []*mcv1.AnalysisChatMessage
 		// down closes the server first, so no connection is made; noToken
@@ -195,9 +193,9 @@ func TestReply(t *testing.T) {
 		wantErr   string
 	}{
 		{name: "success - posted", wantCalls: 1},
-		{name: "success - a rate limit retries", statuses: []int{http.StatusTooManyRequests}, code: "rate_limited", wantCalls: 2},
-		{name: "success - a 401 while the token file rotates retries", statuses: []int{http.StatusUnauthorized}, code: "unauthenticated", wantCalls: 2},
-		{name: "success - a 409 already_exists is the reply stored", statuses: []int{http.StatusConflict}, code: "already_exists", wantCalls: 1},
+		{name: "success - a rate limit retries", statuses: []int{http.StatusTooManyRequests}, codes: []string{"rate_limited"}, wantCalls: 2},
+		{name: "success - a 401 while the token file rotates retries", statuses: []int{http.StatusUnauthorized}, codes: []string{"unauthenticated"}, wantCalls: 2},
+		{name: "success - a 409 already_exists is the reply stored", statuses: []int{http.StatusConflict}, codes: []string{"already_exists"}, wantCalls: 1},
 		{name: "success - a server error retries", statuses: []int{http.StatusBadGateway}, wantCalls: 2},
 		{name: "success - a timeout retries", statuses: []int{http.StatusRequestTimeout}, wantCalls: 2},
 		{name: "success - a 503 unavailable retries, and its commit answers 409 already_exists", statuses: []int{http.StatusServiceUnavailable, http.StatusConflict}, codes: []string{"unavailable", "already_exists"}, wantCalls: 2},
@@ -213,9 +211,9 @@ func TestReply(t *testing.T) {
 			listed:    []*mcv1.AnalysisChatMessage{{Seq: 4, Role: mcv1.AnalysisChatMessage_Member}, {Seq: 5, Role: mcv1.AnalysisChatMessage_Member, InReplyTo: 4}, {Seq: 6, Role: mcv1.AnalysisChatMessage_Agent, InReplyTo: 3}},
 			wantCalls: 2, wantLists: 1, wantErr: "invalid_content",
 		},
-		{name: "error - a 409 stale_revision ends unretried, typed by its code", statuses: []int{http.StatusConflict}, code: "stale_revision", wantCalls: 1, wantErr: "stale_revision"},
-		{name: "error - a 422 ends unretried, typed by its code, the conversation unread", statuses: []int{http.StatusUnprocessableEntity}, code: "invalid_content", wantCalls: 1, wantErr: "invalid_content"},
-		{name: "error - a request never sent retries until the policy ends it", noToken: true, wantErr: "not sent"},
+		{name: "error - a 409 stale_revision ends unretried, typed by its code", statuses: []int{http.StatusConflict}, codes: []string{"stale_revision"}, wantCalls: 1, wantErr: "stale_revision"},
+		{name: "error - a 422 ends unretried, typed by its code, the conversation unread", statuses: []int{http.StatusUnprocessableEntity}, codes: []string{"invalid_content"}, wantCalls: 1, wantErr: "invalid_content"},
+		{name: "error - a request never sent retries until the policy ends it", noToken: true, wantErr: "no such file"},
 		{name: "error - a connection never made retries until the policy ends it", down: true, wantErr: "dial"},
 		{name: "error - an unclear transport failure retries until the policy ends it", statuses: []int{0, 0, 0, 0, 0}, wantCalls: 5, wantErr: "EOF"},
 	}
@@ -240,8 +238,8 @@ func TestReply(t *testing.T) {
 						_ = conn.Close()
 						return
 					}
-					code := tt.code
-					if tt.codes != nil {
+					code := ""
+					if calls <= len(tt.codes) {
 						code = tt.codes[calls-1]
 					}
 					w.WriteHeader(status)
@@ -278,7 +276,7 @@ func TestReply(t *testing.T) {
 			}
 			require.ErrorContains(t, err, tt.wantErr)
 			var app *temporal.ApplicationError
-			require.Equal(t, tt.code != "" || tt.codes != nil, errors.As(err, &app) && app.NonRetryable())
+			require.Equal(t, tt.codes != nil, errors.As(err, &app) && app.NonRetryable())
 		})
 	}
 }

@@ -176,13 +176,11 @@ func (a *Activities) ListMessages(ctx context.Context, in *mcv1.AnalysisChatMess
 	return out, refused(a.API.Call(ctx, "ListAnalysisChatMessages", in, out))
 }
 
-// Reply posts the agent's message to a spec's conversation, once for the
-// member message its inReplyTo names, so any failure but a refusal retries: a
-// 409 already_exists is that reply stored, and done. A refusal is
-// non-retryable, typed by its code, but on a retry the route may refuse the
-// reply that already landed, checking it against a spec revised since; a
-// retried refusal is done when the conversation holds the agent's reply to
-// the same message.
+// Reply posts the agent's message to a spec's conversation. Its inReplyTo
+// lets the API store one reply per member message, so any failure but a
+// refusal retries, and a 409 already_exists is the reply stored. A retry can
+// be refused for a reply that already landed, checked against a spec revised
+// since, so a retried refusal first looks for it.
 func (a *Activities) Reply(ctx context.Context, in *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
 	out := &mcv1.AnalysisChatMessage{}
 	err := a.API.Call(ctx, "ReplyAnalysisChatMessage", in, out)
@@ -202,9 +200,7 @@ func (a *Activities) Reply(ctx context.Context, in *mcv1.AnalysisChatMessageRepl
 	return out, app
 }
 
-// landed is the agent's reply to the message in names, nil when the
-// conversation holds none or cannot be read, which leaves the refusal
-// standing.
+// landed is the agent's reply to the message in names, nil when none is read.
 func (a *Activities) landed(ctx context.Context, in *mcv1.AnalysisChatMessageReplyRequest) *mcv1.AnalysisChatMessage {
 	list, err := a.ListMessages(ctx, &mcv1.AnalysisChatMessageListRequest{TopicId: in.GetTopicId(), AnalysisSpecId: in.GetAnalysisSpecId()})
 	if err != nil {

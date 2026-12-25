@@ -481,9 +481,6 @@ func TestAnswerer_EachSandboxIsToldOfStatsRun(t *testing.T) {
 	require.Contains(t, Answerer(AnswerRName, RSandbox).Agent.Prompt.Fixed, "stats-run --calls")
 }
 
-// TestAfterAnswer_About replays runs from before answerKeyChange, which read
-// the conversation for the about alone; TestAfterAnswer_Key holds the about
-// read with the key.
 func TestAfterAnswer_About(t *testing.T) {
 	asked := &mcv1.AnalysisChatMessage_About{AnalysisId: "analysis:1", Step: "s2", Ref: "s2/estimate"}
 	own := &mcv1.AnalysisChatMessage_About{AnalysisId: "analysis:2"}
@@ -545,28 +542,32 @@ func TestAfterAnswer_About(t *testing.T) {
 
 func TestAfterAnswer_Key(t *testing.T) {
 	asked := &mcv1.AnalysisChatMessage_About{AnalysisId: "analysis:1"}
+	// Seq 5 answers both 3 and 4.
 	messages := []*mcv1.AnalysisChatMessage{
 		{Seq: 1, Role: mcv1.AnalysisChatMessage_Member},
 		{Seq: 2, Role: mcv1.AnalysisChatMessage_Agent, InReplyTo: 1},
-		{Seq: 3, Role: mcv1.AnalysisChatMessage_Member, About: asked},
+		{Seq: 3, Role: mcv1.AnalysisChatMessage_Member},
+		{Seq: 4, Role: mcv1.AnalysisChatMessage_Member},
+		{Seq: 5, Role: mcv1.AnalysisChatMessage_Agent, InReplyTo: 4},
+		{Seq: 6, Role: mcv1.AnalysisChatMessage_Member, About: asked},
 	}
 	tests := []struct {
-		name      string
-		inReplyTo uint32
-		// before replays a run from before answerKeyChange.
+		name         string
+		inReplyTo    uint32
 		before       bool
 		listErr      error
 		wantFeedback string
 		wantEnds     string
 		wantAbout    *mcv1.AnalysisChatMessage_About
 	}{
-		{name: "success - a reply naming an unanswered member message posts, its about from the same read", inReplyTo: 3, wantAbout: asked},
+		{name: "success - a reply naming an unanswered member message posts, its about from the same read", inReplyTo: 6, wantAbout: asked},
 		{name: "success - a run from before answerKeyChange posts an unset inReplyTo", before: true, wantAbout: asked},
 		{name: "error - an unset inReplyTo is feedback", wantFeedback: "inReplyTo is unset"},
 		{name: "error - an inReplyTo naming an Agent message is feedback", inReplyTo: 2, wantFeedback: "inReplyTo 2 names no member message"},
 		{name: "error - an inReplyTo naming no message is feedback", inReplyTo: 9, wantFeedback: "inReplyTo 9 names no member message"},
-		{name: "error - an inReplyTo naming an answered member message is feedback", inReplyTo: 1, wantFeedback: "message 1 already has a reply"},
-		{name: "error - a conversation that cannot be read ends the Operant", inReplyTo: 3, listErr: errors.New("down"), wantEnds: "down"},
+		{name: "error - an inReplyTo naming an answered member message is feedback", inReplyTo: 4, wantFeedback: "message 4 already has a reply"},
+		{name: "error - an inReplyTo older than a message already answered is feedback", inReplyTo: 3, wantFeedback: "message 3 is older than message 4, which a reply already answers"},
+		{name: "error - a conversation that cannot be read ends the Operant", inReplyTo: 6, listErr: errors.New("down"), wantEnds: "down"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
