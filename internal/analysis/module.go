@@ -7,8 +7,11 @@ import (
 	"time"
 
 	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
 	"go.uber.org/fx"
 
+	operant "github.com/metacensus/library-agents/lib/operant/v1"
+	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 	"github.com/metacensus/workers-stats/internal/api"
 )
 
@@ -20,6 +23,18 @@ var Module = fx.Module("analysis",
 		(&Activities{API: c, Rows: r}).Register(w)
 	}),
 )
+
+// Register registers every workflow the operant worker serves, as the worker
+// and the replay test both register them.
+func Register(w worker.WorkflowRegistry) {
+	RegisterAnalyzer(w, AnalyzePythonName, PythonSandbox, mcv1.AnalysisSandbox_StatsPython)
+	RegisterAnalyzer(w, AnalyzeRName, RSandbox, mcv1.AnalysisSandbox_StatsR)
+	operant.Register(w, Answerer(AnswerPythonName, PythonSandbox))
+	operant.Register(w, Answerer(AnswerRName, RSandbox))
+	Conversation{Name: ConversePythonName, Answerer: AnswerPythonName}.Register(w)
+	Conversation{Name: ConverseRName, Answerer: AnswerRName}.Register(w)
+	w.RegisterWorkflowWithOptions(ListCalls, workflow.RegisterOptions{Name: ListCallsName})
+}
 
 func clientFromEnv() (*api.Client, error) {
 	c := &api.Client{
