@@ -58,6 +58,12 @@ func TestConverse(t *testing.T) {
 			wantNotes:  []string{"2:" + RefusedNote},
 		},
 		{
+			name:       "error - an answerer stopped by a spent budget posts the spent note",
+			failErr:    temporal.NewNonRetryableApplicationError("spend limit reached", "SpendLimit", nil),
+			wantHanded: []string{"answer-2:user:a:[seq] 2\n\nwhy RR?", "answer-4:user:b:[seq] 4\n\nand OR?", "answer-4:user:a:[seq] 5\n\nthanks"},
+			wantNotes:  []string{"2:" + SpentNote},
+		},
+		{
 			name:       "error - a note that is refused is logged, and the session goes on",
 			failErr:    leaseTimeout,
 			replyErr:   temporal.NewNonRetryableApplicationError("403 not_member: no", "not_member", nil),

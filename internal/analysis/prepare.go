@@ -32,6 +32,9 @@ const (
 
 	// notTheSpec is what a member reads of a failure no change of theirs fixes.
 	notTheSpec = "the stats worker failed, and no change to the spec fixes it. Start the analysis again, and report it if it fails again"
+
+	// spentWhy is what a member reads of an analysis the agent's spent budget stopped.
+	spentWhy = "the stats agent's budget is spent for now. Start the analysis again later"
 )
 
 // specFaults is the types of ReadRows' refusals a change to the spec fixes,

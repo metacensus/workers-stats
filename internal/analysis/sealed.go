@@ -17,6 +17,9 @@ import (
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
 
+// spendLimitChange gates failing an Analysis the agent's spent budget stopped.
+const spendLimitChange = "spend-limit-fails"
+
 // A lease denial ends the Operant before Prepare, which no hook sees.
 func RegisterAnalyzer(w worker.WorkflowRegistry, name, sandbox string, kind mcv1.AnalysisSandbox_Kind) {
 	operant.Register(sealed{w}, Analyzer(name, sandbox, kind))
@@ -31,8 +34,23 @@ func (s sealed) RegisterWorkflowWithOptions(w any, options workflow.RegisterOpti
 	}
 	s.WorkflowRegistry.RegisterWorkflowWithOptions(func(ctx workflow.Context, charter converter.RawValue, resume *operantv1.Resume, origin *operantv1.Origin) (*operantv1.Result, error) {
 		result, err := run(ctx, charter, resume, origin)
-		return result, failUnsealed(ctx, charter, err)
+		return result, failUnsealed(ctx, charter, failSpent(ctx, charter, err))
 	}, options)
+}
+
+// failSpent posts the Analysis Failed with spentWhy when the agent's spent
+// budget ended its run, logging the cause.
+func failSpent(ctx workflow.Context, raw converter.RawValue, err error) error {
+	if !spent(err) || workflow.GetVersion(ctx, spendLimitChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		return err
+	}
+	var charter *mcv1.AnalysisGetRequest
+	if converter.GetDefaultDataConverter().FromPayload(raw.Payload(), &charter) != nil {
+		return err
+	}
+	workflow.GetLogger(ctx).Error("analysis stopped by the agent's spent budget", "analysisId", charter.GetAnalysisId(), "detail", err.Error())
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
+	return fail(ctx, charter, spentWhy)
 }
 
 func failUnsealed(ctx workflow.Context, raw converter.RawValue, err error) error {
