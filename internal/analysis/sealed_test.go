@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/log"
@@ -27,6 +28,10 @@ func TestFailUnsealed(t *testing.T) {
 		wantType string
 		wantFail string
 		wantLog  string
+		// unversioned pins spendLimitChange at DefaultVersion.
+		unversioned bool
+		// unread wants spendLimitChange never read.
+		unread bool
 	}{
 		{
 			name: "error - a lease denied as not sealed posts a fault",
@@ -69,6 +74,25 @@ func TestFailUnsealed(t *testing.T) {
 			wantType: "SandboxNotSealed",
 		},
 		{
+			name:     "error - a run ended on a spent budget posts it Failed with the spent reason",
+			err:      temporal.NewNonRetryableApplicationError("spend limit reached", "SpendLimit", nil),
+			wantType: "AnalysisFailed",
+			wantFail: spentWhy,
+			wantLog:  "spend limit reached",
+		},
+		{
+			name:        "error - a spent budget before spend-limit-fails ends the run as it was",
+			err:         temporal.NewNonRetryableApplicationError("spend limit reached", "SpendLimit", nil),
+			wantType:    "SpendLimit",
+			unversioned: true,
+		},
+		{
+			name:     "error - another error fails as it was without reading spend-limit-fails",
+			err:      temporal.NewNonRetryableApplicationError("sandbox lease timed out", "SandboxLeaseTimeout", nil),
+			wantType: "SandboxLeaseTimeout",
+			unread:   true,
+		},
+		{
 			name: "success - a run that ends well posts nothing",
 		},
 	}
@@ -86,6 +110,13 @@ func TestFailUnsealed(t *testing.T) {
 			sealed{env}.RegisterWorkflowWithOptions(func(workflow.Context, converter.RawValue, *operantv1.Resume, *operantv1.Origin) (*operantv1.Result, error) {
 				return nil, tt.err
 			}, workflow.RegisterOptions{Name: AnalyzePythonName})
+			if tt.unversioned {
+				env.OnGetVersion(spendLimitChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			read := 0
+			if tt.unread {
+				env.OnGetVersion(spendLimitChange, workflow.DefaultVersion, 1).Run(func(mock.Arguments) { read++ }).Return(workflow.Version(1))
+			}
 			payload, err := converter.GetDefaultDataConverter().ToPayload(charter)
 			require.NoError(t, err)
 
@@ -93,6 +124,7 @@ func TestFailUnsealed(t *testing.T) {
 			err = env.GetWorkflowError()
 
 			requireFault(t, logged.String(), tt.wantLog, "")
+			require.Zero(t, read, "spend-limit-fails read")
 			if tt.wantType == "" {
 				require.NoError(t, err)
 				require.Empty(t, posted)

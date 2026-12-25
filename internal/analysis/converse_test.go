@@ -50,6 +50,12 @@ func TestConverse(t *testing.T) {
 			wantNotes:  []string{RefusedNote},
 		},
 		{
+			name:       "error - an answerer stopped by a spent budget posts the spent note",
+			failErr:    temporal.NewNonRetryableApplicationError("spend limit reached", "SpendLimit", nil),
+			wantHanded: []string{"answer-2:user:a:why RR?", "answer-4:user:b:and OR?", "answer-4:user:a:thanks"},
+			wantNotes:  []string{SpentNote},
+		},
+		{
 			name:       "error - a note that fails to post is tried once, and the session goes on",
 			failErr:    leaseTimeout,
 			replyErr:   temporal.NewNonRetryableApplicationError("connection reset", "Ambiguous", nil),

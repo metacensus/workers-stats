@@ -38,6 +38,9 @@ const Note = "I stopped before answering. Send another message to try again."
 // RefusedNote is Note for a refused turn.
 const RefusedNote = "The model declined to answer that. Rewording the request may help; sending it again as it is will not."
 
+// SpentNote is Note for a turn the agent's spent budget stopped.
+const SpentNote = "The agent's budget is spent for now, so I can't answer. Try again later."
+
 const (
 	// signalsPerRun bounds history before continue-as-new.
 	signalsPerRun = 100
@@ -283,7 +286,9 @@ func (s *session) ended(ctx workflow.Context, err error) {
 // most once; the conversation goes on regardless.
 func (s *session) note(ctx workflow.Context, what string, err error) {
 	text, category := Note, ""
-	if c, ok := refusal(err); ok {
+	if spent(err) {
+		text = SpentNote
+	} else if c, ok := refusal(err); ok {
 		text, category = RefusedNote, c
 	}
 	workflow.GetLogger(ctx).Error(what, "error", err, "refusalCategory", category)
@@ -304,6 +309,17 @@ func refusal(err error) (string, bool) {
 	var r agent.Refusal
 	_ = app.Details(&r)
 	return r.Category, true
+}
+
+// spendLimit is the type of the non-retryable ApplicationError the agent
+// library fails a model call with when the organization's spend limit is
+// reached; the library exports no name for it, so it is matched by its type.
+const spendLimit = "SpendLimit"
+
+// spent reports whether err is the agent's spent budget.
+func spent(err error) bool {
+	var app *temporal.ApplicationError
+	return errors.As(err, &app) && app.Type() == spendLimit
 }
 
 // drained reports whether the run may continue as new: the answerer has
