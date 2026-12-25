@@ -274,6 +274,10 @@ func (c *checker) narrative(at, text string) {
 		}
 	}
 	if len(named) > 0 && !planned {
+		if len(methods) == 0 {
+			c.fail("%s: the narrative names %s pooling, but the plan pools nothing: name no pooling method", at, strings.Join(named, " and "))
+			return
+		}
 		var used []string
 		for _, m := range slices.Sorted(maps.Keys(methods)) {
 			used = append(used, strings.ReplaceAll(m, "_", " "))
