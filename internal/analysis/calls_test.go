@@ -1,0 +1,25 @@
+package analysis
+
+import (
+	"os"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
+)
+
+func TestListCalls(t *testing.T) {
+	want, err := os.ReadFile("../../stats/fixtures/calls.json")
+	require.NoError(t, err)
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	env.RegisterWorkflowWithOptions(ListCalls, workflow.RegisterOptions{Name: ListCallsName})
+
+	env.ExecuteWorkflow(ListCallsName)
+
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+	var got []byte
+	require.NoError(t, env.GetWorkflowResult(&got))
+	require.Equal(t, want, got)
+}
