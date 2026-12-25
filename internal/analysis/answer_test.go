@@ -82,8 +82,8 @@ func TestPrepareAnswer(t *testing.T) {
 	}
 }
 
-// A warm wake runs prepareAnswer again over the files the last staged: it
-// stages the spec's latest revision over them.
+// prepareAnswer run again overwrites what it staged before with the spec's
+// latest revision; TestPrepareWarm holds that a warm wake runs it.
 func TestPrepareAnswer_AgainStagesTheLatestRevision(t *testing.T) {
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	revision := uint32(3)
