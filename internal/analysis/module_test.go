@@ -1,4 +1,4 @@
-package main
+package analysis
 
 import (
 	"testing"
@@ -20,12 +20,12 @@ func (r *recording) RegisterWorkflowWithOptions(w any, options workflow.Register
 	r.WorkflowRegistry.RegisterWorkflowWithOptions(w, options)
 }
 
-// register panics on a template mistake; the test fails on the panic.
+// Register panics on a template mistake; the test fails on the panic.
 func TestRegister(t *testing.T) {
 	var s testsuite.WorkflowTestSuite
 	w := &recording{WorkflowRegistry: s.NewTestWorkflowEnvironment()}
 
-	register(w)
+	Register(w)
 
 	require.ElementsMatch(t, []string{
 		"AnalyzeTopicPython", "AnalyzeTopicR",
