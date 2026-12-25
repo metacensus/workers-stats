@@ -39,6 +39,20 @@ const (
 	ResultDir = "results"
 )
 
+// What one Prepare stages bounds what it adds to the Operant's history,
+// where each staged byte lands twice, as its read's result and its Put's
+// input, and on every warm wake before the Operant continues as new: about
+// twenty, so twenty times a megabyte or so stays well under the server's 50
+// MiB. The run, the results' summary and the approved version are small.
+const (
+	// transcriptMax is the most of the conversation staged.
+	transcriptMax = 128 << 10
+	// resultsBudget is the most of the results staged, in the order they
+	// landed, the last one staged perhaps a head of its rows; the rest are
+	// in results.json alone.
+	resultsBudget = 384 << 10
+)
+
 // The agent's model, which a removal it proposes names as its producer.
 const (
 	provider = "anthropic"
@@ -81,12 +95,12 @@ func ResultPath(id string) string {
 	return ResultDir + "/" + url.PathEscape(id) + ".json"
 }
 
-// prepare stages the run, a summary of its results and each result, its
-// latest approved version, and the member's conversation so far, the newest
-// messages that fit in a file. It overwrites each, so it runs again on each
-// new sandbox and on each warm wake. A result over what a file may move is
-// staged as its head of rows that fits; any other file over it fails the
-// Operant, and the session notes the failure.
+// prepare stages the run, a summary of its results, its latest approved
+// version, the member's conversation so far, the newest messages that fit in
+// transcriptMax, and each result that fits in resultsBudget. It overwrites
+// each, so it runs again on each new sandbox and on each warm wake. A file
+// over what a file may move fails the Operant, and the session notes the
+// failure.
 func prepare(ctx workflow.Context, charter *mcv1.RunChatMessageListRequest, sandbox *sandboxv1.Handle) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: analysis.Bounded})
 	var run *mcv1.Run
@@ -122,14 +136,21 @@ func prepare(ctx workflow.Context, charter *mcv1.RunChatMessageListRequest, sand
 	if err := handle.Put(ctx, sandbox, MessagesFile, transcript); err != nil {
 		return err
 	}
+	left := resultsBudget
 	for _, r := range results.GetItems() {
 		var data []byte
 		req := &mcv1.ResultGetRequest{TopicId: charter.GetTopicId(), RunId: charter.GetRunId(), ResultId: r.GetId()}
-		if err := workflow.ExecuteActivity(ctx, ReadResultName, req).Get(ctx, &data); err != nil {
+		if err := workflow.ExecuteActivity(ctx, ReadResultName, req, left).Get(ctx, &data); err != nil {
 			return err
+		}
+		if data == nil {
+			return nil
 		}
 		if err := handle.Put(ctx, sandbox, ResultPath(r.GetId()), data); err != nil {
 			return err
+		}
+		if left -= len(data); left <= 0 {
+			return nil
 		}
 	}
 	return nil
@@ -166,8 +187,15 @@ func after(ctx workflow.Context, charter *mcv1.RunChatMessageListRequest, result
 	if len(reply.GetCites()) == 0 {
 		return analysis.Feedback("the reply cites no value: set cites to each cell, by its row's key and its field, whose value the reply rests on")
 	}
+	if reply.GetInReplyTo() == 0 {
+		return analysis.Feedback("inReplyTo is unset: " + setReplyTo)
+	}
+	// A reply comes after the message it answers, so the messages from
+	// inReplyTo on decide it.
 	var list *mcv1.RunChatMessageList
-	if err := workflow.ExecuteActivity(ctx, ListMessagesName, conversation(charter)).Get(ctx, &list); err != nil {
+	since := conversation(charter)
+	since.After = reply.GetInReplyTo() - 1
+	if err := workflow.ExecuteActivity(ctx, ListMessagesName, since).Get(ctx, &list); err != nil {
 		return analysis.Ends(err)
 	}
 	if why := unanswered(list, reply.GetInReplyTo()); why != "" {
@@ -180,6 +208,14 @@ func after(ctx workflow.Context, charter *mcv1.RunChatMessageListRequest, result
 	}
 	err := workflow.ExecuteActivity(analysis.Posting(ctx), ReplyName, reply).Get(ctx, nil)
 	var app *temporal.ApplicationError
+	// A member saved a revision since settle read it.
+	if errors.As(err, &app) && app.Type() == "stale_revision" && reply.GetProposal() != nil {
+		approved, err := latest(ctx, charter)
+		if err != nil {
+			return analysis.Ends(err)
+		}
+		return behind(reply.GetProposal(), approved)
+	}
 	if errors.As(err, &app) && slices.Contains(replyInvalid, app.Type()) {
 		return analysis.Feedback(app.Message())
 	}
@@ -190,24 +226,22 @@ func after(ctx workflow.Context, charter *mcv1.RunChatMessageListRequest, result
 	return analysis.Ends(err)
 }
 
+const setReplyTo = "set inReplyTo to the seq of the newest member message the reply answers"
+
 // unanswered is why seq is no member message of list that no Agent message
 // answers, "" when it is one.
 func unanswered(list *mcv1.RunChatMessageList, seq uint32) string {
-	const set = "set inReplyTo to the seq of the newest member message the reply answers"
-	if seq == 0 {
-		return "inReplyTo is unset: " + set
-	}
 	member := false
 	for _, m := range list.GetItems() {
 		switch {
 		case m.GetRole() == mcv1.AnalysisChatMessage_Agent && m.GetInReplyTo() == seq:
-			return fmt.Sprintf("message %d already has a reply: answer one that has none, and %s", seq, set)
+			return fmt.Sprintf("message %d already has a reply: answer one that has none, and %s", seq, setReplyTo)
 		case m.GetRole() == mcv1.AnalysisChatMessage_Member && m.GetSeq() == seq:
 			member = true
 		}
 	}
 	if !member {
-		return fmt.Sprintf("inReplyTo %d names no member message: %s", seq, set)
+		return fmt.Sprintf("inReplyTo %d names no member message: %s", seq, setReplyTo)
 	}
 	return ""
 }
@@ -222,12 +256,7 @@ func settle(ctx workflow.Context, charter *mcv1.RunChatMessageListRequest, p *mc
 		return analysis.Ends(err)
 	}
 	if p.GetBaseRevision() != approved.GetRevision() {
-		held, err := removals(approved)
-		if err != nil {
-			return analysis.Ends(err)
-		}
-		return analysis.Feedback(fmt.Sprintf("the proposal's baseRevision is %d, but the run's latest approved revision is %d, whose removals are %s: set baseRevision to %d and restate each of them",
-			p.GetBaseRevision(), approved.GetRevision(), held, approved.GetRevision()))
+		return behind(p, approved)
 	}
 	held := map[string]*mcv1.ApprovedRun_Removal{}
 	for _, r := range approved.GetRemoved() {
@@ -252,6 +281,17 @@ func settle(ctx workflow.Context, charter *mcv1.RunChatMessageListRequest, p *mc
 		}
 	}
 	return nil
+}
+
+// behind is the feedback on p, a proposal on an earlier revision than
+// approved, naming approved's removals.
+func behind(p *mcv1.RunChatMessage_Proposal, approved *mcv1.ApprovedRun) error {
+	held, err := removals(approved)
+	if err != nil {
+		return analysis.Ends(err)
+	}
+	return analysis.Feedback(fmt.Sprintf("the proposal's baseRevision is %d, but the run's latest approved revision is %d, whose removals are %s: set baseRevision to %d and restate each of them",
+		p.GetBaseRevision(), approved.GetRevision(), held, approved.GetRevision()))
 }
 
 // removals is approved's removals as JSON on one line.

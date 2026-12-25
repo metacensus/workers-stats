@@ -55,16 +55,17 @@ func (a *Activities) ListResults(ctx context.Context, in *mcv1.ResultListRequest
 	return out, analysis.Refused(a.API.Call(ctx, "ListResults", in, out))
 }
 
-// ReadResult answers a result's staged bytes: the result whole, or, when that
-// is over what a file may move, its longest head of rows that fits, with the
-// evidence those rows cite. The whole result stays in the activity, which may
-// be past what a workflow's payload carries.
-func (a *Activities) ReadResult(ctx context.Context, in *mcv1.ResultGetRequest) ([]byte, error) {
+// ReadResult answers a result's staged bytes, at most limit: the result
+// whole, or, when that is over limit, its longest head of rows that fits,
+// with the evidence those rows cite; nil when not one row fits. The whole
+// result stays in the activity, which may be past what a workflow's payload
+// carries.
+func (a *Activities) ReadResult(ctx context.Context, in *mcv1.ResultGetRequest, limit int) ([]byte, error) {
 	result := &mcv1.Result{}
 	if err := a.API.Call(ctx, "GetResult", in, result); err != nil {
 		return nil, analysis.Refused(err)
 	}
-	return head(result)
+	return head(result, min(limit, handle.MaxFileBytes))
 }
 
 // ReadApproved is the run's latest approved version, revision 0 with no
@@ -81,13 +82,13 @@ func (a *Activities) ListMessages(ctx context.Context, in *mcv1.RunChatMessageLi
 }
 
 // ReadTranscript answers MessagesFile's bytes: the newest of the
-// conversation's messages that fit in a file.
+// conversation's messages that fit in transcriptMax.
 func (a *Activities) ReadTranscript(ctx context.Context, in *mcv1.RunChatMessageListRequest) ([]byte, error) {
 	list, err := a.ListMessages(ctx, in)
 	if err != nil {
 		return nil, err
 	}
-	return newest(list)
+	return newest(list, transcriptMax)
 }
 
 // Reply posts the agent's message to a member's conversation. Its inReplyTo
@@ -132,8 +133,8 @@ func (a *Activities) landed(ctx context.Context, in *mcv1.RunChatMessageReplyReq
 	return nil
 }
 
-// newest stages the longest tail of the conversation that fits in a file.
-func newest(list *mcv1.RunChatMessageList) ([]byte, error) {
+// newest stages the longest tail of the conversation that fits in limit.
+func newest(list *mcv1.RunChatMessageList, limit int) ([]byte, error) {
 	items := list.GetItems()
 	var failed error
 	from := sort.Search(len(items)+1, func(from int) bool {
@@ -142,7 +143,7 @@ func newest(list *mcv1.RunChatMessageList) ([]byte, error) {
 			failed = err
 			return true
 		}
-		return len(data) <= handle.MaxFileBytes
+		return len(data) <= limit
 	})
 	if failed != nil {
 		return nil, failed
@@ -150,10 +151,10 @@ func newest(list *mcv1.RunChatMessageList) ([]byte, error) {
 	return analysis.Pretty(&mcv1.RunChatMessageList{Items: items[from:]})
 }
 
-// head stages result whole, or its longest head of rows that fits in a file,
-// with the evidence those rows cite. Rows come parents first, so each staged
-// row's parent is staged.
-func head(result *mcv1.Result) ([]byte, error) {
+// head stages result whole, or its longest head of rows that fits in limit,
+// with the evidence those rows cite, and nil when not one row fits. Rows come
+// parents first, so each staged row's parent is staged.
+func head(result *mcv1.Result, limit int) ([]byte, error) {
 	rows := result.GetRows()
 	var failed error
 	drop := sort.Search(len(rows)+1, func(drop int) bool {
@@ -162,16 +163,19 @@ func head(result *mcv1.Result) ([]byte, error) {
 			failed = err
 			return true
 		}
-		return len(data) <= handle.MaxFileBytes
+		return len(data) <= limit
 	})
 	if failed != nil {
 		return nil, failed
 	}
+	if drop == len(rows) && len(rows) > 0 {
+		return nil, nil
+	}
 	data, err := analysis.Pretty(rowsOf(result, len(rows)-drop))
-	if err != nil {
+	if err != nil || len(data) > limit {
 		return nil, err
 	}
-	return data, handle.TooLarge("a result", len(data))
+	return data, nil
 }
 
 // rowsOf is result with its first n rows, and the evidence they cite, alone.

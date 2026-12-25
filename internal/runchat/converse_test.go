@@ -147,10 +147,9 @@ func TestConverse(t *testing.T) {
 			wantNotes:  []string{"2:" + analysis.Note},
 		},
 		{
-			name:       "error - a re-signal not read is noted past the message already handed",
+			name:       "error - a re-signal of a message handed on that is not read is only logged",
 			failList:   3,
 			wantHanded: []string{"answer-2:user:a:[seq] 2\n\nwhy 4?" + about, "answer-2:user:a:[seq] 4\n\nand 9?", "answer-2:user:a:[seq] 5\n\nthanks"},
-			wantNotes:  []string{"5:" + analysis.Note},
 		},
 	}
 	for _, tt := range tests {

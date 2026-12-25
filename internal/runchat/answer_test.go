@@ -1,8 +1,10 @@
 package runchat
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -29,45 +31,110 @@ func held() *mcv1.ApprovedRun {
 }
 
 func TestPrepare(t *testing.T) {
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	register(env, ReadRunName, func(_ context.Context, in *mcv1.RunGetRequest) (*mcv1.Run, error) {
-		require.Equal(t, key.GetRunId(), in.GetRunId())
-		return &mcv1.Run{Id: in.GetRunId(), Name: "r1"}, nil
-	})
-	register(env, ListResultsName, func(context.Context, *mcv1.ResultListRequest) (*mcv1.ResultList, error) {
-		return &mcv1.ResultList{Items: []*mcv1.ResultSummary{{Id: "result:a", PaperId: "paper-a"}, {Id: "result/b", PaperId: "paper-b"}}}, nil
-	})
-	var read []string
-	register(env, ReadResultName, func(_ context.Context, in *mcv1.ResultGetRequest) ([]byte, error) {
-		read = append(read, in.GetResultId())
-		return []byte(in.GetResultId()), nil
-	})
-	register(env, ReadApprovedName, func(_ context.Context, in *mcv1.ApprovedRunGetRequest) (*mcv1.ApprovedRun, error) {
-		require.Zero(t, in.GetRevision())
-		return held(), nil
-	})
-	register(env, ReadTranscriptName, func(_ context.Context, in *mcv1.RunChatMessageListRequest) ([]byte, error) {
-		require.True(t, proto.Equal(conversation(key), in), "read %v", in)
-		return []byte("transcript"), nil
-	})
-	var put []string
-	staged := map[string][]byte{}
-	register(env, sandboxv1.PutFileActivityName, func(_ context.Context, in *sandboxv1.PutFileInput) (*sandboxv1.PutFileResult, error) {
-		put = append(put, in.GetPath())
-		staged[in.GetPath()] = in.GetData()
-		return &sandboxv1.PutFileResult{}, nil
-	})
+	const kib = 1 << 10
+	tests := []struct {
+		name string
+		// sizes are the results' staged bytes, whole; the fake ReadResult
+		// answers a head of limit bytes, or nil under 10 KiB.
+		sizes      []int
+		wantRead   []string
+		wantLimits []int
+		wantPut    []string
+		wantBytes  []int
+	}{
+		{
+			name:       "success - every result within the budget is staged, its id as one path segment",
+			sizes:      []int{10, 20},
+			wantRead:   []string{"result:0", "result/1"},
+			wantLimits: []int{resultsBudget, resultsBudget - 10},
+			wantPut:    []string{"results/result:0.json", "results/result%2F1.json"},
+			wantBytes:  []int{10, 20},
+		},
+		{
+			name:       "success - results past the budget are left out, the last one staged a head of its rows",
+			sizes:      []int{150 * kib, 150 * kib, 150 * kib, 150 * kib, 150 * kib},
+			wantRead:   []string{"result:0", "result/1", "result:2"},
+			wantLimits: []int{resultsBudget, resultsBudget - 150*kib, resultsBudget - 300*kib},
+			wantPut:    []string{"results/result:0.json", "results/result%2F1.json", "results/result:2.json"},
+			wantBytes:  []int{150 * kib, 150 * kib, resultsBudget - 300*kib},
+		},
+		{
+			name:       "success - a result of which not one row fits ends the staging",
+			sizes:      []int{380 * kib, 150 * kib, 1},
+			wantRead:   []string{"result:0", "result/1"},
+			wantLimits: []int{resultsBudget, resultsBudget - 380*kib},
+			wantPut:    []string{"results/result:0.json"},
+			wantBytes:  []int{380 * kib},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			register(env, ReadRunName, func(_ context.Context, in *mcv1.RunGetRequest) (*mcv1.Run, error) {
+				require.Equal(t, key.GetRunId(), in.GetRunId())
+				return &mcv1.Run{Id: in.GetRunId(), Name: "r1"}, nil
+			})
+			// Ids alternate between : and /, which a path segment escapes.
+			ids := map[string]int{}
+			list := &mcv1.ResultList{}
+			for i := range tt.sizes {
+				id := fmt.Sprint("result:", i)
+				if i%2 == 1 {
+					id = fmt.Sprint("result/", i)
+				}
+				ids[id] = i
+				list.Items = append(list.Items, &mcv1.ResultSummary{Id: id, PaperId: fmt.Sprint("paper-", i)})
+			}
+			register(env, ListResultsName, func(context.Context, *mcv1.ResultListRequest) (*mcv1.ResultList, error) { return list, nil })
+			var read []string
+			var limits []int
+			register(env, ReadResultName, func(_ context.Context, in *mcv1.ResultGetRequest, limit int) ([]byte, error) {
+				read, limits = append(read, in.GetResultId()), append(limits, limit)
+				size := min(tt.sizes[ids[in.GetResultId()]], limit)
+				if size < 10*kib && size < tt.sizes[ids[in.GetResultId()]] {
+					return nil, nil
+				}
+				return bytes.Repeat([]byte("x"), size), nil
+			})
+			register(env, ReadApprovedName, func(_ context.Context, in *mcv1.ApprovedRunGetRequest) (*mcv1.ApprovedRun, error) {
+				require.Zero(t, in.GetRevision())
+				return held(), nil
+			})
+			register(env, ReadTranscriptName, func(_ context.Context, in *mcv1.RunChatMessageListRequest) ([]byte, error) {
+				require.True(t, proto.Equal(conversation(key), in), "read %v", in)
+				return []byte("transcript"), nil
+			})
+			var put []string
+			staged := map[string][]byte{}
+			register(env, sandboxv1.PutFileActivityName, func(_ context.Context, in *sandboxv1.PutFileInput) (*sandboxv1.PutFileResult, error) {
+				put = append(put, in.GetPath())
+				staged[in.GetPath()] = in.GetData()
+				return &sandboxv1.PutFileResult{}, nil
+			})
 
-	env.ExecuteWorkflow(func(ctx workflow.Context) error { return prepare(ctx, key, sandbox) })
+			env.ExecuteWorkflow(func(ctx workflow.Context) error { return prepare(ctx, key, sandbox) })
 
-	require.NoError(t, env.GetWorkflowError())
-	require.Equal(t, []string{"result:a", "result/b"}, read)
-	require.Equal(t, []string{RunFile, ResultsFile, ApprovedFile, MessagesFile, "results/result:a.json", "results/result%2Fb.json"}, put)
-	require.Equal(t, "transcript", string(staged[MessagesFile]))
-	require.Equal(t, "result/b", string(staged["results/result%2Fb.json"]))
-	approved := &mcv1.ApprovedRun{}
-	require.NoError(t, protojson.Unmarshal(staged[ApprovedFile], approved))
-	require.True(t, proto.Equal(held(), approved))
+			require.NoError(t, env.GetWorkflowError())
+			require.Equal(t, tt.wantRead, read)
+			require.Equal(t, tt.wantLimits, limits)
+			require.Equal(t, append([]string{RunFile, ResultsFile, ApprovedFile, MessagesFile}, tt.wantPut...), put)
+			var sizes []int
+			total := 0
+			for _, p := range tt.wantPut {
+				sizes = append(sizes, len(staged[p]))
+				total += len(staged[p])
+			}
+			require.Equal(t, tt.wantBytes, sizes)
+			require.LessOrEqual(t, total, resultsBudget)
+			require.Equal(t, "transcript", string(staged[MessagesFile]))
+			summary := &mcv1.ResultList{}
+			require.NoError(t, protojson.Unmarshal(staged[ResultsFile], summary))
+			require.Len(t, summary.GetItems(), len(tt.sizes))
+			approved := &mcv1.ApprovedRun{}
+			require.NoError(t, protojson.Unmarshal(staged[ApprovedFile], approved))
+			require.True(t, proto.Equal(held(), approved))
+		})
+	}
 }
 
 func TestAfter(t *testing.T) {
@@ -80,10 +147,12 @@ func TestAfter(t *testing.T) {
 		return &mcv1.ApprovedRun_Removal{PaperId: paper, Why: why}
 	}
 	tests := []struct {
-		name      string
-		reply     *mcv1.RunChatMessageReplyRequest
-		listErr   error
-		replyErr  error
+		name     string
+		reply    *mcv1.RunChatMessageReplyRequest
+		listErr  error
+		replyErr error
+		// latest is the approved revision read after the post, when set.
+		latest    uint32
 		wantPosts int
 		// wantFeedback is in the feedback; wantEnds in the error that ends
 		// the Operant; neither, the reply posts.
@@ -142,6 +211,16 @@ func TestAfter(t *testing.T) {
 			wantFeedback: "409 stale_revision: base 2",
 		},
 		{
+			name: "error - a proposal's 409 stale_revision is feedback naming the latest's removals",
+			reply: &mcv1.RunChatMessageReplyRequest{Text: "x", Cites: cites, InReplyTo: 3, Proposal: &mcv1.RunChatMessage_Proposal{
+				BaseRevision: 2, Removed: []*mcv1.ApprovedRun_Removal{removal("paper-b", "w")},
+			}},
+			replyErr:     temporal.NewNonRetryableApplicationError("409 stale_revision: base 2", "stale_revision", nil),
+			latest:       3,
+			wantPosts:    1,
+			wantFeedback: `latest approved revision is 3, whose removals are {"removed":[{"paperId":"paper-b"`,
+		},
+		{
 			name:         "error - a 422 invalid_content is feedback",
 			reply:        &mcv1.RunChatMessageReplyRequest{Text: "x", Cites: cites, InReplyTo: 3},
 			replyErr:     temporal.NewNonRetryableApplicationError("422 invalid_content: no such cell", "invalid_content", nil),
@@ -165,13 +244,24 @@ func TestAfter(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			register(env, ListMessagesName, func(context.Context, *mcv1.RunChatMessageListRequest) (*mcv1.RunChatMessageList, error) {
-				return &mcv1.RunChatMessageList{Items: listed}, tt.listErr
-			})
-			register(env, ReadApprovedName, func(context.Context, *mcv1.ApprovedRunGetRequest) (*mcv1.ApprovedRun, error) {
-				return held(), nil
+			register(env, ListMessagesName, func(_ context.Context, in *mcv1.RunChatMessageListRequest) (*mcv1.RunChatMessageList, error) {
+				require.Equal(t, tt.reply.GetInReplyTo()-1, in.GetAfter())
+				out := &mcv1.RunChatMessageList{}
+				for _, m := range listed {
+					if m.GetSeq() > in.GetAfter() {
+						out.Items = append(out.Items, m)
+					}
+				}
+				return out, tt.listErr
 			})
 			var posted []*mcv1.RunChatMessageReplyRequest
+			register(env, ReadApprovedName, func(context.Context, *mcv1.ApprovedRunGetRequest) (*mcv1.ApprovedRun, error) {
+				approved := held()
+				if posted != nil && tt.latest != 0 {
+					approved.Revision = tt.latest
+				}
+				return approved, nil
+			})
 			register(env, ReplyName, func(_ context.Context, in *mcv1.RunChatMessageReplyRequest) (*mcv1.RunChatMessage, error) {
 				posted = append(posted, in)
 				return &mcv1.RunChatMessage{}, tt.replyErr

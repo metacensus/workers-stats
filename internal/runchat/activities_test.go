@@ -43,23 +43,25 @@ func token(t *testing.T) string {
 }
 
 func TestActivities_ReadTranscript(t *testing.T) {
-	// Twenty messages of 100 KiB each: about twice what a file may move.
+	// Twenty messages of 10 KiB each: past transcriptMax.
 	list := &mcv1.RunChatMessageList{}
 	for seq := uint32(1); seq <= 20; seq++ {
-		list.Items = append(list.Items, member(seq, strings.Repeat("x", 100<<10)))
+		list.Items = append(list.Items, member(seq, strings.Repeat("x", 10<<10)))
 	}
 
 	got, err := serving(t, list).ReadTranscript(context.Background(), key)
 
 	require.NoError(t, err)
-	require.LessOrEqual(t, len(got), handle.MaxFileBytes)
+	require.LessOrEqual(t, len(got), transcriptMax)
 	staged := &mcv1.RunChatMessageList{}
 	require.NoError(t, protojson.Unmarshal(got, staged))
-	var seqs []uint32
-	for _, m := range staged.GetItems() {
-		seqs = append(seqs, m.GetSeq())
+	n := len(staged.GetItems())
+	require.Less(t, n, 20)
+	// The newest that fit: one more would not.
+	require.Greater(t, len(got)+10<<10, transcriptMax)
+	for i, m := range staged.GetItems() {
+		require.Equal(t, uint32(20-n+1+i), m.GetSeq())
 	}
-	require.Equal(t, []uint32{11, 12, 13, 14, 15, 16, 17, 18, 19, 20}, seqs)
 }
 
 func TestActivities_ReadResult(t *testing.T) {
@@ -76,17 +78,25 @@ func TestActivities_ReadResult(t *testing.T) {
 	tests := []struct {
 		name     string
 		result   *mcv1.Result
+		limit    int
 		wantRows int
+		wantNil  bool
 	}{
-		{name: "success - a result that fits is staged whole", result: result(3, 10), wantRows: 3},
-		{name: "success - a result past what a file moves is staged as its head of rows that fits, with their evidence", result: result(20, 100<<10), wantRows: 10},
+		{name: "success - a result that fits is staged whole", result: result(3, 10), limit: resultsBudget, wantRows: 3},
+		{name: "success - a result past the limit is staged as its head of rows that fits, with their evidence", result: result(5, 100<<10), limit: 250 << 10, wantRows: 2},
+		{name: "success - a limit past what a file moves is held to it", result: result(20, 100<<10), limit: 4 << 20, wantRows: 10},
+		{name: "success - a result of which not one row fits is nil", result: result(3, 100<<10), limit: 50 << 10, wantNil: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := serving(t, tt.result).ReadResult(context.Background(), &mcv1.ResultGetRequest{TopicId: "t", RunId: "r", ResultId: "result:a"})
+			got, err := serving(t, tt.result).ReadResult(context.Background(), &mcv1.ResultGetRequest{TopicId: "t", RunId: "r", ResultId: "result:a"}, tt.limit)
 
 			require.NoError(t, err)
-			require.LessOrEqual(t, len(got), handle.MaxFileBytes)
+			if tt.wantNil {
+				require.Nil(t, got)
+				return
+			}
+			require.LessOrEqual(t, len(got), min(tt.limit, handle.MaxFileBytes))
 			staged := &mcv1.Result{}
 			require.NoError(t, protojson.Unmarshal(got, staged))
 			require.Len(t, staged.GetRows(), tt.wantRows)

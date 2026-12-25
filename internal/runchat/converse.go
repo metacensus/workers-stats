@@ -117,9 +117,15 @@ func (s *session) conversation(after uint32) *mcv1.RunChatMessageListRequest {
 // already handed on is a no-op. Older messages reach it through the
 // transcript Prepare stages. A read that fails is noted as the answer to the
 // first seq fresh would have read; a seq that is no member message leaves the
-// note refused, and only logged.
+// note refused, and only logged. A re-signal's failed read is only logged:
+// its message was handed on, and the seq past it may be a message whose own
+// signal is still to come, which the note would take the key of.
 func (s *session) answer(ctx workflow.Context, after uint32) {
 	fresh, err := s.fresh(ctx, after)
+	if err != nil && after < s.seen {
+		workflow.GetLogger(ctx).Error("conversation not read on a re-signal", "error", err)
+		return
+	}
 	if err != nil {
 		s.note(ctx, max(after, s.seen)+1, "conversation not read", err)
 		return

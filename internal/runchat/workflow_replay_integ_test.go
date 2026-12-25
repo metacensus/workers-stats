@@ -191,11 +191,11 @@ func (a *replayAPI) register(w worker.ActivityRegistry) {
 			{Id: "result:paper-b", PaperId: "paper-b", SchemaVersion: "v1", Rows: 1},
 		}}, nil
 	})
-	reg(ReadResultName, func(_ context.Context, in *mcv1.ResultGetRequest) ([]byte, error) {
+	reg(ReadResultName, func(_ context.Context, in *mcv1.ResultGetRequest, limit int) ([]byte, error) {
 		if in.GetResultId() == "result:paper-a" {
-			return head(replayResult("paper-a", "4"))
+			return head(replayResult("paper-a", "4"), limit)
 		}
-		return head(replayResult("paper-b", "7"))
+		return head(replayResult("paper-b", "7"), limit)
 	})
 	reg(ReadApprovedName, func(context.Context, *mcv1.ApprovedRunGetRequest) (*mcv1.ApprovedRun, error) {
 		return replayApproved(), nil
@@ -204,7 +204,7 @@ func (a *replayAPI) register(w worker.ActivityRegistry) {
 		return a.list(in.GetAfter()), nil
 	})
 	reg(ReadTranscriptName, func(context.Context, *mcv1.RunChatMessageListRequest) ([]byte, error) {
-		return newest(a.list(0))
+		return newest(a.list(0), transcriptMax)
 	})
 	reg(ReplyName, func(_ context.Context, in *mcv1.RunChatMessageReplyRequest) (*mcv1.RunChatMessage, error) {
 		a.mu.Lock()
