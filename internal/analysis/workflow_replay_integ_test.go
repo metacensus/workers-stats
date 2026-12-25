@@ -3,37 +3,26 @@
 package analysis
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	enumspb "go.temporal.io/api/enums/v1"
-	historypb "go.temporal.io/api/history/v1"
-	"go.temporal.io/api/temporalproto"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
-	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/durationpb"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
-	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
-	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
+	"github.com/metacensus/workers-stats/internal/record"
 )
 
 // The recordings' invented records: a spec of three studies, its analysis,
@@ -44,11 +33,6 @@ const (
 	replayAnalysis = "analysis:replay-1"
 	replayFinished = "analysis:replay-0"
 	replayMember   = "user:replay-a"
-	// The sandbox the stand-in orchestrator assigns, and the ids
-	// sandbox.proto fixes for the orchestrator and a sandbox's workflow.
-	replaySandbox = "sb-1"
-	orchestrator  = "sandboxes"
-	sandboxQueue  = "sandbox-" + replaySandbox
 )
 
 var replayRows = []Row{
@@ -152,29 +136,12 @@ func TestRecord(t *testing.T) {
 		{workflow: AnswerPythonName, name: "replied-with-proposal", text: "Would random effects suit these studies?", turns: finish(proposal)},
 	}
 
-	temporalCLI, err := exec.LookPath("temporal")
-	if err != nil {
-		t.Fatal(err)
-	}
 	stats, err := filepath.Abs(filepath.Join("..", "..", "stats"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Every identity reads replay, as the recorded histories do.
-	const replay = "replay"
-	options := worker.Options{Identity: replay}
-	server, err := testsuite.StartDevServer(t.Context(), testsuite.DevServerOptions{ExistingPath: temporalCLI, ClientOptions: &client.Options{Identity: replay}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = server.Stop() }()
-	c := server.Client()
+	c := record.Start(t)
 	ctx := t.Context()
-	for _, id := range []string{orchestrator, "sandbox/" + replaySandbox} {
-		if _, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: "unpolled"}, "placeholder"); err != nil {
-			t.Fatal(err)
-		}
-	}
 
 	for _, tt := range tests {
 		t.Run(tt.workflow+"/"+tt.name, func(t *testing.T) {
@@ -189,17 +156,8 @@ func TestRecord(t *testing.T) {
 			if tt.text != "" {
 				api.messages = []*mcv1.AnalysisChatMessage{{Seq: 1, Role: mcv1.AnalysisChatMessage_Member, UserId: replayMember, Text: tt.text, About: tt.about}}
 			}
-			box := &replayBox{dir: t.TempDir(), stats: stats}
-
-			tools := worker.New(c, sandboxQueue, options)
-			sandboxv1.RegisterPutFileActivity(tools, box.put)
-			sandboxv1.RegisterGetFileActivity(tools, box.get)
-			sandboxv1.RegisterRunActivity(tools, box.run)
-			if err := tools.Start(); err != nil {
-				t.Fatal(err)
-			}
-			defer tools.Stop()
-			w := worker.New(c, "operant", options)
+			record.Serve(t, c, &record.Box{Dir: t.TempDir(), Stats: stats})
+			w := worker.New(c, "operant", record.Options)
 			Register(w)
 			api.register(w)
 			agentv1.RegisterCallModelActivity(w, func(_ context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
@@ -223,7 +181,7 @@ func TestRecord(t *testing.T) {
 			if tt.workflow == AnalyzePythonName {
 				charter = &mcv1.AnalysisGetRequest{TopicId: replayTopic, AnalysisId: replayAnalysis}
 			}
-			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: replayID, TaskQueue: "operant"}, tt.workflow, charter)
+			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: record.ID, TaskQueue: "operant"}, tt.workflow, charter)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -231,24 +189,24 @@ func TestRecord(t *testing.T) {
 			started := c.GetWorkflow(ctx, run.GetID(), run.GetRunID())
 			switch tt.workflow {
 			case ConversePythonName:
-				signal(t, c, replayID, MessageSignalName, &mcv1.AnalysisChatMessageListRequest{TopicId: replayTopic, AnalysisSpecId: replaySpec})
-				asked(t, c, run, operant.MessageSignalName, 1)
-				answerer := replayID + "/answer-1"
+				record.Signal(t, c, record.ID, MessageSignalName, &mcv1.AnalysisChatMessageListRequest{TopicId: replayTopic, AnalysisSpecId: replaySpec})
+				record.Asked(t, c, run, operant.MessageSignalName, 1)
+				answerer := record.ID + "/answer-1"
 				if tt.continued {
-					lease(t, c, child(t, c, answerer))
+					record.Lease(t, c, record.Child(t, c, answerer))
 					for !api.replied() {
 						time.Sleep(100 * time.Millisecond)
 					}
 					for range signalsPerRun - 1 {
-						signal(t, c, replayID, MessageSignalName, &mcv1.AnalysisChatMessageListRequest{TopicId: replayTopic, AnalysisSpecId: replaySpec, After: 1})
+						record.Signal(t, c, record.ID, MessageSignalName, &mcv1.AnalysisChatMessageListRequest{TopicId: replayTopic, AnalysisSpecId: replaySpec, After: 1})
 					}
-					continuedAsNew(t, c, started)
+					record.ContinuedAsNew(t, c, started)
 				}
-				cancel(t, c, run)
+				record.Cancel(t, c, run)
 				// Its parent's close cancels the answerer; the next scenario starts one of the same id.
 				_ = c.GetWorkflow(ctx, answerer, "").Get(ctx, nil)
 			case AnalyzePythonName:
-				lease(t, c, run)
+				record.Lease(t, c, run)
 				err := run.Get(ctx, nil)
 				if tt.rowsErr == nil && err != nil {
 					t.Fatalf("want completed, got %v", err)
@@ -260,15 +218,15 @@ func TestRecord(t *testing.T) {
 					t.Fatalf("posted %v", posts)
 				}
 			case AnswerPythonName:
-				signal(t, c, replayID, operant.MessageSignalName, &operantv1.MessageInput{From: replayMember, Text: "[seq] 1\n\n" + tt.text})
-				lease(t, c, run)
-				resulted(t, c, run)
+				record.Signal(t, c, record.ID, operant.MessageSignalName, &operantv1.MessageInput{From: replayMember, Text: "[seq] 1\n\n" + tt.text})
+				record.Lease(t, c, run)
+				record.Resulted(t, c, run)
 				if !api.replied() {
 					t.Fatal("the answerer posted no reply")
 				}
-				cancel(t, c, run)
+				record.Cancel(t, c, run)
 			}
-			write(t, c, started, file)
+			record.Write(t, c, started, file)
 		})
 	}
 }
@@ -315,7 +273,7 @@ func (a *replayAPI) register(w worker.ActivityRegistry) {
 		return a.list(in.GetAfter()), nil
 	})
 	reg(TranscriptName, func(context.Context, *mcv1.AnalysisChatMessageListRequest) ([]byte, error) {
-		return pretty(a.list(0))
+		return Pretty(a.list(0))
 	})
 	reg(ReplyName, func(_ context.Context, in *mcv1.AnalysisChatMessageReplyRequest) (*mcv1.AnalysisChatMessage, error) {
 		a.mu.Lock()
@@ -355,170 +313,4 @@ func (a *replayAPI) posts() []*mcv1.AnalysisUpdateRequest {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return slices.Clone(a.posted)
-}
-
-// replayBox is the sandbox: a directory standing for /workspace, whose
-// commands run on the host, under the stats project's environment.
-type replayBox struct {
-	dir, stats string
-}
-
-func (b *replayBox) put(_ context.Context, in *sandboxv1.PutFileInput) (*sandboxv1.PutFileResult, error) {
-	path := filepath.Join(b.dir, in.GetPath())
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, err
-	}
-	return &sandboxv1.PutFileResult{}, os.WriteFile(path, in.GetData(), 0o644)
-}
-
-func (b *replayBox) get(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
-	data, err := os.ReadFile(filepath.Join(b.dir, in.GetPath()))
-	if err != nil {
-		return nil, temporal.NewNonRetryableApplicationError(in.GetPath()+": no such file", "NotFound", nil)
-	}
-	return &sandboxv1.GetFileResult{Data: data}, nil
-}
-
-// run runs a command with /workspace and /tmp read as the box's own, and its
-// output read back as the sandbox's.
-func (b *replayBox) run(ctx context.Context, in *sandboxv1.RunInput) (*sandboxv1.RunResult, error) {
-	command := strings.NewReplacer("/workspace", b.dir, "/tmp/", b.dir+"/tmp/").Replace(in.GetArgs().GetCommand())
-	cmd := exec.CommandContext(ctx, "uv", "run", "--quiet", "--frozen", "--project", b.stats, "--", "sh", "-c", command)
-	cmd.Dir = b.dir
-	output, err := cmd.CombinedOutput()
-	var exit *exec.ExitError
-	if err != nil && !errors.As(err, &exit) {
-		return nil, err
-	}
-	state := &execdv1.State{Status: execdv1.Status_STATUS_EXITED}
-	if exit != nil {
-		state.Exit = int32(exit.ExitCode())
-	}
-	return &sandboxv1.RunResult{Process: "p1", State: state, Output: strings.ReplaceAll(strings.TrimSpace(string(output)), b.dir, "/workspace")}, nil
-}
-
-// lease answers run's request for a sandbox and its request for a lease on it.
-func lease(t *testing.T, c client.Client, run client.WorkflowRun) {
-	t.Helper()
-	asked(t, c, run, sandboxv1.RequestSignalName, 1)
-	signal(t, c, run.GetID(), sandboxv1.SandboxAssignSignalName, &sandboxv1.SandboxAssignInput{SandboxId: replaySandbox})
-	asked(t, c, run, sandboxv1.LeaseRequestSignalName, 1)
-	signal(t, c, run.GetID(), sandboxv1.SandboxLeaseGrantSignalName, &sandboxv1.SandboxLeaseGrantInput{Lease: &sandboxv1.Lease{
-		SandboxId: replaySandbox, TaskQueue: sandboxQueue, Mode: sandboxv1.Mode_MODE_WRITE,
-		Expiry: timestamppb.New(time.Now().Add(time.Hour)), RenewBefore: durationpb.New(5 * time.Minute),
-	}})
-}
-
-func signal(t *testing.T, c client.Client, id, name string, arg any) {
-	t.Helper()
-	if err := c.SignalWorkflow(t.Context(), id, "", name, arg); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// cancel cancels run and waits until it has.
-func cancel(t *testing.T, c client.Client, run client.WorkflowRun) {
-	t.Helper()
-	if err := c.CancelWorkflow(t.Context(), run.GetID(), ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := run.Get(t.Context(), nil); !temporal.IsCanceledError(err) {
-		t.Fatalf("want cancelled, got %v", err)
-	}
-}
-
-// write writes run's history to file, as `temporal workflow show --output
-// json` writes it, the recording host's name in sticky queues reading replay.
-func write(t *testing.T, c client.Client, run client.WorkflowRun, file string) {
-	t.Helper()
-	data, err := temporalproto.CustomJSONMarshalOptions{Indent: "  "}.Marshal(history(t, c, run))
-	if err != nil {
-		t.Fatal(err)
-	}
-	host, err := os.Hostname()
-	if err != nil {
-		t.Fatal(err)
-	}
-	data = bytes.ReplaceAll(data, []byte(`"`+host+`:`), []byte(`"replay:`))
-	if err := os.WriteFile(file, append(data, '\n'), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// asked waits until the run has sent signal the n-th time and gone back to waiting.
-func asked(t *testing.T, c client.Client, run client.WorkflowRun, signal string, n int) {
-	t.Helper()
-	for {
-		var sent, delivered int64
-		sends := 0
-		for _, e := range history(t, c, run).GetEvents() {
-			switch {
-			case e.GetSignalExternalWorkflowExecutionInitiatedEventAttributes().GetSignalName() == signal:
-				if sends++; sends == n {
-					sent = e.GetEventId()
-				}
-			case sent > 0 && e.GetExternalWorkflowExecutionSignaledEventAttributes().GetInitiatedEventId() == sent:
-				delivered = e.GetEventId()
-			case delivered > 0 && e.GetEventType() == enumspb.EVENT_TYPE_WORKFLOW_TASK_COMPLETED:
-				return
-			}
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
-// child waits until the workflow id has started, and is its run.
-func child(t *testing.T, c client.Client, id string) client.WorkflowRun {
-	t.Helper()
-	for {
-		if _, err := c.DescribeWorkflow(t.Context(), id, ""); err == nil {
-			return c.GetWorkflow(t.Context(), id, "")
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
-func continuedAsNew(t *testing.T, c client.Client, run client.WorkflowRun) {
-	t.Helper()
-	for {
-		for _, e := range history(t, c, run).GetEvents() {
-			if e.GetEventType() == enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW {
-				return
-			}
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
-// resulted waits until the Operant's Result holds an output.
-func resulted(t *testing.T, c client.Client, run client.WorkflowRun) {
-	t.Helper()
-	for {
-		value, err := c.QueryWorkflow(t.Context(), run.GetID(), "", operant.GetResultQueryName)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var r *operantv1.Result
-		if err := value.Get(&r); err != nil {
-			t.Fatal(err)
-		}
-		if r.GetOutput() != nil {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
-func history(t *testing.T, c client.Client, run client.WorkflowRun) *historypb.History {
-	t.Helper()
-	var h historypb.History
-	events := c.GetWorkflowHistory(t.Context(), run.GetID(), run.GetRunID(), false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
-	for events.HasNext() {
-		e, err := events.Next()
-		if err != nil {
-			t.Fatal(err)
-		}
-		h.Events = append(h.Events, e)
-	}
-	return &h
 }

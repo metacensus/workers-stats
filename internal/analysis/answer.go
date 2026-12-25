@@ -47,12 +47,12 @@ const (
 // about; any other ends the Operant.
 var replyInvalid = []string{"message_invalid", "stale_revision", "sandbox_changed", "invalid_content"}
 
-// posting runs Reply. Its timeout outlasts the API client's, so a call that
-// hangs fails in the activity.
-func posting(ctx workflow.Context) workflow.Context {
+// Posting runs a reply's post. Its timeout outlasts the API client's, so a
+// call that hangs fails in the activity.
+func Posting(ctx workflow.Context) workflow.Context {
 	opts := workflow.GetActivityOptions(ctx)
 	opts.StartToCloseTimeout = 2 * time.Minute
-	opts.RetryPolicy = bounded
+	opts.RetryPolicy = Bounded
 	return workflow.WithActivityOptions(ctx, opts)
 }
 
@@ -86,8 +86,8 @@ const answerAboutChange = "answer-about"
 // Agent message answers.
 const answerKeyChange = "answer-reply-key"
 
-// bounded retries an activity a few times over about a minute.
-var bounded = &temporal.RetryPolicy{InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 30 * time.Second, MaximumAttempts: 5}
+// Bounded retries an activity a few times over about a minute.
+var Bounded = &temporal.RetryPolicy{InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 30 * time.Second, MaximumAttempts: 5}
 
 //go:embed answer.md
 var answerTemplate string
@@ -125,7 +125,7 @@ func Answerer(name, sandbox string) operant.Operant[*mcv1.AnalysisChatMessageLis
 // far, the newest messages that fit in a file. It overwrites both, so it runs
 // again on each new sandbox and on each warm wake.
 func prepareAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest, sandbox *sandboxv1.Handle) error {
-	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
 	var spec *mcv1.AnalysisSpec
 	read := &mcv1.AnalysisSpecGetRequest{TopicId: charter.GetTopicId(), AnalysisSpecId: charter.GetAnalysisSpecId()}
 	if err := workflow.ExecuteActivity(ctx, ReadSpecName, read).Get(ctx, &spec); err != nil {
@@ -145,7 +145,7 @@ func prepareAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRe
 	} else if err := workflow.ExecuteActivity(ctx, TranscriptName, list).Get(ctx, &messagesData); err != nil {
 		return err
 	}
-	specData, err := pretty(spec)
+	specData, err := Pretty(spec)
 	if err != nil {
 		return err
 	}
@@ -156,7 +156,8 @@ func prepareAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRe
 	return handle.Put(ctx, sandbox, MessagesFile, messagesData)
 }
 
-func pretty(m proto.Message) ([]byte, error) {
+// Pretty is m as a staged file holds it: protojson, one field per line.
+func Pretty(m proto.Message) ([]byte, error) {
 	return protojson.MarshalOptions{Multiline: true}.Marshal(m)
 }
 
@@ -165,7 +166,7 @@ func newest(messages *mcv1.AnalysisChatMessageList) ([]byte, error) {
 	items := messages.GetItems()
 	var failed error
 	from := sort.Search(len(items)+1, func(from int) bool {
-		data, err := pretty(&mcv1.AnalysisChatMessageList{Items: items[from:]})
+		data, err := Pretty(&mcv1.AnalysisChatMessageList{Items: items[from:]})
 		if err != nil {
 			failed = err
 			return true
@@ -175,7 +176,7 @@ func newest(messages *mcv1.AnalysisChatMessageList) ([]byte, error) {
 	if failed != nil {
 		return nil, failed
 	}
-	return pretty(&mcv1.AnalysisChatMessageList{Items: items[from:]})
+	return Pretty(&mcv1.AnalysisChatMessageList{Items: items[from:]})
 }
 
 // afterAnswer posts the agent's reply, each artifact it names appended as
@@ -197,58 +198,58 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequ
 		data, err := handle.Get(ctx, sandbox, path)
 		var missing *temporal.ApplicationError
 		if errors.As(err, &missing) && missing.NonRetryable() {
-			return feedback(fmt.Sprintf("%s could not be read: %v. Name only files this sandbox holds, or [] for none", path, err))
+			return Feedback(fmt.Sprintf("%s could not be read: %v. Name only files this sandbox holds, or [] for none", path, err))
 		}
 		if err != nil {
-			return ends(err)
+			return Ends(err)
 		}
 		if !utf8.Valid(data) || len(data) > artifactMax {
-			return feedback(fmt.Sprintf("%s is not text a reply can carry: name only text artifacts under %d KiB, or describe it in the reply", path, artifactMax>>10))
+			return Feedback(fmt.Sprintf("%s is not text a reply can carry: name only text artifacts under %d KiB, or describe it in the reply", path, artifactMax>>10))
 		}
 		fmt.Fprintf(&text, "\n\n%s:\n```\n%s\n```", path, strings.TrimRight(string(data), "\n")) //workflowcheck:ignore it formats strings alone.
 	}
 	reply.Text = text.String()
 	if strings.TrimSpace(reply.Text) == "" {
-		return feedback("the reply has no text")
+		return Feedback("the reply has no text")
 	}
 	if v := workflow.GetVersion(ctx, planProposalChange, workflow.DefaultVersion, 2); v >= 1 {
 		plan, err := Plan(reply.GetProposal().GetPlan())
 		if err != nil {
 			if errors.Is(err, errOtherInput) {
-				return feedback(fmt.Sprintf("the proposal's plan: %v. An effect_sizes step reads %s", err, rowsInput))
+				return Feedback(fmt.Sprintf("the proposal's plan: %v. An effect_sizes step reads %s", err, rowsInput))
 			}
-			return feedback(fmt.Sprintf("the proposal's plan: %v", err))
+			return Feedback(fmt.Sprintf("the proposal's plan: %v", err))
 		}
 		if p := reply.GetProposal(); p != nil && workflow.GetVersion(ctx, proposalMeasureChange, workflow.DefaultVersion, 1) == 1 {
 			if err := measures(p.GetPlan(), p.GetSelection().GetMeasure()); err != nil {
-				return feedback("the proposal: " + err.Error())
+				return Feedback("the proposal: " + err.Error())
 			}
 		}
 		if p := reply.GetProposal(); p != nil && workflow.GetVersion(ctx, proposalLeftOutChange, workflow.DefaultVersion, 1) == 1 {
 			if err := planNamesLeftOut(&mcv1.AnalysisSpec{Comparability: p.GetComparability(), Plan: p.GetPlan()}); err != nil {
-				return feedback("the proposal: " + err.Error())
+				return Feedback("the proposal: " + err.Error())
 			}
 		}
 		if p := reply.GetProposal(); p != nil && workflow.GetVersion(ctx, proposalAdjustmentChange, workflow.DefaultVersion, 1) == 1 {
 			if err := adjusted(p.GetPlan(), p.GetSelection()); err != nil {
-				return feedback("the proposal: " + err.Error())
+				return Feedback("the proposal: " + err.Error())
 			}
 		}
 		if reply.GetProposal() != nil && checksProposals(ctx, sandboxName, v) {
 			if err := handle.Put(ctx, sandbox, ProposalFile, plan); err != nil {
-				return ends(err)
+				return Ends(err)
 			}
 			exit, err := handle.Run(ctx, sandbox, checkProposal, time.Minute)
 			if err != nil {
-				return ends(err)
+				return Ends(err)
 			}
 			exited := exit.State.GetStatus() == execdv1.Status_STATUS_EXITED
 			switch {
 			case exited && exit.State.GetExit() == 0:
 			case exited && exit.State.GetExit() == 1:
-				return feedback("stats-run refused the proposal's plan:\n" + tail(exit.Output) + "\nstats-run --calls prints the calls and parameters a plan may use")
+				return Feedback("stats-run refused the proposal's plan:\n" + tail(exit.Output) + "\nstats-run --calls prints the calls and parameters a plan may use")
 			default:
-				return ends(fmt.Errorf("%s: %s", checkProposal, tail(masked(exit.Output))))
+				return Ends(fmt.Errorf("%s: %s", checkProposal, tail(masked(exit.Output))))
 			}
 		}
 	}
@@ -256,10 +257,10 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequ
 	if workflow.GetVersion(ctx, answerKeyChange, workflow.DefaultVersion, 1) == 1 {
 		var err error
 		if list, err = messages(ctx, charter); err != nil {
-			return ends(err)
+			return Ends(err)
 		}
 		if why := unanswered(list, reply.GetInReplyTo()); why != "" {
-			return feedback(why)
+			return Feedback(why)
 		}
 	}
 	if workflow.GetVersion(ctx, answerAboutChange, workflow.DefaultVersion, 1) == 1 && proto.Size(reply.GetAbout()) == 0 {
@@ -272,24 +273,24 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequ
 		}
 		reply.About = unansweredAbout(list)
 	}
-	err := workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil)
+	err := workflow.ExecuteActivity(Posting(ctx), ReplyName, reply).Get(ctx, nil)
 	var app *temporal.ApplicationError
 	if errors.As(err, &app) && app.Type() == "not_found" && reply.GetAbout().GetAnalysisId() != "" {
-		return feedback(fmt.Sprintf("about.analysisId %q names no Analysis: name one a member's about names, or leave about unset", reply.GetAbout().GetAnalysisId()))
+		return Feedback(fmt.Sprintf("about.analysisId %q names no Analysis: name one a member's about names, or leave about unset", reply.GetAbout().GetAnalysisId()))
 	}
 	if errors.As(err, &app) && slices.Contains(replyInvalid, app.Type()) {
-		return feedback(app.Message())
+		return Feedback(app.Message())
 	}
 	if errors.As(err, &app) && app.Type() == "already_exists" {
 		workflow.GetLogger(ctx).Error("the answer lost its key to an earlier message", "inReplyTo", reply.GetInReplyTo())
 		return nil
 	}
-	return ends(err)
+	return Ends(err)
 }
 
 // messages reads the whole conversation.
 func messages(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
-	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
 	var list *mcv1.AnalysisChatMessageList
 	req := &mcv1.AnalysisChatMessageListRequest{TopicId: charter.GetTopicId(), AnalysisSpecId: charter.GetAnalysisSpecId()}
 	err := workflow.ExecuteActivity(ctx, ListMessagesName, req).Get(ctx, &list)

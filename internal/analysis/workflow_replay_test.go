@@ -7,10 +7,6 @@ import (
 	"go.temporal.io/sdk/worker"
 )
 
-// replayID is the workflow id the replayer runs every history as, and so the
-// id each is recorded under: a Conversation names its answerer from it.
-const replayID = "ReplayId"
-
 // Histories come from TestRecord.
 func TestReplay(t *testing.T) {
 	files, err := filepath.Glob("testdata/replay/*/*.json")

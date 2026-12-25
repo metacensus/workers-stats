@@ -151,7 +151,7 @@ func TestFailUnsealed(t *testing.T) {
 			}
 			sealed{env}.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ converter.RawValue, _ *operantv1.Resume, _ *operantv1.Origin) (*operantv1.Result, error) {
 				if tt.readErr != nil {
-					ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
+					ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
 					return nil, workflow.ExecuteActivity(ctx, ReadAnalysisName, charter).Get(ctx, nil)
 				}
 				return nil, tt.err
