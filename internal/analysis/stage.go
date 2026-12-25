@@ -77,6 +77,7 @@ func Plan(plan []*mcv1.AnalysisStep) ([]byte, error) {
 		}
 		steps = append(steps, compact.Bytes())
 	}
+	//workflowcheck:ignore MarshalIndent of a slice of raw messages walks no map: the same steps give the same bytes.
 	out, err := json.MarshalIndent(steps, "", "  ")
 	if err != nil {
 		return nil, err
@@ -102,6 +103,7 @@ func RowsCSV(rows []Row) ([]byte, error) {
 // Checksums is sha256sum's check file for files, by path.
 func Checksums(files map[string][]byte) []byte {
 	var out bytes.Buffer
+	//workflowcheck:ignore the keys are sorted before they are read, and Fprintf formats no pointer.
 	for _, path := range slices.Sorted(maps.Keys(files)) {
 		fmt.Fprintf(&out, "%x  %s\n", sha256.Sum256(files[path]), path)
 	}

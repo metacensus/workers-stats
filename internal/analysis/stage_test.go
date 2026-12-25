@@ -83,12 +83,24 @@ func TestChecksums(t *testing.T) {
 		string(got))
 }
 
+// needsUV skips where uv is not installed, and fails in CI: stats-run runs
+// under uv.
+func needsUV(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("uv"); err == nil {
+		return
+	}
+	const why = "stats-run runs under uv, which is not on PATH"
+	if os.Getenv("CI") != "" {
+		t.Fatal(why)
+	}
+	t.Skip(why) //nolint:forbidigo // the gate itself: it skips only outside CI.
+}
+
 // TestStagedFilesRun runs stats-run over what Prepare stages, so the Go
 // staging and the Python runner agree on the files between them.
 func TestStagedFilesRun(t *testing.T) {
-	if _, err := exec.LookPath("uv"); err != nil {
-		t.Skip("needs uv")
-	}
+	needsUV(t)
 	dir := t.TempDir()
 	plan, err := Plan(fixtureSpec(t).GetPlan())
 	require.NoError(t, err)
