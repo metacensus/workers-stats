@@ -21,16 +21,11 @@ $(SHARED)/release.mk:
 ## check — every gate: lint and test
 check: shared lint test
 
-GOLANGCI_LINT_VERSION := v2.14.0
-WORKFLOWCHECK_VERSION := v0.7.0
 BIN := $(CURDIR)/.bin
-# installed succeeds when .bin/$(1) is module version $(2), built by the Go this module selects.
-installed = go version -m $(BIN)/$(1) 2>/dev/null | awk -v v=$(2) -v g=$$(go env GOVERSION) 'NR == 1 { ok = $$2 == g } $$1 == "mod" && $$3 == v { m = 1 } END { exit !(ok && m) }'
 
-## tools — install golangci-lint and workflowcheck at their pinned versions into the gitignored .bin/
+## tools — install golangci-lint and workflowcheck from tools/go.mod into the gitignored .bin/
 tools:
-	@$(call installed,golangci-lint,$(GOLANGCI_LINT_VERSION)) || GOBIN=$(BIN) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
-	@$(call installed,workflowcheck,$(WORKFLOWCHECK_VERSION)) || GOBIN=$(BIN) go install go.temporal.io/sdk/contrib/tools/workflowcheck@$(WORKFLOWCHECK_VERSION)
+	cd tools && GOWORK=off GOBIN=$(BIN) go install tool
 
 ## lint — fail if Go is unformatted or fails vet, golangci-lint or workflowcheck, a script has a syntax error, or a Dockerfile fails BuildKit's checks (needs Docker)
 lint: tools
