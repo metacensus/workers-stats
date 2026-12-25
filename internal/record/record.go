@@ -9,7 +9,11 @@ package record
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,6 +82,7 @@ func Serve(t *testing.T, c client.Client, box *Box) {
 	sandboxv1.RegisterPutFileActivity(tools, box.Put)
 	sandboxv1.RegisterGetFileActivity(tools, box.Get)
 	sandboxv1.RegisterRunActivity(tools, box.Run)
+	sandboxv1.RegisterFetchActivity(tools, box.Fetch)
 	if err := tools.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -106,6 +111,33 @@ func (b *Box) Get(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.Get
 		return nil, temporal.NewNonRetryableApplicationError(in.GetPath()+": no such file", "NotFound", nil)
 	}
 	return &sandboxv1.GetFileResult{Data: data}, nil
+}
+
+// Fetch writes the object a URL names to its path under the box, once its
+// size and sha256 match.
+func (b *Box) Fetch(ctx context.Context, in *sandboxv1.FetchInput) (*sandboxv1.FetchResult, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, in.GetUrl(), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(data)
+	if resp.StatusCode != http.StatusOK || uint64(len(data)) != in.GetSize() || hex.EncodeToString(sum[:]) != in.GetSha256() {
+		return nil, errors.New(in.GetPath() + ": not the object staged")
+	}
+	path := filepath.Join(b.Dir, strings.TrimPrefix(in.GetPath(), "/workspace/"))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	return &sandboxv1.FetchResult{Path: in.GetPath()}, os.WriteFile(path, data, 0o644)
 }
 
 // Run runs a command with /workspace and /tmp read as the box's own, and its

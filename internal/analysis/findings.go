@@ -3,7 +3,6 @@ package analysis
 import (
 	"bytes"
 	"cmp"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,13 +51,13 @@ func ParseResults(data []byte) (*Results, error) {
 // Receipt is what the run read, ran and recorded: the staged rows' digest,
 // the library, one fit of the spec's revision at now, and every value. The
 // service sets each fit's after_result_seen.
-func Receipt(rows []byte, results *Results, revision uint32, now time.Time) *mcv1.AnalysisReceipt {
+func Receipt(rows Staged, results *Results, revision uint32, now time.Time) *mcv1.AnalysisReceipt {
 	values := make([]*mcv1.AnalysisReceipt_Value, len(results.Values))
 	for i, v := range results.Values {
 		values[i] = &mcv1.AnalysisReceipt_Value{Ref: v.Ref, Value: v.Value}
 	}
 	return &mcv1.AnalysisReceipt{
-		Manifest: fmt.Sprintf("sha256:%x", sha256.Sum256(rows)),
+		Manifest: "sha256:" + rows.Sha256,
 		Library:  results.Library,
 		Fits:     []*mcv1.AnalysisReceipt_Fit{{SpecRevision: revision, Time: timestamppb.New(now)}},
 		Values:   values,

@@ -97,7 +97,7 @@ func RowsCSV(rows []Row) ([]byte, error) {
 	if err := w.WriteAll(records); err != nil {
 		return nil, err
 	}
-	return sized("the table of studies", out.Bytes())
+	return out.Bytes(), nil
 }
 
 // Checksums is sha256sum's check file for files, by path.

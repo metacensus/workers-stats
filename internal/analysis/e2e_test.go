@@ -35,8 +35,8 @@ import (
 const sandboxImageEnv = "E2E_SANDBOX_IMAGE"
 
 // TestE2E carries the fixture's studies through prepare, a scripted finish,
-// the Operant's gates and after, against a fake API and the built image: the
-// Analysis posts Complete.
+// the Operant's gates and after, against a fake API, a store and the built
+// image: the Analysis posts Complete.
 func TestE2E(t *testing.T) {
 	image := os.Getenv(sandboxImageEnv)
 	if image == "" {
@@ -53,7 +53,7 @@ func TestE2E(t *testing.T) {
 		results, err := ParseResults(got.results)
 		require.NoError(t, err)
 		receipt := post.GetReceipt()
-		require.Equal(t, Receipt(read(t, "inputs/bcg.csv"), results, 2, time.Time{}).GetManifest(), receipt.GetManifest())
+		require.Equal(t, Receipt(digest(RowsFile, read(t, "inputs/bcg.csv")), results, 2, time.Time{}).GetManifest(), receipt.GetManifest())
 		require.Equal(t, results.Library, receipt.GetLibrary())
 		values := map[string]string{}
 		for _, v := range receipt.GetValues() {
@@ -168,10 +168,12 @@ func runE2E(t *testing.T, image string, out *mcv1.AnalysisUpdateRequest, change 
 	// Each command is a docker run, which the testsuite's 3s default cuts off.
 	env.SetTestTimeout(5 * time.Minute)
 	env.SetStartTime(time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))
-	(&Activities{API: client, Rows: ResultRows{API: client}}).Register(env)
+	store, _ := newStore(t)
+	(&Activities{API: client, Rows: ResultRows{API: client}, Store: store}).Register(env)
+	sandboxv1.RegisterGrantsActivities(env, store.Grants)
 	box := &sandboxDir{image: image, dir: t.TempDir()}
 	require.NoError(t, os.Chmod(box.dir, 0o777))
-	register(env, sandboxv1.PutFileActivityName, box.put)
+	register(env, sandboxv1.FetchActivityName, box.fetch)
 	register(env, sandboxv1.GetFileActivityName, box.get)
 	register(env, sandboxv1.RunActivityName, box.run)
 
@@ -362,8 +364,12 @@ type sandboxDir struct {
 	dir   string
 }
 
-func (s *sandboxDir) put(_ context.Context, in *sandboxv1.PutFileInput) (*sandboxv1.PutFileResult, error) {
-	path := filepath.Join(s.dir, in.GetPath())
+func (s *sandboxDir) fetch(ctx context.Context, in *sandboxv1.FetchInput) (*sandboxv1.FetchResult, error) {
+	data, err := fetched(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(s.dir, strings.TrimPrefix(in.GetPath(), "/workspace/"))
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return nil, err
 	}
@@ -371,7 +377,7 @@ func (s *sandboxDir) put(_ context.Context, in *sandboxv1.PutFileInput) (*sandbo
 	if err := os.Chmod(filepath.Dir(path), 0o777); err != nil {
 		return nil, err
 	}
-	return &sandboxv1.PutFileResult{}, os.WriteFile(path, in.GetData(), 0o666)
+	return &sandboxv1.FetchResult{Path: in.GetPath()}, os.WriteFile(path, data, 0o666)
 }
 
 func (s *sandboxDir) get(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {

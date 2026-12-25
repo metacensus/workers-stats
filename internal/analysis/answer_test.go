@@ -34,6 +34,24 @@ import (
 var conversation = &mcv1.AnalysisChatMessageListRequest{TopicId: "topic:bcg", AnalysisSpecId: "analysisspec:bcg"}
 
 func TestPrepareAnswer(t *testing.T) {
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	store := newStaging(env)
+	files := map[string][]byte{SpecFile: []byte(`{"revision": 4}`), MessagesFile: []byte(`{"items": []}`)}
+	register(env, StageAnswerName, func(_ context.Context, in *mcv1.AnalysisChatMessageListRequest) ([]Staged, error) {
+		require.True(t, proto.Equal(conversation, in), "staged for %v", in)
+		return store.stage(files, SpecFile, MessagesFile), nil
+	})
+
+	env.ExecuteWorkflow(func(ctx workflow.Context) error { return prepareAnswer(ctx, conversation, sandbox) })
+
+	require.NoError(t, env.GetWorkflowError())
+	require.Equal(t, []string{SpecFile, MessagesFile}, store.order)
+	require.Equal(t, files, store.fetched)
+}
+
+// TestPrepareAnswer_ByPut replays runs from before stageByURLChange, which
+// put the files through the sandbox's handle.
+func TestPrepareAnswer_ByPut(t *testing.T) {
 	tests := []struct {
 		name string
 		// before replays a run from before ReadTranscript.
@@ -46,6 +64,7 @@ func TestPrepareAnswer(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.OnGetVersion(stageByURLChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			register(env, ReadSpecName, func(_ context.Context, in *mcv1.AnalysisSpecGetRequest) (*mcv1.AnalysisSpec, error) {
 				require.Zero(t, in.GetRevision())
 				return &mcv1.AnalysisSpec{Id: in.GetAnalysisSpecId(), Revision: 4}, nil
@@ -89,20 +108,13 @@ func TestPrepareAnswer(t *testing.T) {
 // latest revision; TestPrepareWarm holds that a warm wake runs it.
 func TestPrepareAnswer_AgainStagesTheLatestRevision(t *testing.T) {
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	store := newStaging(env)
 	revision := uint32(3)
-	register(env, ReadSpecName, func(_ context.Context, in *mcv1.AnalysisSpecGetRequest) (*mcv1.AnalysisSpec, error) {
+	register(env, StageAnswerName, func(context.Context, *mcv1.AnalysisChatMessageListRequest) ([]Staged, error) {
 		revision++
-		return &mcv1.AnalysisSpec{Id: in.GetAnalysisSpecId(), Revision: revision}, nil
-	})
-	register(env, TranscriptName, func(context.Context, *mcv1.AnalysisChatMessageListRequest) ([]byte, error) {
-		return []byte("{}"), nil
-	})
-	var put []string
-	staged := map[string][]byte{}
-	register(env, sandboxv1.PutFileActivityName, func(_ context.Context, in *sandboxv1.PutFileInput) (*sandboxv1.PutFileResult, error) {
-		put = append(put, in.GetPath())
-		staged[in.GetPath()] = in.GetData()
-		return &sandboxv1.PutFileResult{}, nil
+		spec, err := Pretty(&mcv1.AnalysisSpec{Id: conversation.GetAnalysisSpecId(), Revision: revision})
+		require.NoError(t, err)
+		return store.stage(map[string][]byte{SpecFile: spec, MessagesFile: []byte("{}")}, SpecFile, MessagesFile), nil
 	})
 
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
@@ -113,9 +125,9 @@ func TestPrepareAnswer_AgainStagesTheLatestRevision(t *testing.T) {
 	})
 
 	require.NoError(t, env.GetWorkflowError())
-	require.Equal(t, []string{SpecFile, MessagesFile, SpecFile, MessagesFile}, put)
+	require.Equal(t, []string{SpecFile, MessagesFile, SpecFile, MessagesFile}, store.order)
 	spec := &mcv1.AnalysisSpec{}
-	require.NoError(t, protojson.Unmarshal(staged[SpecFile], spec))
+	require.NoError(t, protojson.Unmarshal(store.fetched[SpecFile], spec))
 	require.Equal(t, uint32(5), spec.GetRevision())
 }
 

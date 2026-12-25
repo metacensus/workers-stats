@@ -122,10 +122,17 @@ func Answerer(name, sandbox string) operant.Operant[*mcv1.AnalysisChatMessageLis
 }
 
 // prepareAnswer stages the spec's latest revision and its conversation so
-// far, the newest messages that fit in a file. It overwrites both, so it runs
-// again on each new sandbox and on each warm wake.
+// far, the newest messages that fit in a file, through the store. It
+// overwrites both, so it runs again on each new sandbox and on each warm wake.
 func prepareAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest, sandbox *sandboxv1.Handle) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
+	if workflow.GetVersion(ctx, stageByURLChange, workflow.DefaultVersion, 1) == 1 {
+		var staged []Staged
+		if err := workflow.ExecuteActivity(ctx, StageAnswerName, charter).Get(ctx, &staged); err != nil {
+			return err
+		}
+		return fetch(ctx, sandbox, staged)
+	}
 	var spec *mcv1.AnalysisSpec
 	read := &mcv1.AnalysisSpecGetRequest{TopicId: charter.GetTopicId(), AnalysisSpecId: charter.GetAnalysisSpecId()}
 	if err := workflow.ExecuteActivity(ctx, ReadSpecName, read).Get(ctx, &spec); err != nil {
