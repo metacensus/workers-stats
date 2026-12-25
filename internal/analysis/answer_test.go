@@ -160,6 +160,8 @@ func TestAfterAnswer(t *testing.T) {
 		unmeasured bool
 		// unkept replays one from before proposalLeftOutChange.
 		unkept bool
+		// unadjusted replays one from before proposalAdjustmentChange.
+		unadjusted bool
 		// sandbox is the answerer's, PythonSandbox when unset.
 		sandbox string
 		// checked: stats-run checks the proposal's plan and exits with
@@ -342,6 +344,25 @@ func TestAfterAnswer(t *testing.T) {
 			wantPosts: 1,
 		},
 		{
+			name: "error - a proposal whose plan marks rows as mixing adjusted ratios under counts is feedback",
+			text: "x",
+			proposal: &mcv1.AnalysisChatMessage_Proposal{
+				Selection: countsSpec().GetSelection(), Plan: marked("mixed_adjustment"),
+			},
+			wantFeedback: "the proposal: step s2 of the plan sets rows aside as mixing adjusted and unadjusted ratios",
+		},
+		{
+			name: "success - a run from before proposals were held to their counts posts one as it did",
+			text: "x",
+			proposal: &mcv1.AnalysisChatMessage_Proposal{
+				Selection: countsSpec().GetSelection(), Plan: marked("mixed_adjustment"),
+			},
+			unadjusted: true,
+			checked:    true,
+			wantText:   "x",
+			wantPosts:  1,
+		},
+		{
 			name:         "error - a 400 message_invalid is feedback",
 			text:         "x",
 			replyErr:     temporal.NewNonRetryableApplicationError("400 message_invalid: proposal base", "message_invalid", nil),
@@ -445,6 +466,9 @@ func TestAfterAnswer(t *testing.T) {
 			}
 			if tt.unkept {
 				env.OnGetVersion(proposalLeftOutChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			if tt.unadjusted {
+				env.OnGetVersion(proposalAdjustmentChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
 			if tt.rBefore {
 				env.OnGetVersion(planProposalRChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)

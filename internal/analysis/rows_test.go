@@ -58,6 +58,14 @@ func effectSizes(measure string) []*mcv1.AnalysisStep {
 	}}}
 }
 
+// marked is a plan of the risk ratio with a step marking every row not
+// poolable for reason.
+func marked(reason string) []*mcv1.AnalysisStep {
+	return append(effectSizes("risk_ratio"), &mcv1.AnalysisStep{Step: "s2", Call: "not_poolable", Params: []*mcv1.AnalysisStep_Param{
+		{Name: "effect_sizes", Value: "s1"}, {Name: "reason", Value: reason},
+	}})
+}
+
 // studyRow is a parent row, holding the outcome its arms share.
 func studyRow(key, outcome string) *mcv1.ResultRow {
 	return &mcv1.ResultRow{Entity: "study", Key: key, Cells: []*mcv1.ResultCell{terms("outcome", outcome)}}
@@ -194,6 +202,17 @@ func TestResultRows_Rows(t *testing.T) {
 		{
 			name: "success - a plan of the selection's measure",
 			spec: func(s *mcv1.AnalysisSpec) { s.Plan = effectSizes("risk_ratio") },
+			want: want,
+		},
+		{
+			name:  "error - a plan marking rows as mixing adjusted ratios under counts",
+			spec:  func(s *mcv1.AnalysisSpec) { s.Plan = marked("mixed_adjustment") },
+			kind:  "SpecRefused",
+			error: "step s2 of the plan sets rows aside as mixing adjusted and unadjusted ratios, but every ratio here is computed from the selection's counts, so none is adjusted. Remove the step, or give the reason that holds",
+		},
+		{
+			name: "success - a plan marking rows declined under counts",
+			spec: func(s *mcv1.AnalysisSpec) { s.Plan = marked("declined") },
 			want: want,
 		},
 		{name: "success - each study's arm rows' counts, as numbers and quantities", want: want},

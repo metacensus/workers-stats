@@ -75,6 +75,10 @@ const proposalMeasureChange = "proposal-measure"
 // proposal keeps.
 const proposalLeftOutChange = "proposal-left-out"
 
+// proposalAdjustmentChange gates holding a proposal's plan to the counts its
+// selection computes every ratio from.
+const proposalAdjustmentChange = "proposal-adjustment"
+
 // answerAboutChange gates the reply's about.
 const answerAboutChange = "answer-about"
 
@@ -177,10 +181,10 @@ func newest(messages *mcv1.AnalysisChatMessageList) ([]byte, error) {
 // afterAnswer posts the agent's reply, each artifact it names appended as
 // text, read here before the sandbox is released. An artifact the sandbox
 // does not hold or a reply cannot carry, and a reply Plan, measures,
-// planNamesLeftOut, stats-run or the API refuses as invalid, are feedback to
-// the agent, and so is an inReplyTo naming no member message without an
-// answer. Any other failure, a retryable artifact read among them, ends the
-// Operant, and the session notes it.
+// planNamesLeftOut, adjusted, stats-run or the API refuses as invalid, are
+// feedback to the agent, and so is an inReplyTo naming no member message
+// without an answer. Any other failure, a retryable artifact read among them,
+// ends the Operant, and the session notes it.
 func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest, result *operant.Result[*mcv1.AnalysisChatMessageReplyRequest], sandbox *sandboxv1.Handle, sandboxName string) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
 	reply := proto.Clone(result.Output).(*mcv1.AnalysisChatMessageReplyRequest)
@@ -220,6 +224,11 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequ
 		}
 		if p := reply.GetProposal(); p != nil && workflow.GetVersion(ctx, proposalLeftOutChange, workflow.DefaultVersion, 1) == 1 {
 			if err := planNamesLeftOut(&mcv1.AnalysisSpec{Comparability: p.GetComparability(), Plan: p.GetPlan()}); err != nil {
+				return feedback("the proposal: " + err.Error())
+			}
+		}
+		if p := reply.GetProposal(); p != nil && workflow.GetVersion(ctx, proposalAdjustmentChange, workflow.DefaultVersion, 1) == 1 {
+			if err := adjusted(p.GetPlan(), p.GetSelection()); err != nil {
 				return feedback("the proposal: " + err.Error())
 			}
 		}
