@@ -262,18 +262,18 @@ func TestPrepare(t *testing.T) {
 							return &sandboxv1.PutFileResult{}, nil
 						})
 					} else {
-						store := newStaging(env)
-						got.staged = store.fetched
-						register(env, StageAnalysisName, func(_ context.Context, in *mcv1.AnalysisSpecGetRequest) ([]Staged, error) {
-							require.Equal(t, spec.GetRevision(), in.GetRevision())
-							if tt.rowsErr != nil {
-								return nil, tt.rowsErr
-							}
-							plan, err := Plan(spec.GetPlan())
-							require.NoError(t, err)
-							files := map[string][]byte{PlanFile: plan, RowsFile: rows}
-							files[ChecksumsFile] = Checksums(files)
-							return store.stage(files, PlanFile, RowsFile, ChecksumsFile), nil
+						served := proto.Clone(spec).(*mcv1.AnalysisSpec)
+						if tt.readBack != 0 {
+							served.Revision = tt.readBack
+						}
+						store, _ := newStore(t)
+						a := &Activities{API: specAPI(t, served, nil), Rows: rowsFunc(func() ([]Row, error) { return fixtureRows(t), tt.rowsErr }), Store: store}
+						register(env, StageAnalysisName, a.StageAnalysis)
+						sandboxv1.RegisterGrantsActivities(env, store.Grants)
+						register(env, sandboxv1.FetchActivityName, func(ctx context.Context, in *sandboxv1.FetchInput) (*sandboxv1.FetchResult, error) {
+							data, err := fetched(ctx, in)
+							got.staged[strings.TrimPrefix(in.GetPath(), "/workspace/")] = data
+							return &sandboxv1.FetchResult{Path: in.GetPath()}, err
 						})
 					}
 					register(env, PostAnalysisName, func(_ context.Context, in *mcv1.AnalysisUpdateRequest) (*mcv1.Analysis, error) {

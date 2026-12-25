@@ -29,10 +29,17 @@ const stageByURLChange = "stage-by-url"
 // Staged is a file staged in the store: the path under /workspace a sandbox
 // fetches it to, and the object holding it. Its bytes stay out of history.
 type Staged struct {
-	Path, Key string
+	Path string `json:"path"`
+	Key  string `json:"key"`
 	// Sha256 is in lowercase hex.
-	Sha256 string
-	Size   uint64
+	Sha256 string `json:"sha256"`
+	Size   uint64 `json:"size"`
+}
+
+// Digests is the plan and rows After holds the sandbox's to.
+type Digests struct {
+	Plan Staged `json:"plan"`
+	Rows Staged `json:"rows"`
 }
 
 // digest is data as a file at path, under no key.

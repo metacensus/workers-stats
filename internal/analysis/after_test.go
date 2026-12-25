@@ -126,7 +126,15 @@ func TestAfter(t *testing.T) {
 				}
 				plan, err := Plan(spec.GetPlan())
 				require.NoError(t, err)
-				rows := read(t, "inputs/bcg.csv")
+				// The rows of the studies the spec keeps, as the API answers them.
+				var kept []Row
+				for _, r := range fixtureRows(t) {
+					if slices.ContainsFunc(remaining(spec), func(s *mcv1.AnalysisComparability_Study) bool { return s.GetExposedRowId() == r.RowID }) {
+						kept = append(kept, r)
+					}
+				}
+				rows, err := RowsCSV(kept)
+				require.NoError(t, err)
 				files := map[string][]byte{PlanFile: plan, RowsFile: rows, ResultsFile: read(t, "results.json")}
 				if tt.sandbox != nil {
 					tt.sandbox(files)
@@ -142,10 +150,9 @@ func TestAfter(t *testing.T) {
 						return rows, nil
 					})
 				} else {
-					register(env, DigestRowsName, func(_ context.Context, in *mcv1.AnalysisSpecGetRequest) (Staged, error) {
-						require.Equal(t, spec.GetRevision(), in.GetRevision())
-						return digest(RowsFile, rows), nil
-					})
+					served := &Activities{API: specAPI(t, spec, nil), Rows: rowsFunc(func() ([]Row, error) { return kept, nil })}
+					register(env, DigestAnalysisName, served.DigestAnalysis)
+					register(env, ReadNamedSpecName, served.ReadNamedSpec)
 					register(env, sandboxv1.RunActivityName, func(_ context.Context, in *sandboxv1.RunInput) (*sandboxv1.RunResult, error) {
 						return sha256sum(files, in.GetArgs().GetCommand())
 					})

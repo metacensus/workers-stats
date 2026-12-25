@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	commonpb "go.temporal.io/api/common/v1"
 	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
@@ -51,6 +52,17 @@ func (r *recorder) keep(ps ...*commonpb.Payload) {
 	for _, p := range ps {
 		r.payloads = append(r.payloads, p.GetData())
 	}
+}
+
+// largest is the size of the largest payload.
+func (r *recorder) largest() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	most := 0
+	for _, p := range r.payloads {
+		most = max(most, len(p))
+	}
+	return most
 }
 
 // holding is the payloads holding b.
@@ -112,7 +124,14 @@ func TestAnalyzer_RowsOverAFile(t *testing.T) {
 		}
 		return sha256sum(box, in.GetArgs().GetCommand())
 	})
+	// A file moved by Put or Get rides in history: only the results may.
+	register(env, sandboxv1.PutFileActivityName, func(_ context.Context, in *sandboxv1.PutFileInput) (*sandboxv1.PutFileResult, error) {
+		return nil, temporal.NewNonRetryableApplicationError("put "+in.GetPath(), "Refused", nil)
+	})
 	register(env, sandboxv1.GetFileActivityName, func(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
+		if in.GetPath() != ResultsFile {
+			return nil, temporal.NewNonRetryableApplicationError("get "+in.GetPath(), "Refused", nil)
+		}
 		return &sandboxv1.GetFileResult{Data: box[in.GetPath()]}, nil
 	})
 	env.SetStartTime(time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))
@@ -129,8 +148,11 @@ func TestAnalyzer_RowsOverAFile(t *testing.T) {
 	require.Len(t, fake.posted, 1)
 	require.Equal(t, mcv1.Analysis_Complete, fake.posted[0].GetStatus())
 	require.Equal(t, "sha256:"+digest(RowsFile, csv).Sha256, fake.posted[0].GetReceipt().GetManifest())
-	// The spec, which names every study, is in history: the recorder sees it.
-	require.Positive(t, payloads.holding([]byte(`"row-39999"`)))
+	// The results Get moves are in history, as the recorder sees; the spec's
+	// studies and the rows are not.
+	require.Positive(t, payloads.holding([]byte(`"s1/estimate/aronson-1948"`)))
+	require.Zero(t, payloads.holding([]byte(`"row-39999"`)), "a payload holds the spec's studies")
+	require.Less(t, payloads.largest(), 2<<20, "a payload is over Temporal's 2 MiB")
 	for _, line := range [][]byte{[]byte("row_id,paper_id,treatment_events"), []byte("row-00000,paper-00000,"), []byte("row-39999,paper-39999,"), []byte("bcg-01,aronson-1948,")} {
 		require.Zero(t, payloads.holding(line), "a payload holds %q", line)
 	}

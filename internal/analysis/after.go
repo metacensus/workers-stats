@@ -20,37 +20,43 @@ import (
 // after posts the agent's findings as the Analysis, Complete, once the
 // gates pass. It holds the plan and rows in the sandbox to the API's, which
 // the sandbox cannot rewrite, by their sha256, and reads the results back;
-// findings Check
-// refuses, a file that differs, and a post the API calls invalid are
-// feedback to the agent. Any other error ends the Operant.
+// it reads the spec as the findings name it, so its studies stay out of
+// history. Findings Check refuses, a file that differs, and a post the API
+// calls invalid are feedback to the agent. Any other error ends the Operant.
 func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *operant.Result[*mcv1.AnalysisUpdateRequest], sandbox *sandboxv1.Handle) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
 	var analysis *mcv1.Analysis
 	if err := workflow.ExecuteActivity(ctx, ReadAnalysisName, charter).Get(ctx, &analysis); err != nil {
 		return Ends(err)
 	}
-	var spec *mcv1.AnalysisSpec
 	read := &mcv1.AnalysisSpecGetRequest{TopicId: analysis.GetTopicId(), AnalysisSpecId: analysis.GetAnalysisSpecId(), Revision: analysis.GetSpecRevision()}
-	if err := workflow.ExecuteActivity(ctx, ReadSpecName, read).Get(ctx, &spec); err != nil {
-		return Ends(err)
-	}
-	plan, err := Plan(spec.GetPlan())
-	if err != nil {
-		return err
-	}
+	var spec *mcv1.AnalysisSpec
 	var rows Staged
 	staged := map[string][]byte{}
+	var err error
 	if workflow.GetVersion(ctx, stageByURLChange, workflow.DefaultVersion, 1) == 1 {
-		if err := workflow.ExecuteActivity(readingRows(ctx), DigestRowsName, read).Get(ctx, &rows); err != nil {
+		var d Digests
+		if err := workflow.ExecuteActivity(readingRows(ctx), DigestAnalysisName, read).Get(ctx, &d); err != nil {
 			return Ends(err)
 		}
-		if err := holdsStaged(ctx, sandbox, digest(PlanFile, plan), rows); err != nil {
+		if err := holdsStaged(ctx, sandbox, d.Plan, d.Rows); err != nil {
 			return err
 		}
+		rows = d.Rows
 		if staged[ResultsFile], err = handle.Get(ctx, sandbox, ResultsFile); err != nil {
 			return Ends(err)
 		}
+		if err := workflow.ExecuteActivity(ctx, ReadNamedSpecName, read, estimateRows(result.Output)).Get(ctx, &spec); err != nil {
+			return Ends(err)
+		}
 	} else {
+		if err := workflow.ExecuteActivity(ctx, ReadSpecName, read).Get(ctx, &spec); err != nil {
+			return Ends(err)
+		}
+		plan, err := Plan(spec.GetPlan())
+		if err != nil {
+			return err
+		}
 		var data []byte
 		if err := workflow.ExecuteActivity(readingRows(ctx), ReadRowsName, spec).Get(ctx, &data); err != nil {
 			return Ends(err)
@@ -88,6 +94,18 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 		return Feedback(app.Message())
 	}
 	return Ends(err)
+}
+
+// estimateRows is the rows the findings' study estimates name, which byArms
+// gives their arm rows.
+func estimateRows(out *mcv1.AnalysisUpdateRequest) []string {
+	var rows []string
+	for _, f := range out.GetFindings() {
+		for _, e := range slices.Concat(f.GetPooledEstimate().GetRows(), f.GetNotPoolable().GetStudies()) {
+			rows = append(rows, e.GetRowId())
+		}
+	}
+	return rows
 }
 
 const findingsOwnStepChange = "findings-own-step"

@@ -283,9 +283,16 @@ func (a *replayAPI) register(w worker.ActivityRegistry) {
 		files[ChecksumsFile] = Checksums(files)
 		return a.store.stage(ctx, files, PlanFile, RowsFile, ChecksumsFile)
 	})
-	reg(DigestRowsName, func(context.Context, *mcv1.AnalysisSpecGetRequest) (Staged, error) {
+	reg(DigestAnalysisName, func(context.Context, *mcv1.AnalysisSpecGetRequest) (Digests, error) {
+		plan, err := Plan(replayPlan())
+		if err != nil {
+			return Digests{}, err
+		}
 		rows, err := RowsCSV(replayRows)
-		return digest(RowsFile, rows), err
+		return Digests{Plan: digest(PlanFile, plan), Rows: digest(RowsFile, rows)}, err
+	})
+	reg(ReadNamedSpecName, func(context.Context, *mcv1.AnalysisSpecGetRequest, []string) (*mcv1.AnalysisSpec, error) {
+		return replaySpecRecord(), nil
 	})
 	reg(StageAnswerName, func(ctx context.Context, _ *mcv1.AnalysisChatMessageListRequest) ([]Staged, error) {
 		spec, err := Pretty(replaySpecRecord())

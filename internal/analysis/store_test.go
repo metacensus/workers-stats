@@ -17,6 +17,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -133,24 +134,50 @@ func specAPI(t *testing.T, spec *mcv1.AnalysisSpec, list *mcv1.AnalysisChatMessa
 func TestActivities_StageAnalysis(t *testing.T) {
 	tests := []struct {
 		name  string
+		spec  func(*mcv1.AnalysisSpec) // as the API serves it
 		rows  func([]Row) ([]Row, error)
 		error string
+		typed string // the refusal's type
 	}{
+		{
+			name:  "error - a spec read back at another revision, and nothing staged",
+			spec:  func(s *mcv1.AnalysisSpec) { s.Revision = 3 },
+			error: "read spec revision 3, not the analysis's 2",
+			typed: "SpecMisread",
+		},
+		{
+			name:  "error - a plan reading another input, saying what to change",
+			spec:  func(s *mcv1.AnalysisSpec) { s.Plan[0].Params[0].Value = "bcg.csv" },
+			error: "step s1 of the plan reads bcg.csv, which is not the studies' rows. Ask the agent to fix it",
+			typed: "PlanRefused",
+		},
 		{name: "success - the plan, rows and checksums staged under the run's key", rows: func(r []Row) ([]Row, error) { return r, nil }},
-		{name: "error - rows ReadRows refuses, and nothing staged", rows: func(r []Row) ([]Row, error) { return r[1:], nil }, error: "12 rows for 13 studies"},
+		{name: "error - rows ReadRows refuses, and nothing staged", rows: func(r []Row) ([]Row, error) { return r[1:], nil }, error: "12 rows for 13 studies", typed: "RowsMisread"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			store, b := newStore(t)
 			spec := fixtureSpec(t)
-			a := &Activities{API: specAPI(t, spec, nil), Rows: rowsFunc(func() ([]Row, error) { return tt.rows(fixtureRows(t)) }), Store: store}
+			served := proto.Clone(spec).(*mcv1.AnalysisSpec)
+			if tt.spec != nil {
+				tt.spec(served)
+			}
+			rows := func() ([]Row, error) { return nil, errors.New("read") }
+			if tt.rows != nil {
+				rows = func() ([]Row, error) { return tt.rows(fixtureRows(t)) }
+			}
+			a := &Activities{API: specAPI(t, served, nil), Rows: rowsFunc(rows), Store: store}
 			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
 			env.RegisterActivity(a.StageAnalysis)
 
 			value, err := env.ExecuteActivity(a.StageAnalysis, &mcv1.AnalysisSpecGetRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetId(), Revision: spec.GetRevision()})
 
 			if tt.error != "" {
-				require.ErrorContains(t, err, tt.error)
+				var app *temporal.ApplicationError
+				require.ErrorAs(t, err, &app)
+				require.True(t, app.NonRetryable())
+				require.Equal(t, tt.typed, app.Type())
+				require.Equal(t, tt.error, app.Message())
 				require.Empty(t, b.objects)
 				return
 			}
@@ -173,20 +200,39 @@ func TestActivities_StageAnalysis(t *testing.T) {
 	}
 }
 
-func TestActivities_DigestRows(t *testing.T) {
+func TestActivities_DigestAnalysis(t *testing.T) {
 	store, b := newStore(t)
 	spec := fixtureSpec(t)
 	a := &Activities{API: specAPI(t, spec, nil), Rows: rowsFunc(func() ([]Row, error) { return fixtureRows(t), nil }), Store: store}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
-	env.RegisterActivity(a.DigestRows)
+	env.RegisterActivity(a.DigestAnalysis)
 
-	value, err := env.ExecuteActivity(a.DigestRows, &mcv1.AnalysisSpecGetRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetId(), Revision: spec.GetRevision()})
+	value, err := env.ExecuteActivity(a.DigestAnalysis, &mcv1.AnalysisSpecGetRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetId(), Revision: spec.GetRevision()})
 
 	require.NoError(t, err)
-	var got Staged
+	var got Digests
 	require.NoError(t, value.Get(&got))
-	require.Equal(t, digest(RowsFile, read(t, "inputs/bcg.csv")), got)
+	plan, err := Plan(spec.GetPlan())
+	require.NoError(t, err)
+	require.Equal(t, Digests{Plan: digest(PlanFile, plan), Rows: digest(RowsFile, read(t, "inputs/bcg.csv"))}, got)
 	require.Empty(t, b.objects)
+}
+
+func TestActivities_ReadNamedSpec(t *testing.T) {
+	spec := fixtureSpec(t)
+	exclude("comstock-1976")(spec)
+	a := &Activities{API: specAPI(t, spec, nil)}
+	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+	env.RegisterActivity(a.ReadNamedSpec)
+	// bcg-01 is aronson-1948's exposed arm, and bcg-13 comstock-1976's, which the spec leaves out.
+	value, err := env.ExecuteActivity(a.ReadNamedSpec, &mcv1.AnalysisSpecGetRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetId(), Revision: spec.GetRevision()}, []string{"bcg-01", "bcg-13", "bcg-99"})
+
+	require.NoError(t, err)
+	got := &mcv1.AnalysisSpec{}
+	require.NoError(t, value.Get(&got))
+	want := proto.Clone(spec).(*mcv1.AnalysisSpec)
+	want.Comparability = &mcv1.AnalysisComparability{Studies: spec.GetComparability().GetStudies()[:1]}
+	require.True(t, proto.Equal(want, got), "read %v", got)
 }
 
 func TestActivities_StageAnswer(t *testing.T) {
@@ -214,11 +260,17 @@ func TestActivities_StageAnswer(t *testing.T) {
 
 func TestStore_Stage(t *testing.T) {
 	tests := []struct {
-		name  string
-		serve http.HandlerFunc // the store; the bucket when nil
-		error string
+		name   string
+		serve  http.HandlerFunc // the store; the bucket when nil
+		closed bool             // the store is a server already closed
+		error  string
 	}{
 		{name: "success - each file written, and read back by a read URL"},
+		{
+			name:   "error - a store not reached, naming the key and not the URL",
+			closed: true,
+			error:  "write stats/default-test-run-id/0/b/c.txt: Put: ",
+		},
 		{
 			name:  "error - a write the store refuses, naming its key and not its URL",
 			serve: func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "denied", http.StatusForbidden) },
@@ -228,10 +280,13 @@ func TestStore_Stage(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			store, b := newStore(t)
-			if tt.serve != nil {
+			if tt.serve != nil || tt.closed {
 				server := httptest.NewServer(tt.serve)
 				t.Cleanup(server.Close)
 				store.Grants.Bucket, store.HTTP = server.URL+"/data", server.Client()
+				if tt.closed {
+					server.Close()
+				}
 			}
 			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
 			stage := func(ctx context.Context) ([]Staged, error) {
@@ -243,7 +298,7 @@ func TestStore_Stage(t *testing.T) {
 
 			if tt.error != "" {
 				require.ErrorContains(t, err, tt.error)
-				require.NotContains(t, err.Error(), "X-Amz-Signature")
+				require.NotContains(t, err.Error(), "X-Amz")
 				return
 			}
 			require.NoError(t, err)

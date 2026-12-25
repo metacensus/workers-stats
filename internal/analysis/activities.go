@@ -29,12 +29,14 @@ const (
 )
 
 // The activities that stage files in the store, beside sandbox.v1.Grant,
-// which mints the URLs a sandbox fetches them by: the store's credential
-// stays off the sandbox too.
+// which mints the URLs a sandbox fetches them by, and that read what After
+// holds them to: the store's credential stays off the sandbox too, and a
+// spec's studies stay out of history.
 const (
-	StageAnalysisName = "stats.v1.StageAnalysis"
-	DigestRowsName    = "stats.v1.DigestRows"
-	StageAnswerName   = "stats.v1.StageAnswer"
+	StageAnalysisName  = "stats.v1.StageAnalysis"
+	DigestAnalysisName = "stats.v1.DigestAnalysis"
+	ReadNamedSpecName  = "stats.v1.ReadNamedSpec"
+	StageAnswerName    = "stats.v1.StageAnswer"
 )
 
 // Rows reads the rows a spec revision's remaining studies stand for, one per
@@ -59,7 +61,8 @@ func (a *Activities) Register(w worker.ActivityRegistry) {
 	w.RegisterActivityWithOptions(a.ReadTranscript, activity.RegisterOptions{Name: TranscriptName})
 	w.RegisterActivityWithOptions(a.ReadCell, activity.RegisterOptions{Name: ReadCellName})
 	w.RegisterActivityWithOptions(a.StageAnalysis, activity.RegisterOptions{Name: StageAnalysisName})
-	w.RegisterActivityWithOptions(a.DigestRows, activity.RegisterOptions{Name: DigestRowsName})
+	w.RegisterActivityWithOptions(a.DigestAnalysis, activity.RegisterOptions{Name: DigestAnalysisName})
+	w.RegisterActivityWithOptions(a.ReadNamedSpec, activity.RegisterOptions{Name: ReadNamedSpecName})
 	w.RegisterActivityWithOptions(a.StageAnswer, activity.RegisterOptions{Name: StageAnswerName})
 }
 
@@ -147,16 +150,24 @@ func (a *Activities) ReadRows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]b
 }
 
 // StageAnalysis stages the plan of the spec revision read names, the rows
-// its remaining studies stand for, and their checksums, as ReadRows refuses
-// the rows.
+// its remaining studies stand for, and their checksums. It refuses the rows
+// as ReadRows does, a plan a change to it fixes as PlanRefused, saying what
+// to change, and a spec read back at another revision or a plan it cannot
+// write as faults.
 func (a *Activities) StageAnalysis(ctx context.Context, read *mcv1.AnalysisSpecGetRequest) ([]Staged, error) {
 	spec, err := a.ReadSpec(ctx, read)
 	if err != nil {
 		return nil, err
 	}
+	if spec.GetRevision() != read.GetRevision() {
+		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("read spec revision %d, not the analysis's %d", spec.GetRevision(), read.GetRevision()), "SpecMisread", nil)
+	}
 	plan, err := Plan(spec.GetPlan())
+	if errors.Is(err, errOtherInput) || errors.Is(err, errTooLarge) {
+		return nil, temporal.NewNonRetryableApplicationError(err.Error()+". Ask the agent to fix it", "PlanRefused", nil)
+	}
 	if err != nil {
-		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "PlanRefused", nil)
+		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "PlanUnwritten", nil)
 	}
 	rows, err := a.rowsCSV(ctx, spec)
 	if err != nil {
@@ -167,15 +178,37 @@ func (a *Activities) StageAnalysis(ctx context.Context, read *mcv1.AnalysisSpecG
 	return a.Store.stage(ctx, files, PlanFile, RowsFile, ChecksumsFile)
 }
 
-// DigestRows is the rows StageAnalysis stages for the spec revision read
-// names, as they read now, under no key.
-func (a *Activities) DigestRows(ctx context.Context, read *mcv1.AnalysisSpecGetRequest) (Staged, error) {
+// DigestAnalysis is the plan and rows StageAnalysis stages for the spec
+// revision read names, as they read now, under no key.
+func (a *Activities) DigestAnalysis(ctx context.Context, read *mcv1.AnalysisSpecGetRequest) (Digests, error) {
 	spec, err := a.ReadSpec(ctx, read)
 	if err != nil {
-		return Staged{}, err
+		return Digests{}, err
+	}
+	plan, err := Plan(spec.GetPlan())
+	if err != nil {
+		return Digests{}, temporal.NewNonRetryableApplicationError(err.Error(), "PlanUnwritten", nil)
 	}
 	rows, err := a.rowsCSV(ctx, spec)
-	return digest(RowsFile, rows), err
+	return Digests{Plan: digest(PlanFile, plan), Rows: digest(RowsFile, rows)}, err
+}
+
+// ReadNamedSpec is the spec revision read names as After holds findings to
+// it: of its studies, only the remaining ones whose exposed arm rows names,
+// and no exclusion or overlap, so it is the size of the findings and not of
+// the spec.
+func (a *Activities) ReadNamedSpec(ctx context.Context, read *mcv1.AnalysisSpecGetRequest, rows []string) (*mcv1.AnalysisSpec, error) {
+	spec, err := a.ReadSpec(ctx, read)
+	if err != nil {
+		return nil, err
+	}
+	named := map[string]bool{}
+	for _, r := range rows {
+		named[r] = true
+	}
+	studies := slices.DeleteFunc(remaining(spec), func(s *mcv1.AnalysisComparability_Study) bool { return !named[s.GetExposedRowId()] })
+	spec.Comparability = &mcv1.AnalysisComparability{Studies: studies}
+	return spec, nil
 }
 
 // StageAnswer stages the latest revision of the spec charter names, and the
