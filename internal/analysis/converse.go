@@ -285,13 +285,13 @@ func (s *session) ended(ctx workflow.Context, err error) {
 // note logs what went wrong and replies with the member's view of it, at
 // most once; the conversation goes on regardless.
 func (s *session) note(ctx workflow.Context, what string, err error) {
-	text, category, spendLimit := Note, "", spent(err)
-	if spendLimit {
+	text, category := Note, ""
+	if spent(err) {
 		text = SpentNote
 	} else if c, ok := refusal(err); ok {
 		text, category = RefusedNote, c
 	}
-	workflow.GetLogger(ctx).Error(what, "error", err, "refusalCategory", category, "spendLimit", spendLimit)
+	workflow.GetLogger(ctx).Error(what, "error", err, "refusalCategory", category)
 	reply := &mcv1.AnalysisChatMessageReplyRequest{TopicId: s.spec.GetTopicId(), AnalysisSpecId: s.spec.GetAnalysisSpecId(), Text: text}
 	if err := workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil); err != nil {
 		workflow.GetLogger(ctx).Error("failure note not posted", "error", err)
