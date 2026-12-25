@@ -113,6 +113,8 @@ func Answerer(name, sandbox string) operant.Operant[*mcv1.AnalysisChatMessageLis
 			},
 		},
 		Prepare: prepareAnswer,
+		// A member edits the spec between messages, so a warm wake restages it.
+		PrepareWarm: true,
 		After: func(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest, result *operant.Result[*mcv1.AnalysisChatMessageReplyRequest], sb *sandboxv1.Handle) error {
 			return afterAnswer(ctx, charter, result, sb, sandbox)
 		},
@@ -121,7 +123,7 @@ func Answerer(name, sandbox string) operant.Operant[*mcv1.AnalysisChatMessageLis
 
 // prepareAnswer stages the spec's latest revision and its conversation so
 // far, the newest messages that fit in a file. It overwrites both, so it runs
-// again on each new sandbox.
+// again on each new sandbox and on each warm wake.
 func prepareAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest, sandbox *sandboxv1.Handle) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
 	var spec *mcv1.AnalysisSpec
