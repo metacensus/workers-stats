@@ -28,6 +28,15 @@ const (
 	ReadCellName     = "stats.v1.ReadCell"
 )
 
+// The activities that stage files in the store, beside sandbox.v1.Grant,
+// which mints the URLs a sandbox fetches them by: the store's credential
+// stays off the sandbox too.
+const (
+	StageAnalysisName = "stats.v1.StageAnalysis"
+	DigestRowsName    = "stats.v1.DigestRows"
+	StageAnswerName   = "stats.v1.StageAnswer"
+)
+
 // Rows reads the rows a spec revision's remaining studies stand for, one per
 // study in the studies' order.
 type Rows interface {
@@ -35,8 +44,9 @@ type Rows interface {
 }
 
 type Activities struct {
-	API  *api.Client
-	Rows Rows
+	API   *api.Client
+	Rows  Rows
+	Store *Store
 }
 
 func (a *Activities) Register(w worker.ActivityRegistry) {
@@ -48,6 +58,9 @@ func (a *Activities) Register(w worker.ActivityRegistry) {
 	w.RegisterActivityWithOptions(a.Reply, activity.RegisterOptions{Name: ReplyName})
 	w.RegisterActivityWithOptions(a.ReadTranscript, activity.RegisterOptions{Name: TranscriptName})
 	w.RegisterActivityWithOptions(a.ReadCell, activity.RegisterOptions{Name: ReadCellName})
+	w.RegisterActivityWithOptions(a.StageAnalysis, activity.RegisterOptions{Name: StageAnalysisName})
+	w.RegisterActivityWithOptions(a.DigestRows, activity.RegisterOptions{Name: DigestRowsName})
+	w.RegisterActivityWithOptions(a.StageAnswer, activity.RegisterOptions{Name: StageAnswerName})
 }
 
 func (a *Activities) ReadAnalysis(ctx context.Context, in *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
@@ -120,8 +133,71 @@ func trimmed(result *mcv1.Result, row *mcv1.ResultRow, field string) *mcv1.Resul
 	return &mcv1.Result{Id: result.GetId(), RunId: result.GetRunId(), PaperId: result.GetPaperId(), SchemaVersion: result.GetSchemaVersion(), Rows: []*mcv1.ResultRow{kept}}
 }
 
-// ReadRows answers RowsFile's bytes: each remaining study's row, and no other.
+// ReadRows answers RowsFile's bytes, which a file Put moves: each remaining
+// study's row, and no other.
 func (a *Activities) ReadRows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]byte, error) {
+	data, err := a.rowsCSV(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	if data, err = sized("the table of studies", data); err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(err.Error()+". Leave out some studies", "TooLarge", nil)
+	}
+	return data, nil
+}
+
+// StageAnalysis stages the plan of the spec revision read names, the rows
+// its remaining studies stand for, and their checksums, as ReadRows refuses
+// the rows.
+func (a *Activities) StageAnalysis(ctx context.Context, read *mcv1.AnalysisSpecGetRequest) ([]Staged, error) {
+	spec, err := a.ReadSpec(ctx, read)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := Plan(spec.GetPlan())
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "PlanRefused", nil)
+	}
+	rows, err := a.rowsCSV(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	files := map[string][]byte{PlanFile: plan, RowsFile: rows}
+	files[ChecksumsFile] = Checksums(files)
+	return a.Store.stage(ctx, files, PlanFile, RowsFile, ChecksumsFile)
+}
+
+// DigestRows is the rows StageAnalysis stages for the spec revision read
+// names, as they read now, under no key.
+func (a *Activities) DigestRows(ctx context.Context, read *mcv1.AnalysisSpecGetRequest) (Staged, error) {
+	spec, err := a.ReadSpec(ctx, read)
+	if err != nil {
+		return Staged{}, err
+	}
+	rows, err := a.rowsCSV(ctx, spec)
+	return digest(RowsFile, rows), err
+}
+
+// StageAnswer stages the latest revision of the spec charter names, and the
+// newest of its conversation's messages that fit in a file.
+func (a *Activities) StageAnswer(ctx context.Context, charter *mcv1.AnalysisChatMessageListRequest) ([]Staged, error) {
+	spec, err := a.ReadSpec(ctx, &mcv1.AnalysisSpecGetRequest{TopicId: charter.GetTopicId(), AnalysisSpecId: charter.GetAnalysisSpecId()})
+	if err != nil {
+		return nil, err
+	}
+	specData, err := Pretty(spec)
+	if err != nil {
+		return nil, err
+	}
+	messages, err := a.ReadTranscript(ctx, &mcv1.AnalysisChatMessageListRequest{TopicId: charter.GetTopicId(), AnalysisSpecId: charter.GetAnalysisSpecId()})
+	if err != nil {
+		return nil, err
+	}
+	return a.Store.stage(ctx, map[string][]byte{SpecFile: specData, MessagesFile: messages}, SpecFile, MessagesFile)
+}
+
+// rowsCSV is RowsFile's bytes: each remaining study's row, and no other.
+func (a *Activities) rowsCSV(ctx context.Context, spec *mcv1.AnalysisSpec) ([]byte, error) {
 	studies := remaining(spec)
 	switch {
 	case len(spec.GetComparability().GetStudies()) == 0:
@@ -153,11 +229,7 @@ func (a *Activities) ReadRows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]b
 			return nil, misread("row %d is %s of %s, not study %s of %s", i, rows[i].RowID, rows[i].PaperID, s.GetExposedRowId(), s.GetPaperId())
 		}
 	}
-	data, err := RowsCSV(rows)
-	if err != nil {
-		return nil, temporal.NewNonRetryableApplicationError(err.Error()+". Leave out some studies", "TooLarge", nil)
-	}
-	return data, nil
+	return RowsCSV(rows)
 }
 
 // misread refuses rows that are not the studies asked for.

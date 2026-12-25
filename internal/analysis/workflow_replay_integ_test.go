@@ -20,6 +20,7 @@ import (
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 	"github.com/metacensus/workers-stats/internal/record"
@@ -85,8 +86,8 @@ func replayFindings() *mcv1.AnalysisUpdateRequest {
 // server over the temporal CLI on PATH. The workflows run as Register
 // registers them; their activities are fakes over invented records, the
 // model a script, the orchestrator and sandbox workflows placeholders this
-// test signals for, and the sandbox a directory whose commands run on the
-// host, stats-run through uv:
+// test signals for, the store a bucket served for the test, and the sandbox
+// a directory whose commands run on the host, stats-run through uv:
 //
 //	REPLAY_RECORD=1 go test -tags=integration -run Record ./internal/analysis/
 func TestRecord(t *testing.T) {
@@ -127,13 +128,13 @@ func TestRecord(t *testing.T) {
 		{workflow: ConversePythonName, name: "about-finding", text: "What does this estimate mean?", about: &mcv1.AnalysisChatMessage_About{AnalysisId: replayFinished, Step: "s2"}},
 		{workflow: ConversePythonName, name: "about-cell", text: "Where does this count come from?", about: &mcv1.AnalysisChatMessage_About{Cell: &mcv1.AnalysisCell{RowId: "row-a", Field: "n_events"}}},
 		{workflow: ConversePythonName, name: "continued-as-new", text: "Which studies does the pool weigh?", turns: finish(reply), continued: true},
-		{workflow: AnalyzePythonName, name: "completed", turns: finish(replayFindings())},
+		{workflow: AnalyzePythonName, name: "completed-by-url", turns: finish(replayFindings())},
 		{
-			workflow: AnalyzePythonName, name: "failed-in-prepare",
+			workflow: AnalyzePythonName, name: "failed-in-prepare-by-url",
 			rowsErr: temporal.NewNonRetryableApplicationError("study paper-b has no row with counts: name another row", "RowsNotCounts", nil),
 		},
-		{workflow: AnswerPythonName, name: "replied", text: "Which studies does the pool weigh?", turns: finish(reply)},
-		{workflow: AnswerPythonName, name: "replied-with-proposal", text: "Would random effects suit these studies?", turns: finish(proposal)},
+		{workflow: AnswerPythonName, name: "replied-by-url", text: "Which studies does the pool weigh?", turns: finish(reply)},
+		{workflow: AnswerPythonName, name: "replied-with-proposal-by-url", text: "Would random effects suit these studies?", turns: finish(proposal)},
 	}
 
 	stats, err := filepath.Abs(filepath.Join("..", "..", "stats"))
@@ -152,7 +153,8 @@ func TestRecord(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			api := &replayAPI{rowsErr: tt.rowsErr}
+			store, _ := newStore(t)
+			api := &replayAPI{rowsErr: tt.rowsErr, store: store}
 			if tt.text != "" {
 				api.messages = []*mcv1.AnalysisChatMessage{{Seq: 1, Role: mcv1.AnalysisChatMessage_Member, UserId: replayMember, Text: tt.text, About: tt.about}}
 			}
@@ -237,6 +239,7 @@ type replayAPI struct {
 	messages []*mcv1.AnalysisChatMessage
 	posted   []*mcv1.AnalysisUpdateRequest
 	rowsErr  error
+	store    *Store
 }
 
 func (a *replayAPI) register(w worker.ActivityRegistry) {
@@ -262,6 +265,38 @@ func (a *replayAPI) register(w worker.ActivityRegistry) {
 			return nil, a.rowsErr
 		}
 		return RowsCSV(replayRows)
+	})
+	sandboxv1.RegisterGrantsActivities(w, a.store.Grants)
+	reg(StageAnalysisName, func(ctx context.Context, _ *mcv1.AnalysisSpecGetRequest) ([]Staged, error) {
+		if a.rowsErr != nil {
+			return nil, a.rowsErr
+		}
+		plan, err := Plan(replayPlan())
+		if err != nil {
+			return nil, err
+		}
+		rows, err := RowsCSV(replayRows)
+		if err != nil {
+			return nil, err
+		}
+		files := map[string][]byte{PlanFile: plan, RowsFile: rows}
+		files[ChecksumsFile] = Checksums(files)
+		return a.store.stage(ctx, files, PlanFile, RowsFile, ChecksumsFile)
+	})
+	reg(DigestRowsName, func(context.Context, *mcv1.AnalysisSpecGetRequest) (Staged, error) {
+		rows, err := RowsCSV(replayRows)
+		return digest(RowsFile, rows), err
+	})
+	reg(StageAnswerName, func(ctx context.Context, _ *mcv1.AnalysisChatMessageListRequest) ([]Staged, error) {
+		spec, err := Pretty(replaySpecRecord())
+		if err != nil {
+			return nil, err
+		}
+		messages, err := Pretty(a.list(0))
+		if err != nil {
+			return nil, err
+		}
+		return a.store.stage(ctx, map[string][]byte{SpecFile: spec, MessagesFile: messages}, SpecFile, MessagesFile)
 	})
 	reg(PostAnalysisName, func(_ context.Context, in *mcv1.AnalysisUpdateRequest) (*mcv1.Analysis, error) {
 		a.mu.Lock()

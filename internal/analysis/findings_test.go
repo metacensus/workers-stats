@@ -341,7 +341,7 @@ func TestCheck(t *testing.T) {
 func TestReceipt(t *testing.T) {
 	results := &Results{Library: "stats-0.1.0", Values: []Value{{Ref: "s2/estimate", Value: "0.5"}}}
 	now := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
-	got := Receipt([]byte("a"), results, 3, now)
+	got := Receipt(digest(RowsFile, []byte("a")), results, 3, now)
 	want := &mcv1.AnalysisReceipt{
 		Manifest: "sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
 		Library:  "stats-0.1.0",

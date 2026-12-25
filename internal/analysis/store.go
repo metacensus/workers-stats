@@ -1,0 +1,147 @@
+package analysis
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/config"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/workflow"
+
+	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	"github.com/metacensus/library-agents/lib/sandbox/v1/grant"
+	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
+)
+
+// stageByURLChange gates staging each file in the store for the sandbox to
+// fetch, and After holding the staged plan and rows to their sha256 there.
+const stageByURLChange = "stage-by-url"
+
+// Staged is a file staged in the store: the path under /workspace a sandbox
+// fetches it to, and the object holding it. Its bytes stay out of history.
+type Staged struct {
+	Path, Key string
+	// Sha256 is in lowercase hex.
+	Sha256 string
+	Size   uint64
+}
+
+// digest is data as a file at path, under no key.
+func digest(path string, data []byte) Staged {
+	sum := sha256.Sum256(data)
+	return Staged{Path: path, Sha256: hex.EncodeToString(sum[:]), Size: uint64(len(data))}
+}
+
+// GrantsFromEnv is the store STATS_STORE_BUCKET names, in AWS_REGION, its
+// credential the AWS SDK's default chain.
+func GrantsFromEnv() (*grant.S3, error) {
+	bucket, region := os.Getenv("STATS_STORE_BUCKET"), os.Getenv("AWS_REGION")
+	if bucket == "" || region == "" {
+		return nil, errors.New("STATS_STORE_BUCKET and AWS_REGION are required")
+	}
+	cfg, err := config.LoadDefaultConfig(context.Background(), config.WithRegion(region))
+	if err != nil {
+		return nil, err
+	}
+	return &grant.S3{Bucket: bucket, Region: region, Credentials: cfg.Credentials}, nil
+}
+
+// Store is the bucket Grants mints URLs to. The operant worker writes a file
+// there through a write URL of its own minting, as a sandbox reads it
+// through a read URL.
+type Store struct {
+	Grants *grant.S3
+	HTTP   *http.Client
+}
+
+// stage writes each of paths' files to the store under a key of the
+// activity's own, and is each as Fetch takes it, in order.
+func (s *Store) stage(ctx context.Context, files map[string][]byte, paths ...string) ([]Staged, error) {
+	info := activity.GetInfo(ctx)
+	staged := make([]Staged, 0, len(paths))
+	for _, path := range paths {
+		f := digest(path, files[path])
+		f.Key = "stats/" + info.WorkflowExecution.RunID + "/" + info.ActivityID + "/" + path
+		if err := s.put(ctx, f.Key, files[path]); err != nil {
+			return nil, err
+		}
+		activity.RecordHeartbeat(ctx)
+		staged = append(staged, f)
+	}
+	return staged, nil
+}
+
+func (s *Store) put(ctx context.Context, key string, data []byte) error {
+	g, err := s.Grants.Grant(ctx, &sandboxv1.GrantInput{Key: key, Access: sandboxv1.GrantAccess_GRANT_ACCESS_WRITE})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, g.GetUrl(), bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	resp, err := s.HTTP.Do(req)
+	var u *url.Error
+	if errors.As(err, &u) {
+		// The URL's signature stays out of the error, and so out of history.
+		return fmt.Errorf("write %s: %s: %w", key, u.Op, u.Err)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("write %s: the store answered %s", key, resp.Status)
+	}
+	return nil
+}
+
+// fetch has the sandbox fetch each staged file, through a read URL Grant
+// mints on this worker's queue.
+func fetch(ctx workflow.Context, sandbox *sandboxv1.Handle, staged []Staged) error {
+	for _, f := range staged {
+		g, err := sandboxv1.Grant(ctx, &sandboxv1.GrantInput{Key: f.Key, Access: sandboxv1.GrantAccess_GRANT_ACCESS_READ})
+		if err != nil {
+			return err
+		}
+		in := &sandboxv1.FetchInput{Url: g.GetUrl(), Path: "/workspace/" + f.Path, Sha256: f.Sha256, Size: f.Size}
+		if _, err := sandboxv1.Fetch(ctx, in, sandboxv1.NewFetchActivityOptions().WithTaskQueue(sandbox.GetTaskQueue())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// holdsStaged holds each file in the sandbox to want's sha256, by sha256sum
+// there: a file that differs or is gone is feedback, naming it.
+func holdsStaged(ctx workflow.Context, sandbox *sandboxv1.Handle, want ...Staged) error {
+	command := "cd /workspace && sha256sum"
+	for _, f := range want {
+		command += " " + f.Path
+	}
+	exit, err := handle.Run(ctx, sandbox, command, time.Minute)
+	if err != nil {
+		return Ends(err)
+	}
+	sums := map[string]string{}
+	for line := range strings.Lines(exit.Output) {
+		if sum, path, ok := strings.Cut(strings.TrimSpace(line), "  "); ok {
+			sums[path] = sum
+		}
+	}
+	for _, f := range want {
+		if sums[f.Path] != f.Sha256 {
+			return Feedback(fmt.Sprintf("%s is not the file staged: leave the plan and inputs as they are", f.Path))
+		}
+	}
+	return nil
+}

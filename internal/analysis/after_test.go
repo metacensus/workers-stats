@@ -3,7 +3,9 @@ package analysis
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
 
+	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
@@ -67,6 +70,11 @@ func TestAfter(t *testing.T) {
 			feedback: "inputs/rows.csv is not the file staged",
 		},
 		{
+			name:     "error - a plan rewritten in the sandbox is feedback",
+			sandbox:  func(f map[string][]byte) { f[PlanFile] = []byte("[]\n") },
+			feedback: "plan.json is not the file staged",
+		},
+		{
 			name:     "error - results that do not parse are feedback",
 			sandbox:  func(f map[string][]byte) { f[ResultsFile] = []byte("{") },
 			feedback: "out/results.json",
@@ -106,78 +114,112 @@ func TestAfter(t *testing.T) {
 			ends:    "409 finished: no",
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-			env.SetStartTime(now)
-			spec := fixtureSpec(t)
-			if tt.spec != nil {
-				tt.spec(spec)
-			}
-			plan, err := Plan(spec.GetPlan())
-			require.NoError(t, err)
-			rows := read(t, "inputs/bcg.csv")
-			files := map[string][]byte{PlanFile: plan, RowsFile: rows, ResultsFile: read(t, "results.json")}
-			if tt.sandbox != nil {
-				tt.sandbox(files)
-			}
-			var posted []*mcv1.AnalysisUpdateRequest
-			register(env, ReadAnalysisName, func(_ context.Context, in *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
-				return &mcv1.Analysis{Id: in.GetAnalysisId(), TopicId: in.GetTopicId(), AnalysisSpecId: spec.GetId(), SpecRevision: spec.GetRevision(), Sandbox: mcv1.AnalysisSandbox_StatsPython}, nil
-			})
-			register(env, ReadSpecName, func(context.Context, *mcv1.AnalysisSpecGetRequest) (*mcv1.AnalysisSpec, error) { return spec, nil })
-			register(env, ReadRowsName, func(_ context.Context, _ *mcv1.AnalysisSpec) ([]byte, error) {
-				return rows, nil
-			})
-			register(env, PostAnalysisName, func(_ context.Context, in *mcv1.AnalysisUpdateRequest) (*mcv1.Analysis, error) {
-				posted = append(posted, in)
-				return &mcv1.Analysis{}, tt.postErr
-			})
-			register(env, sandboxv1.GetFileActivityName, func(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
-				data, ok := files[in.GetPath()]
-				if !ok {
-					return nil, errors.New("no file " + in.GetPath())
+	for _, way := range stagings {
+		for _, tt := range tests {
+			t.Run(way.name+"/"+tt.name, func(t *testing.T) {
+				env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+				now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+				env.SetStartTime(now)
+				spec := fixtureSpec(t)
+				if tt.spec != nil {
+					tt.spec(spec)
 				}
-				return &sandboxv1.GetFileResult{Data: data}, nil
-			})
-			out := findings()
-			if tt.before {
-				out = asBefore()
-				env.OnGetVersion(findingsOwnStepChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
-			}
-			if tt.loose {
-				env.OnGetVersion(findingsNarrativeChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
-			}
-			if tt.output != nil {
-				tt.output(out)
-			}
-
-			env.ExecuteWorkflow(func(ctx workflow.Context) error {
-				return after(ctx, charter, &operant.Result[*mcv1.AnalysisUpdateRequest]{Output: out}, sandbox)
-			})
-			err = env.GetWorkflowError()
-
-			var app *temporal.ApplicationError
-			switch {
-			case tt.feedback != "":
-				require.ErrorAs(t, err, &app)
-				require.True(t, app.NonRetryable())
-				require.Contains(t, app.Message(), tt.feedback)
-			case tt.ends != "":
-				require.ErrorContains(t, err, tt.ends)
-				require.False(t, errors.As(err, &app) && app.NonRetryable(), "an ending error is not feedback: %v", err)
-			default:
+				plan, err := Plan(spec.GetPlan())
 				require.NoError(t, err)
-				require.Len(t, posted, 1)
-				want := findings()
-				tt.posted(want)
-				want.TopicId, want.AnalysisId, want.Status = "topic:bcg", "analysis:1", mcv1.Analysis_Complete
-				want.Receipt = Receipt(rows, fixtureResults(t), spec.GetRevision(), now)
-				require.True(t, proto.Equal(want, posted[0]), "posted %v", posted[0])
-			}
-		})
+				rows := read(t, "inputs/bcg.csv")
+				files := map[string][]byte{PlanFile: plan, RowsFile: rows, ResultsFile: read(t, "results.json")}
+				if tt.sandbox != nil {
+					tt.sandbox(files)
+				}
+				var posted []*mcv1.AnalysisUpdateRequest
+				register(env, ReadAnalysisName, func(_ context.Context, in *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
+					return &mcv1.Analysis{Id: in.GetAnalysisId(), TopicId: in.GetTopicId(), AnalysisSpecId: spec.GetId(), SpecRevision: spec.GetRevision(), Sandbox: mcv1.AnalysisSandbox_StatsPython}, nil
+				})
+				register(env, ReadSpecName, func(context.Context, *mcv1.AnalysisSpecGetRequest) (*mcv1.AnalysisSpec, error) { return spec, nil })
+				if way.byPut {
+					env.OnGetVersion(stageByURLChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+					register(env, ReadRowsName, func(_ context.Context, _ *mcv1.AnalysisSpec) ([]byte, error) {
+						return rows, nil
+					})
+				} else {
+					register(env, DigestRowsName, func(_ context.Context, in *mcv1.AnalysisSpecGetRequest) (Staged, error) {
+						require.Equal(t, spec.GetRevision(), in.GetRevision())
+						return digest(RowsFile, rows), nil
+					})
+					register(env, sandboxv1.RunActivityName, func(_ context.Context, in *sandboxv1.RunInput) (*sandboxv1.RunResult, error) {
+						return sha256sum(files, in.GetArgs().GetCommand())
+					})
+				}
+				register(env, PostAnalysisName, func(_ context.Context, in *mcv1.AnalysisUpdateRequest) (*mcv1.Analysis, error) {
+					posted = append(posted, in)
+					return &mcv1.Analysis{}, tt.postErr
+				})
+				register(env, sandboxv1.GetFileActivityName, func(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
+					data, ok := files[in.GetPath()]
+					if !ok {
+						return nil, errors.New("no file " + in.GetPath())
+					}
+					return &sandboxv1.GetFileResult{Data: data}, nil
+				})
+				out := findings()
+				if tt.before {
+					out = asBefore()
+					env.OnGetVersion(findingsOwnStepChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+				}
+				if tt.loose {
+					env.OnGetVersion(findingsNarrativeChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+				}
+				if tt.output != nil {
+					tt.output(out)
+				}
+
+				env.ExecuteWorkflow(func(ctx workflow.Context) error {
+					return after(ctx, charter, &operant.Result[*mcv1.AnalysisUpdateRequest]{Output: out}, sandbox)
+				})
+				err = env.GetWorkflowError()
+
+				var app *temporal.ApplicationError
+				switch {
+				case tt.feedback != "":
+					require.ErrorAs(t, err, &app)
+					require.True(t, app.NonRetryable())
+					require.Contains(t, app.Message(), tt.feedback)
+				case tt.ends != "":
+					require.ErrorContains(t, err, tt.ends)
+					require.False(t, errors.As(err, &app) && app.NonRetryable(), "an ending error is not feedback: %v", err)
+				default:
+					require.NoError(t, err)
+					require.Len(t, posted, 1)
+					want := findings()
+					tt.posted(want)
+					want.TopicId, want.AnalysisId, want.Status = "topic:bcg", "analysis:1", mcv1.Analysis_Complete
+					want.Receipt = Receipt(digest(RowsFile, rows), fixtureResults(t), spec.GetRevision(), now)
+					require.True(t, proto.Equal(want, posted[0]), "posted %v", posted[0])
+				}
+			})
+		}
 	}
+}
+
+// sha256sum runs command, holdsStaged's, over files as the sandbox holds
+// them: a line per file it holds, and an exit of 1 when one is gone.
+func sha256sum(files map[string][]byte, command string) (*sandboxv1.RunResult, error) {
+	paths, ok := strings.CutPrefix(command, "cd /workspace && sha256sum ")
+	if !ok {
+		return nil, errors.New("ran " + command)
+	}
+	var out strings.Builder
+	state := &execdv1.State{Status: execdv1.Status_STATUS_EXITED}
+	for _, path := range strings.Fields(paths) {
+		data, ok := files[path]
+		if !ok {
+			fmt.Fprintf(&out, "sha256sum: %s: No such file or directory\n", path)
+			state.Exit = 1
+			continue
+		}
+		fmt.Fprintf(&out, "%s  %s\n", digest(path, data).Sha256, path)
+	}
+	return &sandboxv1.RunResult{State: state, Output: out.String() + footer}, nil
 }
 
 // postedByArms is the findings as After posts them: each study estimate
