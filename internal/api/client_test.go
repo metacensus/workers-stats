@@ -21,10 +21,13 @@ type seen struct {
 func serve(t *testing.T, status int, answer string, got *seen) *httptest.Server {
 	t.Helper()
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
 		*got = seen{r.Method, r.URL.EscapedPath(), r.URL.RawQuery, r.Header.Get("Authorization"), string(body)}
 		w.WriteHeader(status)
-		_, _ = io.WriteString(w, answer)
+		_, _ = w.Write([]byte(answer))
 	}))
 	t.Cleanup(s.Close)
 	return s

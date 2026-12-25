@@ -113,6 +113,8 @@ func Answerer(name, sandbox string) operant.Operant[*mcv1.AnalysisChatMessageLis
 			},
 		},
 		Prepare: prepareAnswer,
+		// A member edits the spec between messages, so a warm wake restages it.
+		PrepareWarm: true,
 		After: func(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest, result *operant.Result[*mcv1.AnalysisChatMessageReplyRequest], sb *sandboxv1.Handle) error {
 			return afterAnswer(ctx, charter, result, sb, sandbox)
 		},
@@ -121,7 +123,7 @@ func Answerer(name, sandbox string) operant.Operant[*mcv1.AnalysisChatMessageLis
 
 // prepareAnswer stages the spec's latest revision and its conversation so
 // far, the newest messages that fit in a file. It overwrites both, so it runs
-// again on each new sandbox.
+// again on each new sandbox and on each warm wake.
 func prepareAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest, sandbox *sandboxv1.Handle) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
 	var spec *mcv1.AnalysisSpec
@@ -201,7 +203,7 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequ
 		if !utf8.Valid(data) || len(data) > artifactMax {
 			return feedback(fmt.Sprintf("%s is not text a reply can carry: name only text artifacts under %d KiB, or describe it in the reply", path, artifactMax>>10))
 		}
-		fmt.Fprintf(&text, "\n\n%s:\n```\n%s\n```", path, strings.TrimRight(string(data), "\n"))
+		fmt.Fprintf(&text, "\n\n%s:\n```\n%s\n```", path, strings.TrimRight(string(data), "\n")) //workflowcheck:ignore it formats strings alone.
 	}
 	reply.Text = text.String()
 	if strings.TrimSpace(reply.Text) == "" {

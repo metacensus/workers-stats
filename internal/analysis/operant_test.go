@@ -20,6 +20,12 @@ func TestOneShot(t *testing.T) {
 	require.False(t, Answerer(AnswerPythonName, PythonSandbox).OneShot, "the spec answerer sleeps and wakes")
 }
 
+func TestPrepareWarm(t *testing.T) {
+	require.True(t, Answerer(AnswerPythonName, PythonSandbox).PrepareWarm, "a warm wake restages the latest spec and messages")
+	require.True(t, Answerer(AnswerRName, RSandbox).PrepareWarm, "a warm wake restages the latest spec and messages")
+	require.False(t, Analyzer(AnalyzePythonName, PythonSandbox, mcv1.AnalysisSandbox_StatsPython).PrepareWarm, "a one-shot Operant never wakes")
+}
+
 func TestAfterOrFault_Quit(t *testing.T) {
 	tests := []struct {
 		name    string

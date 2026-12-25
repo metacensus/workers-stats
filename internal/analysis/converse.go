@@ -329,7 +329,7 @@ func refusal(err error) (string, bool) {
 		return "", false
 	}
 	var r agent.Refusal
-	_ = app.Details(&r)
+	_ = app.Details(&r) //nolint:errcheck // a refusal without details is still a refusal, its category empty.
 	return r.Category, true
 }
 

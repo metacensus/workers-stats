@@ -133,5 +133,16 @@ def test_registry_says_what_each_parameter_takes():
     assert got["not_poolable"]["params"][2] == {"name": "row"}
 
 
+def test_registry_values_have_their_fields_json_types():
+    for item in json.loads(json.dumps(plan.registry()))["items"]:
+        assert isinstance(item["call"], str)
+        assert isinstance(item["reads"], str)
+        for p in item["params"]:
+            assert p.get("required", True) is True, p
+            for key in ("defaultValue", "pattern", "refers"):
+                assert isinstance(p.get(key, ""), str), (item["call"], p)
+            assert isinstance(p.get("oneOf", []), list) and all(isinstance(v, str) for v in p.get("oneOf", [])), p
+
+
 def test_registry_is_the_calls_both_runners_hold():
     assert CALLS.read_text() == json.dumps(plan.registry(), indent=2) + "\n"

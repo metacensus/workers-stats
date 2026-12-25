@@ -40,7 +40,7 @@ const sandboxImageEnv = "E2E_SANDBOX_IMAGE"
 func TestE2E(t *testing.T) {
 	image := os.Getenv(sandboxImageEnv)
 	if image == "" {
-		t.Skipf("%s names the built stats-python image", sandboxImageEnv)
+		t.Skipf("%s names the built stats-python image", sandboxImageEnv) //nolint:forbidigo // opt-in: make e2e sets it over a built image, make check runs without one, and make e2e fails unless TestE2E passes.
 	}
 
 	t.Run("success - the fixture's findings post Complete, every reference and cell resolving", func(t *testing.T) {
@@ -349,7 +349,7 @@ func match(route routes.Route, r *http.Request) (map[string]string, bool) {
 }
 
 func refuse(w http.ResponseWriter, status int, code, text string) {
-	body, _ := protojson.Marshal(&mcv1.Failure{Code: code, Error: text})
+	body, _ := protojson.Marshal(&mcv1.Failure{Code: code, Error: text}) //nolint:errcheck // a Failure of two strings always marshals.
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }
