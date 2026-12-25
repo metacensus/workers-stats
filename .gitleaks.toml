@@ -1,0 +1,8 @@
+[extend]
+useDefault = true
+
+# The recorded workflow histories under testdata/replay hold base64 payloads whose decoded text is message keys, which the generic rule reads as keys.
+[[allowlists]]
+description = "recorded replay fixtures"
+targetRules = ["generic-api-key"]
+paths = ['''^internal/analysis/testdata/replay/''']
