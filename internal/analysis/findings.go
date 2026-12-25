@@ -253,8 +253,9 @@ var methodPhrases = map[string]string{
 	"random effect": "random_effects",
 }
 
-// narrative holds a narrative to the pooling methods the plan's pool steps
-// use, and a narrative citing a pool step to that step's estimate.
+// narrative holds a narrative naming pooling methods to name one the plan's
+// pool steps use, and a narrative citing a pool step's interval to that
+// step's estimate.
 func (c *checker) narrative(at, text string) {
 	methods := map[string]bool{}
 	for _, s := range c.calls {
@@ -264,20 +265,27 @@ func (c *checker) narrative(at, text string) {
 		}
 	}
 	read := strings.NewReplacer("-", " ", "_", " ").Replace(strings.ToLower(text))
+	var named []string
+	planned := false
 	for _, phrase := range slices.Sorted(maps.Keys(methodPhrases)) {
-		if strings.Contains(read, phrase) && !methods[methodPhrases[phrase]] {
-			var used []string
-			for _, m := range slices.Sorted(maps.Keys(methods)) {
-				used = append(used, strings.ReplaceAll(m, "_", " "))
-			}
-			c.fail("%s: the narrative names %s pooling, but the plan pools by %s: name the plan's method", at, phrase, strings.Join(used, " and "))
+		if strings.Contains(read, phrase) {
+			named = append(named, phrase)
+			planned = planned || methods[methodPhrases[phrase]]
 		}
+	}
+	if len(named) > 0 && !planned {
+		var used []string
+		for _, m := range slices.Sorted(maps.Keys(methods)) {
+			used = append(used, strings.ReplaceAll(m, "_", " "))
+		}
+		c.fail("%s: the narrative names %s pooling, but the plan pools by %s: name the plan's method", at, strings.Join(named, " and "), strings.Join(used, " and "))
 	}
 	cited := map[string]bool{}
 	var pools []string
 	for _, m := range braces.FindAllStringSubmatch(text, -1) {
 		cited[m[1]] = true
-		if step, _, _ := strings.Cut(m[1], "/"); c.calls[step].GetCall() == "pool" && !slices.Contains(pools, step) {
+		step, value, _ := strings.Cut(m[1], "/")
+		if (value == "ci95_lower" || value == "ci95_upper") && c.calls[step].GetCall() == "pool" && !slices.Contains(pools, step) {
 			pools = append(pools, step)
 		}
 	}

@@ -131,11 +131,24 @@ func TestCheck(t *testing.T) {
 				o.Findings[3].Narrative.Text = "The random_effects estimate: {s4/estimate}."
 			},
 		},
+		{
+			name: "success - a narrative contrasting random effects with fixed effect over random-effects pools",
+			spec: randomOnly,
+			change: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings[3].Narrative.Text = "Pooled by random effects rather than a fixed-effect model: {s4/estimate}."
+			},
+		},
 		{name: "success - a narrative naming no method", spec: randomOnly},
 		{
 			name:   "error - a narrative citing a pool step's interval without its estimate",
 			change: func(o *mcv1.AnalysisUpdateRequest) { o.Findings[3].Narrative.Text += " At least {s3/ci95_lower}." },
 			error:  "findings[3]: the narrative cites step s3 but not its estimate, {s3/estimate}: state the pooled ratio",
+		},
+		{
+			name: "success - a narrative citing a pool step's weight alone",
+			change: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings[3].Narrative.Text += " Weighed at {s3/weight/aronson-1948}."
+			},
 		},
 		{
 			name:  "success - a narrative checked without the narrative check keeps its method and citations",
