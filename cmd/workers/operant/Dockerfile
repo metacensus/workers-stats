@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Build natively and cross-compile: no QEMU per target architecture.
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS buildstage
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS buildstage
 WORKDIR /src
 ARG TARGETOS TARGETARCH
 COPY go.mod go.sum ./
@@ -13,7 +13,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     sh -c 'go build -o /bin/worker ./cmd/workers/operant && go build -o /bin/run-chat ./cmd/workers/run-chat'
 
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # The pinned base ships busybox 1.38.0-r9, affected by CVE-2026-124747; drop this once the base carries r12 or later.
 RUN apk upgrade --no-cache busybox busybox-binsh ssl_client
 COPY --from=buildstage /bin/worker /bin/run-chat /bin/
