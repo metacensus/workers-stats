@@ -542,13 +542,13 @@ func TestAfterAnswer_About(t *testing.T) {
 
 func TestAfterAnswer_Key(t *testing.T) {
 	asked := &mcv1.AnalysisChatMessage_About{AnalysisId: "analysis:1"}
-	// Seq 5 answers both 3 and 4.
+	// Seq 5 is a failure note on 4, newer than 3, which no reply answers.
 	messages := []*mcv1.AnalysisChatMessage{
 		{Seq: 1, Role: mcv1.AnalysisChatMessage_Member},
 		{Seq: 2, Role: mcv1.AnalysisChatMessage_Agent, InReplyTo: 1},
 		{Seq: 3, Role: mcv1.AnalysisChatMessage_Member},
 		{Seq: 4, Role: mcv1.AnalysisChatMessage_Member},
-		{Seq: 5, Role: mcv1.AnalysisChatMessage_Agent, InReplyTo: 4},
+		{Seq: 5, Role: mcv1.AnalysisChatMessage_Agent, Text: Note, InReplyTo: 4},
 		{Seq: 6, Role: mcv1.AnalysisChatMessage_Member, About: asked},
 	}
 	tests := []struct {
@@ -561,12 +561,12 @@ func TestAfterAnswer_Key(t *testing.T) {
 		wantAbout    *mcv1.AnalysisChatMessage_About
 	}{
 		{name: "success - a reply naming an unanswered member message posts, its about from the same read", inReplyTo: 6, wantAbout: asked},
+		{name: "success - a reply to an older message posts beside a note holding a newer key", inReplyTo: 3, wantAbout: asked},
 		{name: "success - a run from before answerKeyChange posts an unset inReplyTo", before: true, wantAbout: asked},
 		{name: "error - an unset inReplyTo is feedback", wantFeedback: "inReplyTo is unset"},
 		{name: "error - an inReplyTo naming an Agent message is feedback", inReplyTo: 2, wantFeedback: "inReplyTo 2 names no member message"},
 		{name: "error - an inReplyTo naming no message is feedback", inReplyTo: 9, wantFeedback: "inReplyTo 9 names no member message"},
 		{name: "error - an inReplyTo naming an answered member message is feedback", inReplyTo: 4, wantFeedback: "message 4 already has a reply"},
-		{name: "error - an inReplyTo older than a message already answered is feedback", inReplyTo: 3, wantFeedback: "message 3 is older than message 4, which a reply already answers"},
 		{name: "error - a conversation that cannot be read ends the Operant", inReplyTo: 6, listErr: errors.New("down"), wantEnds: "down"},
 	}
 	for _, tt := range tests {

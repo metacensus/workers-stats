@@ -152,12 +152,13 @@ func (c Conversation) run(ctx workflow.Context, spec *mcv1.AnalysisChatMessageLi
 // answer hands the answerer each member message after both after and the
 // last it was handed, starting one if none runs. Older messages reach it
 // through the transcript Prepare stages. A read that fails is noted as the
-// answer to after+1, the first message the signal announced, which no
-// answerer was handed.
+// answer to the first seq fresh would have read, which no answerer was
+// handed; a seq that is no member message leaves the note refused, and only
+// logged.
 func (s *session) answer(ctx workflow.Context, after uint32) {
 	fresh, err := s.fresh(ctx, after)
 	if err != nil {
-		s.note(ctx, after+1, "conversation not read", err)
+		s.note(ctx, max(after, s.seen)+1, "conversation not read", err)
 		return
 	}
 	s.hand(ctx, fresh)

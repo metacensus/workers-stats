@@ -176,8 +176,8 @@ func newest(messages *mcv1.AnalysisChatMessageList) ([]byte, error) {
 // text, read here before the sandbox is released. An artifact the sandbox
 // does not hold or a reply cannot carry, and a reply Plan, measures,
 // planNamesLeftOut, stats-run or the API refuses as invalid, are feedback to
-// the agent, and so is an inReplyTo naming no member message newer than those
-// already answered. Any other failure, a retryable artifact read among them, ends the
+// the agent, and so is an inReplyTo naming no member message without an
+// answer. Any other failure, a retryable artifact read among them, ends the
 // Operant, and the session notes it.
 func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest, result *operant.Result[*mcv1.AnalysisChatMessageReplyRequest], sandbox *sandboxv1.Handle, sandboxName string) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
@@ -279,30 +279,24 @@ func messages(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequest
 	return list, err
 }
 
-// unanswered is why seq is no member message of list newer than every one an
-// Agent message answers, "" when it is one: a reply answering several
-// messages answers the older ones too.
+// unanswered is why seq is no member message of list that no Agent message
+// answers, "" when it is one.
 func unanswered(list *mcv1.AnalysisChatMessageList, seq uint32) string {
 	const set = "set inReplyTo to the seq of the newest member message the reply answers"
 	if seq == 0 {
 		return "inReplyTo is unset: " + set
 	}
-	member, answered := false, uint32(0)
+	member := false
 	for _, m := range list.GetItems() {
-		switch m.GetRole() {
-		case mcv1.AnalysisChatMessage_Agent:
-			answered = max(answered, m.GetInReplyTo())
-		case mcv1.AnalysisChatMessage_Member:
-			member = member || m.GetSeq() == seq
+		switch {
+		case m.GetRole() == mcv1.AnalysisChatMessage_Agent && m.GetInReplyTo() == seq:
+			return fmt.Sprintf("message %d already has a reply: answer one that has none, and %s", seq, set)
+		case m.GetRole() == mcv1.AnalysisChatMessage_Member && m.GetSeq() == seq:
+			member = true
 		}
 	}
-	switch {
-	case !member:
+	if !member {
 		return fmt.Sprintf("inReplyTo %d names no member message: %s", seq, set)
-	case seq == answered:
-		return fmt.Sprintf("message %d already has a reply: answer one that has none, and %s", seq, set)
-	case seq < answered:
-		return fmt.Sprintf("message %d is older than message %d, which a reply already answers: answer a newer one, and %s", seq, answered, set)
 	}
 	return ""
 }

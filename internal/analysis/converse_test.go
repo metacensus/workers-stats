@@ -29,10 +29,10 @@ func TestConverse(t *testing.T) {
 		// failErr ends the first answerer on its first message, through a
 		// CallModel that fails with it.
 		failErr error
-		// replyErr fails every reply the session posts; listErr the first
-		// read of the conversation.
+		// replyErr fails every reply the session posts; listFails fails the
+		// read of the conversation it numbers, from 1.
 		replyErr   error
-		listErr    error
+		listFails  int
 		before     bool
 		wantHanded []string
 		wantNotes  []string
@@ -68,9 +68,15 @@ func TestConverse(t *testing.T) {
 		},
 		{
 			name:       "error - a conversation not read is noted as the answer to the first message signalled",
-			listErr:    temporal.NewNonRetryableApplicationError("503 unavailable: down", "unavailable", nil),
+			listFails:  1,
 			wantHanded: []string{"answer-4:user:b:[seq] 4\n\nand OR?", "answer-4:user:a:[seq] 5\n\nthanks"},
 			wantNotes:  []string{"2:" + Note},
+		},
+		{
+			name:       "error - a re-signal not read is noted past the message already handed",
+			listFails:  3,
+			wantHanded: []string{"answer-2:user:a:[seq] 2\n\nwhy RR?", "answer-2:user:b:[seq] 4\n\nand OR?", "answer-2:user:a:[seq] 5\n\nthanks"},
+			wantNotes:  []string{"5:" + Note},
 		},
 		{
 			name:       "success - a run from before replyKeyChange hands the text alone on and posts its note unkeyed",
@@ -92,8 +98,8 @@ func TestConverse(t *testing.T) {
 			lists := 0
 			register(env, ListMessagesName, func(_ context.Context, in *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
 				require.Equal(t, spec.GetAnalysisSpecId(), in.GetAnalysisSpecId())
-				if lists++; lists == 1 && tt.listErr != nil {
-					return nil, tt.listErr
+				if lists++; lists == tt.listFails {
+					return nil, temporal.NewNonRetryableApplicationError("503 unavailable: down", "unavailable", nil)
 				}
 				out := &mcv1.AnalysisChatMessageList{}
 				for _, m := range messages {
