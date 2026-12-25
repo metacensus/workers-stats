@@ -12,7 +12,7 @@ Work lands through a branch and a pull request, with CI green before it merges. 
 - `sandbox/python/build-constraints.txt` pins by hash the tools that build statsmodels' and matplotlib's sdists and the stats package.
 - `cmd/workers/operant` is the operant worker.
 - `scripts/test-image.sh` is `make test-image`.
-- `.github/workflows/` holds `ci.yml` (pull requests), `main.yml` (publish on push to `main`, and the weekly rebuild of its head), `release.yml` (version tags), `image-scan.yml` (nightly scan of the published images) and `actions-audit.yml`; every action is pinned to a commit SHA.
+- `.github/workflows/` holds `ci.yml` (pull requests), `main.yml` (publish on push to `main`, and the weekly rebuild of its head), `release.yml` (version tags), `image-scan.yml` (nightly scan of the published images), `actions-audit.yml`, `gitleaks.yml`, `license-scan.yml`, `vulnerability-scan.yml` and `dependabot-merge.yml`; every action is pinned to a commit SHA. `.github/license-allow.txt` is the license-scan allow-list, and `osv-scanner.toml` overrides the license of a dependency whose own repository states one that the scan cannot read.
 
 ## The gate
 
