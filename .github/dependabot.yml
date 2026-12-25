@@ -31,7 +31,7 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
   - package-ecosystem: "gomod"
-    directory: "/"
+    directories: ["/", "/tools"]
     schedule:
       interval: "weekly"
     cooldown:
@@ -40,3 +40,5 @@ updates:
       gomod:
         applies-to: version-updates
         patterns: ["*"]
+    ignore:
+      - dependency-name: "github.com/metacensus/*"

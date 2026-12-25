@@ -1,0 +1,8 @@
+# chroma v2.27.0 carries OFL-1.1 for an embedded font; it reaches the build only through golangci-lint, which tools/go.mod pins.
+# Only its license is ignored; vulnerabilities are still checked.
+[[PackageOverrides]]
+name = "github.com/alecthomas/chroma/v2"
+version = "2.27.0"
+ecosystem = "Go"
+license.ignore = true
+reason = "OFL-1.1 covers an embedded font; the module reaches the build only through golangci-lint"
