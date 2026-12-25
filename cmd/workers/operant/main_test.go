@@ -31,5 +31,6 @@ func TestRegister(t *testing.T) {
 		"AnalyzeTopicPython", "AnalyzeTopicR",
 		"AnswerSpecPython", "AnswerSpecR",
 		"ConverseSpecPython", "ConverseSpecR",
+		"stats.v1.ListCalls",
 	}, w.names)
 }

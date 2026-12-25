@@ -5,7 +5,11 @@ STEP <- "[A-Za-z0-9][A-Za-z0-9_-]*"
 PAPER <- "[^/\\s\\x{1c}-\\x{1f}]+"
 
 CALLS_FILE <- file.path(here, "calls.json")
-CALLS <- jsonlite::read_json(CALLS_FILE)
+# Each call's params, by its name.
+CALLS <- local({
+  items <- jsonlite::read_json(CALLS_FILE)$items
+  setNames(lapply(items, function(item) item$params), vapply(items, function(item) item$call, ""))
+})
 
 refuse <- function(...) stop(sprintf(...), call. = FALSE)
 
@@ -153,7 +157,7 @@ parse_step <- function(raw, where, calls) {
   }
   params <- list()
   for (p in takes) {
-    default <- if (isTRUE(p$required)) NULL else if (is.null(p$default)) "" else p$default
+    default <- if (isTRUE(p$required)) NULL else if (is.null(p$defaultValue)) "" else p$defaultValue
     value <- if (p$name %in% names(values)) values[[p$name]] else default
     if (is.null(value)) refuse("%s: missing param %s for %s", where, q(p$name), call)
     if (value == "" && identical(default, "")) {
@@ -162,9 +166,8 @@ parse_step <- function(raw, where, calls) {
     }
     why <- parse_value(p, value)
     if (!is.null(why)) refuse("%s: param %s: %s: %s", where, q(p$name), q(value), why)
-    if (!is.null(p$step)) {
-      refers <- sub("^an earlier (.*) step's key$", "\\1", p$step)
-      if (!identical(unname(calls[value]), refers)) refuse("%s: param %s: %s is no earlier %s step", where, q(p$name), q(value), refers)
+    if (!is.null(p$refers) && !identical(unname(calls[value]), p$refers)) {
+      refuse("%s: param %s: %s is no earlier %s step", where, q(p$name), q(value), p$refers)
     }
     params[[p$name]] <- value
   }
@@ -173,7 +176,7 @@ parse_step <- function(raw, where, calls) {
 
 parse_value <- function(p, value) {
   if (!is.null(p$oneOf) && !value %in% unlist(p$oneOf)) return(paste("want one of", paste(unlist(p$oneOf), collapse = ", ")))
-  regex <- if (!is.null(p$step)) STEP else p$pattern
+  regex <- if (!is.null(p$refers)) STEP else p$pattern
   if (!is.null(regex) && !full_match(regex, value)) return(paste("want a value of the form", regex))
   NULL
 }

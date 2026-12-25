@@ -93,25 +93,36 @@ CALLS: dict[str, tuple[Param, ...]] = {
 }
 
 
+# What each call does, in one sentence; a brace names one of the call's parameters, for a reader to fill with the step's value.
+READS: dict[str, str] = {
+    "effect_sizes": "Compute each study's {measure} from the arm counts in {input}",
+    "not_poolable": "Set rows of {effect_sizes} aside as not poolable, for {reason}",
+    "pool": "Pool the studies of {effect_sizes} by {method}",
+    "heterogeneity": "Measure how far the studies {pool} pooled differ beyond chance",
+    "forest_plot": "Draw the forest plot of {pool} as {file}",
+}
+
+
 def registry() -> dict[str, list[dict[str, object]]]:
-    """CALLS as `stats-run --calls` prints it."""
-    out: dict[str, list[dict[str, object]]] = {}
+    """CALLS and READS as `stats-run --calls` prints them: a list of calls in protojson form."""
+    items: list[dict[str, object]] = []
     for call, params in CALLS.items():
-        out[call] = []
+        entries: list[dict[str, object]] = []
         for p in params:
             entry: dict[str, object] = {"name": p.name}
             if p.default is None:
                 entry["required"] = True
             elif p.default:
-                entry["default"] = p.default
+                entry["defaultValue"] = p.default
             if p.refers:
-                entry["step"] = f"an earlier {p.refers} step's key"
+                entry["refers"] = p.refers
             elif hasattr(p.parse, "values"):
                 entry["oneOf"] = list(p.parse.values)
             elif hasattr(p.parse, "regex"):
                 entry["pattern"] = p.parse.regex.pattern
-            out[call].append(entry)
-    return out
+            entries.append(entry)
+        items.append({"call": call, "reads": READS[call], "params": entries})
+    return {"items": items}
 
 
 @dataclass(frozen=True)

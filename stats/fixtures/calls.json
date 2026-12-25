@@ -1,80 +1,102 @@
 {
-  "effect_sizes": [
+  "items": [
     {
-      "name": "input",
-      "required": true,
-      "pattern": "[A-Za-z0-9][A-Za-z0-9._-]*\\.csv"
-    },
-    {
-      "name": "measure",
-      "required": true,
-      "oneOf": [
-        "odds_ratio",
-        "risk_ratio"
-      ]
-    }
-  ],
-  "not_poolable": [
-    {
-      "name": "effect_sizes",
-      "required": true,
-      "step": "an earlier effect_sizes step's key"
-    },
-    {
-      "name": "reason",
-      "required": true,
-      "oneOf": [
-        "fewer_than_two_studies",
-        "mixed_adjustment",
-        "overlap_unresolved",
-        "unmapped_variants",
-        "declined"
+      "call": "effect_sizes",
+      "reads": "Compute each study's {measure} from the arm counts in {input}",
+      "params": [
+        {
+          "name": "input",
+          "required": true,
+          "pattern": "[A-Za-z0-9][A-Za-z0-9._-]*\\.csv"
+        },
+        {
+          "name": "measure",
+          "required": true,
+          "oneOf": [
+            "odds_ratio",
+            "risk_ratio"
+          ]
+        }
       ]
     },
     {
-      "name": "row"
-    }
-  ],
-  "pool": [
-    {
-      "name": "effect_sizes",
-      "required": true,
-      "step": "an earlier effect_sizes step's key"
-    },
-    {
-      "name": "method",
-      "default": "random_effects",
-      "oneOf": [
-        "fixed_effect",
-        "random_effects"
+      "call": "not_poolable",
+      "reads": "Set rows of {effect_sizes} aside as not poolable, for {reason}",
+      "params": [
+        {
+          "name": "effect_sizes",
+          "required": true,
+          "refers": "effect_sizes"
+        },
+        {
+          "name": "reason",
+          "required": true,
+          "oneOf": [
+            "fewer_than_two_studies",
+            "mixed_adjustment",
+            "overlap_unresolved",
+            "unmapped_variants",
+            "declined"
+          ]
+        },
+        {
+          "name": "row"
+        }
       ]
     },
     {
-      "name": "tau_squared",
-      "default": "reml",
-      "oneOf": [
-        "reml",
-        "dersimonian_laird"
+      "call": "pool",
+      "reads": "Pool the studies of {effect_sizes} by {method}",
+      "params": [
+        {
+          "name": "effect_sizes",
+          "required": true,
+          "refers": "effect_sizes"
+        },
+        {
+          "name": "method",
+          "defaultValue": "random_effects",
+          "oneOf": [
+            "fixed_effect",
+            "random_effects"
+          ]
+        },
+        {
+          "name": "tau_squared",
+          "defaultValue": "reml",
+          "oneOf": [
+            "reml",
+            "dersimonian_laird"
+          ]
+        }
       ]
-    }
-  ],
-  "heterogeneity": [
-    {
-      "name": "pool",
-      "required": true,
-      "step": "an earlier pool step's key"
-    }
-  ],
-  "forest_plot": [
-    {
-      "name": "pool",
-      "required": true,
-      "step": "an earlier pool step's key"
     },
     {
-      "name": "file",
-      "required": true,
-      "pattern": "[A-Za-z0-9][A-Za-z0-9_-]*\\.svg"
+      "call": "heterogeneity",
+      "reads": "Measure how far the studies {pool} pooled differ beyond chance",
+      "params": [
+        {
+          "name": "pool",
+          "required": true,
+          "refers": "pool"
+        }
+      ]
+    },
+    {
+      "call": "forest_plot",
+      "reads": "Draw the forest plot of {pool} as {file}",
+      "params": [
+        {
+          "name": "pool",
+          "required": true,
+          "refers": "pool"
+        },
+        {
+          "name": "file",
+          "required": true,
+          "pattern": "[A-Za-z0-9][A-Za-z0-9_-]*\\.svg"
+        }
+      ]
     }
   ]
 }

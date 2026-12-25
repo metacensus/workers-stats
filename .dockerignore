@@ -5,6 +5,7 @@
 !stats/uv.lock
 !stats/src/**
 !stats/fixtures/calls.json
+!stats/fixtures/calls.go
 !stats-r/*.R
 !stats-r/stats-run
 !go.mod
