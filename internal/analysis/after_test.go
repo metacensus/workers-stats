@@ -25,6 +25,7 @@ func TestAfter(t *testing.T) {
 		sandbox  func(files map[string][]byte)
 		output   func(*mcv1.AnalysisUpdateRequest)
 		before   bool // replays a run from before findingsOwnStepChange, its findings as then
+		loose    bool // replays a run from before findingsNarrativeChange
 		postErr  error
 		posted   func(*mcv1.AnalysisUpdateRequest)
 		feedback string // the refusal the agent reads
@@ -74,6 +75,20 @@ func TestAfter(t *testing.T) {
 			name:     "error - findings Check refuses are feedback",
 			output:   func(o *mcv1.AnalysisUpdateRequest) { o.Findings[0].PooledEstimate.Estimate = "0.49" },
 			feedback: `"0.49" is not a value`,
+		},
+		{
+			name:     "error - a narrative citing a pool step without its estimate is feedback",
+			output:   func(o *mcv1.AnalysisUpdateRequest) { o.Findings[3].Narrative.Text += " At least {s3/ci95_lower}." },
+			feedback: "the narrative cites step s3 but not its estimate",
+		},
+		{
+			name:   "success - a replay from before the narrative check posts its narrative as then",
+			output: func(o *mcv1.AnalysisUpdateRequest) { o.Findings[3].Narrative.Text += " At least {s3/ci95_lower}." },
+			loose:  true,
+			posted: func(o *mcv1.AnalysisUpdateRequest) {
+				o.Findings[3].Narrative.Text += " At least {s3/ci95_lower}."
+				postedByArms(o, "")
+			},
 		},
 		{
 			name:     "error - a post the API calls invalid is feedback",
@@ -130,6 +145,9 @@ func TestAfter(t *testing.T) {
 			if tt.before {
 				out = asBefore()
 				env.OnGetVersion(findingsOwnStepChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			if tt.loose {
+				env.OnGetVersion(findingsNarrativeChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
 			if tt.output != nil {
 				tt.output(out)

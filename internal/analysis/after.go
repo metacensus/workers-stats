@@ -58,8 +58,9 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 	if err != nil {
 		return feedback(err.Error())
 	}
-	holdOwnStep := workflow.GetVersion(ctx, findingsOwnStepChange, workflow.DefaultVersion, 1) == 1
-	if err := Check(result.Output, spec, results, holdOwnStep); err != nil {
+	h := holds{ownStep: workflow.GetVersion(ctx, findingsOwnStepChange, workflow.DefaultVersion, 1) == 1}
+	h.narrative = workflow.GetVersion(ctx, findingsNarrativeChange, workflow.DefaultVersion, 1) == 1
+	if err := Check(result.Output, spec, results, h); err != nil {
 		return feedback(err.Error())
 	}
 
@@ -76,6 +77,10 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 }
 
 const findingsOwnStepChange = "findings-own-step"
+
+// findingsNarrativeChange gates holding a narrative to the plan's pooling
+// method and to each pool step's estimate.
+const findingsNarrativeChange = "findings-narrative"
 
 // byArms names each study estimate by its study's arm rows: the API refuses
 // one naming row_id under counts, and the agent names studies by rows.csv's
