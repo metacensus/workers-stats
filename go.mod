@@ -3,8 +3,8 @@ module github.com/metacensus/workers-stats
 go 1.27.5
 
 require (
-	github.com/metacensus/library-agents v0.3.0-rc.7
-	github.com/metacensus/library-api v0.67.0
+	github.com/metacensus/library-agents v0.3.0-rc.8
+	github.com/metacensus/library-api v0.72.0
 	github.com/stretchr/testify v1.12.1
 	go.temporal.io/api v1.64.6
 	go.temporal.io/sdk v1.53.0
@@ -83,7 +83,7 @@ require (
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20260817212433-ac3dfec99bb1 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1 // indirect
