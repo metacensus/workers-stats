@@ -331,7 +331,7 @@ func TestRefusal(t *testing.T) {
 				opts := workflow.ActivityOptions{StartToCloseTimeout: time.Minute}
 				return workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, opts), "agent.v1.CallModel").Get(ctx, nil)
 			})
-			category, ok := refusal(env.GetWorkflowError())
+			category, ok := Refusal(env.GetWorkflowError())
 			require.Equal(t, tt.wantOK, ok)
 			require.Equal(t, tt.wantCategory, category)
 		})

@@ -40,17 +40,18 @@ const (
 	refusedWhy = "the model declined to write this analysis's findings. Rewording the spec's question or plan may help; starting it again as it is will not"
 )
 
-// specFaults is the types of ReadRows' refusals a change to the spec fixes,
-// whose messages say which. Any other refusal is a fault.
-var specFaults = []string{"RowsNotStudies", "RowsNotCounts", "SpecRefused", "TooLarge"}
+// specFaults is the types of ReadRows' and StageAnalysis' refusals a change
+// to the spec fixes, whose messages say which. Any other refusal is a fault.
+var specFaults = []string{"RowsNotStudies", "RowsNotCounts", "SpecRefused", "TooLarge", "PlanRefused"}
 
 // prepare stages the analysis's confirmed spec revision in a new sandbox,
-// its plan and the rows its studies stand for, and runs the plan. A plan or
+// its plan and the rows its studies stand for, and runs the plan. The files
+// go through the store, so the rows' bytes stay out of history. A plan or
 // rows the run cannot use, and a plan the runner refuses, post the Analysis
 // Failed with what to change, and end the Operant; so does a fault, which
 // says it is none of the member's.
 func (a analyzer) prepare(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, sandbox *sandboxv1.Handle) error {
-	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
 	var analysis *mcv1.Analysis
 	if err := workflow.ExecuteActivity(ctx, ReadAnalysisName, charter).Get(ctx, &analysis); err != nil {
 		return err
@@ -62,39 +63,41 @@ func (a analyzer) prepare(ctx workflow.Context, charter *mcv1.AnalysisGetRequest
 	if analysis.GetSpecRevision() == 0 {
 		return fault(ctx, charter, "the analysis names no spec revision")
 	}
-	var spec *mcv1.AnalysisSpec
 	read := &mcv1.AnalysisSpecGetRequest{TopicId: analysis.GetTopicId(), AnalysisSpecId: analysis.GetAnalysisSpecId(), Revision: analysis.GetSpecRevision()}
-	if err := workflow.ExecuteActivity(ctx, ReadSpecName, read).Get(ctx, &spec); err != nil {
-		return err
-	}
-	if spec.GetRevision() != analysis.GetSpecRevision() {
-		return fault(ctx, charter, fmt.Sprintf("read spec revision %d, not the analysis's %d", spec.GetRevision(), analysis.GetSpecRevision()))
-	}
-	plan, err := Plan(spec.GetPlan())
-	if err != nil {
-		// Only a refusal a change to the plan fixes is the member's.
-		if errors.Is(err, errOtherInput) || errors.Is(err, errTooLarge) {
-			return fail(ctx, charter, err.Error()+". Ask the agent to fix it")
+	if workflow.GetVersion(ctx, stageByURLChange, workflow.DefaultVersion, 1) == 1 {
+		var staged []Staged
+		if err := workflow.ExecuteActivity(readingRows(ctx), StageAnalysisName, read).Get(ctx, &staged); err != nil {
+			return refused(ctx, charter, err)
 		}
-		return fault(ctx, charter, err.Error())
-	}
-	var rows []byte
-	if err := workflow.ExecuteActivity(readingRows(ctx), ReadRowsName, spec).Get(ctx, &rows); err != nil {
-		var app *temporal.ApplicationError
-		if errors.As(err, &app) && app.NonRetryable() {
-			if slices.Contains(specFaults, app.Type()) {
-				return fail(ctx, charter, app.Message())
-			}
-			return fault(ctx, charter, app.Message())
-		}
-		return err
-	}
-
-	files := map[string][]byte{PlanFile: plan, RowsFile: rows}
-	files[ChecksumsFile] = Checksums(files)
-	for _, path := range []string{PlanFile, RowsFile, ChecksumsFile} {
-		if err := handle.Put(ctx, sandbox, path, files[path]); err != nil {
+		if err := fetch(ctx, sandbox, staged); err != nil {
 			return err
+		}
+	} else {
+		var spec *mcv1.AnalysisSpec
+		if err := workflow.ExecuteActivity(ctx, ReadSpecName, read).Get(ctx, &spec); err != nil {
+			return err
+		}
+		if spec.GetRevision() != analysis.GetSpecRevision() {
+			return fault(ctx, charter, fmt.Sprintf("read spec revision %d, not the analysis's %d", spec.GetRevision(), analysis.GetSpecRevision()))
+		}
+		plan, err := Plan(spec.GetPlan())
+		if err != nil {
+			// Only a refusal a change to the plan fixes is the member's.
+			if errors.Is(err, errOtherInput) || errors.Is(err, errTooLarge) {
+				return fail(ctx, charter, err.Error()+". Ask the agent to fix it")
+			}
+			return fault(ctx, charter, err.Error())
+		}
+		var rows []byte
+		if err := workflow.ExecuteActivity(readingRows(ctx), ReadRowsName, spec).Get(ctx, &rows); err != nil {
+			return refused(ctx, charter, err)
+		}
+		files := map[string][]byte{PlanFile: plan, RowsFile: rows}
+		files[ChecksumsFile] = Checksums(files)
+		for _, path := range []string{PlanFile, RowsFile, ChecksumsFile} {
+			if err := handle.Put(ctx, sandbox, path, files[path]); err != nil {
+				return err
+			}
 		}
 	}
 	exit, err := handle.Run(ctx, sandbox, runPlan, runPlanTimeout)
@@ -108,6 +111,20 @@ func (a analyzer) prepare(ctx workflow.Context, charter *mcv1.AnalysisGetRequest
 		return fail(ctx, charter, why)
 	}
 	return fault(ctx, charter, fmt.Sprintf("stats-run ended %v: %s", exit.State, tail(masked(exit.Output))))
+}
+
+// refused posts a refusal of the spec or its rows Failed, saying what to
+// change where a change to the spec fixes it, and as a fault where none
+// does; any other error is the Operant's.
+func refused(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, err error) error {
+	var app *temporal.ApplicationError
+	if errors.As(err, &app) && app.NonRetryable() {
+		if slices.Contains(specFaults, app.Type()) {
+			return fail(ctx, charter, app.Message())
+		}
+		return fault(ctx, charter, app.Message())
+	}
+	return err
 }
 
 // stepRefusal is the line stats-run ends on when a step cannot run, naming

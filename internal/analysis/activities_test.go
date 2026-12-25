@@ -275,7 +275,7 @@ func TestReply(t *testing.T) {
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
 				reply := &mcv1.AnalysisChatMessageReplyRequest{TopicId: "t", AnalysisSpecId: "s", Text: "x", InReplyTo: 4}
-				return workflow.ExecuteActivity(posting(ctx), ReplyName, reply).Get(ctx, nil)
+				return workflow.ExecuteActivity(Posting(ctx), ReplyName, reply).Get(ctx, nil)
 			})
 			err := env.GetWorkflowError()
 

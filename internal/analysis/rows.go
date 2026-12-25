@@ -27,7 +27,7 @@ type ResultRows struct {
 // heartbeating after each call, which may take the API client's whole minute.
 func readingRows(ctx workflow.Context) workflow.Context {
 	opts := workflow.GetActivityOptions(ctx)
-	opts.StartToCloseTimeout, opts.HeartbeatTimeout, opts.RetryPolicy = 5*time.Minute, 2*time.Minute, bounded
+	opts.StartToCloseTimeout, opts.HeartbeatTimeout, opts.RetryPolicy = 5*time.Minute, 2*time.Minute, Bounded
 	return workflow.WithActivityOptions(ctx, opts)
 }
 
@@ -78,7 +78,7 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 	}
 	run := &mcv1.Run{}
 	if err := r.API.Call(ctx, "GetRun", &mcv1.RunGetRequest{TopicId: spec.GetTopicId(), RunId: sel.GetRunId()}, run); err != nil {
-		return nil, refused(err)
+		return nil, Refused(err)
 	}
 	activity.RecordHeartbeat(ctx)
 	frame := frameAt(run, sel.GetSchemaVersion())
@@ -87,7 +87,7 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 	}
 	list := &mcv1.ResultList{}
 	if err := r.API.Call(ctx, "ListResults", &mcv1.ResultListRequest{TopicId: spec.GetTopicId(), RunId: sel.GetRunId()}, list); err != nil {
-		return nil, refused(err)
+		return nil, Refused(err)
 	}
 	activity.RecordHeartbeat(ctx)
 	results := map[string][]string{}
@@ -106,7 +106,7 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 			for _, id := range results[s.GetPaperId()] {
 				result := &mcv1.Result{}
 				if err := r.API.Call(ctx, "GetResult", &mcv1.ResultGetRequest{TopicId: spec.GetTopicId(), RunId: sel.GetRunId(), ResultId: id}, result); err != nil {
-					return nil, refused(err)
+					return nil, Refused(err)
 				}
 				activity.RecordHeartbeat(ctx)
 				held = append(held, result)

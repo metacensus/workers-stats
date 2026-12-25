@@ -45,7 +45,7 @@ func (s sealed) RegisterWorkflowWithOptions(w any, options workflow.RegisterOpti
 // refused a turn, logging the cause; the post runs disconnected so a
 // cancellation cannot drop it.
 func failRefused(ctx workflow.Context, raw converter.RawValue, err error) error {
-	category, ok := refusal(err)
+	category, ok := Refusal(err)
 	if !ok || workflow.GetVersion(ctx, analyzerRefusedChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
 		return err
 	}
@@ -55,14 +55,14 @@ func failRefused(ctx workflow.Context, raw converter.RawValue, err error) error 
 	}
 	workflow.GetLogger(ctx).Error("analysis stopped by the model's refusal", "analysisId", charter.GetAnalysisId(), "detail", err.Error(), "refusalCategory", category)
 	ctx, _ = workflow.NewDisconnectedContext(ctx)
-	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
 	return fail(ctx, charter, refusedWhy)
 }
 
 // failSpent posts the Analysis Failed with spentWhy when the agent's spent
 // budget ended its run, logging the cause.
 func failSpent(ctx workflow.Context, raw converter.RawValue, err error) error {
-	if !spent(err) || workflow.GetVersion(ctx, spendLimitChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+	if !Spent(err) || workflow.GetVersion(ctx, spendLimitChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
 		return err
 	}
 	var charter *mcv1.AnalysisGetRequest
@@ -70,7 +70,7 @@ func failSpent(ctx workflow.Context, raw converter.RawValue, err error) error {
 		return err
 	}
 	workflow.GetLogger(ctx).Error("analysis stopped by the agent's spent budget", "analysisId", charter.GetAnalysisId(), "detail", err.Error())
-	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
 	return fail(ctx, charter, spentWhy)
 }
 
@@ -95,6 +95,6 @@ func failUnsealed(ctx workflow.Context, raw converter.RawValue, err error) error
 	if converter.GetDefaultDataConverter().FromPayload(raw.Payload(), &charter) != nil {
 		return err
 	}
-	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
 	return fault(ctx, charter, "the stats sandbox is not sealed: "+reason)
 }

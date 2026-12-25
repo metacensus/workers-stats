@@ -698,7 +698,7 @@ func TestResultRows_Rows(t *testing.T) {
 func TestReadingRows_HeartbeatOutlastsACall(t *testing.T) {
 	t.Setenv("METACENSUS_API_URL", "http://api")
 	t.Setenv("METACENSUS_API_TOKEN_FILE", "token")
-	client, err := clientFromEnv()
+	client, err := ClientFromEnv()
 	require.NoError(t, err)
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 

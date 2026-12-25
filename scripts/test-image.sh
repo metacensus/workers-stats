@@ -75,12 +75,14 @@ RS'
     && rm -rf /tmp/rerun && stats-run /workspace/plan.json /workspace/inputs /tmp/rerun && cmp /tmp/rerun/results.json /workspace/out/results.json' \
     -v "$fixtures:/fixtures:ro" ;;
 operant)
-  # Unconfigured, the worker refuses to start and names what it lacks.
-  if out=$(docker run --rm --network none --read-only "$image" 2>&1); then
-    echo "$image started without its configuration" >&2
-    exit 1
-  fi
-  echo "$out" | grep -q TEMPORAL_TASK_QUEUE ;;
+  # Unconfigured, each worker refuses to start and names what it lacks.
+  for bin in /bin/worker /bin/run-chat; do
+    if out=$(docker run --rm --network none --read-only --entrypoint "$bin" "$image" 2>&1); then
+      echo "$image $bin started without its configuration" >&2
+      exit 1
+    fi
+    echo "$out" | grep -q TEMPORAL_TASK_QUEUE
+  done ;;
 *)
   echo "unknown kind $kind" >&2
   exit 2 ;;

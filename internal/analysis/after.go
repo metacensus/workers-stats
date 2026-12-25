@@ -18,50 +18,70 @@ import (
 )
 
 // after posts the agent's findings as the Analysis, Complete, once the
-// gates pass. It reads the plan, rows and results back and holds the plan
-// and rows to the API's, which the sandbox cannot rewrite; findings Check
-// refuses, a file that differs, and a post the API calls invalid are
-// feedback to the agent. Any other error ends the Operant.
+// gates pass. It holds the plan and rows in the sandbox to the API's, which
+// the sandbox cannot rewrite, by their sha256, and reads the results back;
+// it reads the spec as the findings name it, so its studies stay out of
+// history. Findings Check refuses, a file that differs, and a post the API
+// calls invalid are feedback to the agent. Any other error ends the Operant.
 func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *operant.Result[*mcv1.AnalysisUpdateRequest], sandbox *sandboxv1.Handle) error {
-	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: bounded})
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
 	var analysis *mcv1.Analysis
 	if err := workflow.ExecuteActivity(ctx, ReadAnalysisName, charter).Get(ctx, &analysis); err != nil {
-		return ends(err)
+		return Ends(err)
 	}
-	var spec *mcv1.AnalysisSpec
 	read := &mcv1.AnalysisSpecGetRequest{TopicId: analysis.GetTopicId(), AnalysisSpecId: analysis.GetAnalysisSpecId(), Revision: analysis.GetSpecRevision()}
-	if err := workflow.ExecuteActivity(ctx, ReadSpecName, read).Get(ctx, &spec); err != nil {
-		return ends(err)
-	}
-	plan, err := Plan(spec.GetPlan())
-	if err != nil {
-		return err
-	}
-	var rows []byte
-	if err := workflow.ExecuteActivity(readingRows(ctx), ReadRowsName, spec).Get(ctx, &rows); err != nil {
-		return ends(err)
-	}
-
+	var spec *mcv1.AnalysisSpec
+	var rows Staged
 	staged := map[string][]byte{}
-	for _, path := range []string{PlanFile, RowsFile, ResultsFile} {
-		if staged[path], err = handle.Get(ctx, sandbox, path); err != nil {
-			return ends(err)
+	var err error
+	if workflow.GetVersion(ctx, stageByURLChange, workflow.DefaultVersion, 1) == 1 {
+		var d Digests
+		if err := workflow.ExecuteActivity(readingRows(ctx), DigestAnalysisName, read).Get(ctx, &d); err != nil {
+			return Ends(err)
 		}
-	}
-	want := map[string][]byte{PlanFile: plan, RowsFile: rows}
-	for _, path := range []string{PlanFile, RowsFile} {
-		if !bytes.Equal(staged[path], want[path]) {
-			return feedback(fmt.Sprintf("%s is not the file staged: leave the plan and inputs as they are", path))
+		if err := holdsStaged(ctx, sandbox, d.Plan, d.Rows); err != nil {
+			return err
+		}
+		rows = d.Rows
+		if staged[ResultsFile], err = handle.Get(ctx, sandbox, ResultsFile); err != nil {
+			return Ends(err)
+		}
+		if err := workflow.ExecuteActivity(ctx, ReadNamedSpecName, read, estimateRows(result.Output)).Get(ctx, &spec); err != nil {
+			return Ends(err)
+		}
+	} else {
+		if err := workflow.ExecuteActivity(ctx, ReadSpecName, read).Get(ctx, &spec); err != nil {
+			return Ends(err)
+		}
+		plan, err := Plan(spec.GetPlan())
+		if err != nil {
+			return err
+		}
+		var data []byte
+		if err := workflow.ExecuteActivity(readingRows(ctx), ReadRowsName, spec).Get(ctx, &data); err != nil {
+			return Ends(err)
+		}
+		rows = digest(RowsFile, data)
+		for _, path := range []string{PlanFile, RowsFile, ResultsFile} {
+			if staged[path], err = handle.Get(ctx, sandbox, path); err != nil {
+				return Ends(err)
+			}
+		}
+		want := map[string][]byte{PlanFile: plan, RowsFile: data}
+		for _, path := range []string{PlanFile, RowsFile} {
+			if !bytes.Equal(staged[path], want[path]) {
+				return Feedback(fmt.Sprintf("%s is not the file staged: leave the plan and inputs as they are", path))
+			}
 		}
 	}
 	results, err := ParseResults(staged[ResultsFile])
 	if err != nil {
-		return feedback(err.Error())
+		return Feedback(err.Error())
 	}
 	h := holds{ownStep: workflow.GetVersion(ctx, findingsOwnStepChange, workflow.DefaultVersion, 1) == 1}
 	h.narrative = workflow.GetVersion(ctx, findingsNarrativeChange, workflow.DefaultVersion, 1) == 1
 	if err := Check(result.Output, spec, results, h); err != nil {
-		return feedback(err.Error())
+		return Feedback(err.Error())
 	}
 
 	post := proto.Clone(result.Output).(*mcv1.AnalysisUpdateRequest)
@@ -71,9 +91,21 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 	err = workflow.ExecuteActivity(ctx, PostAnalysisName, post).Get(ctx, nil)
 	var app *temporal.ApplicationError
 	if errors.As(err, &app) && slices.Contains(analysisInvalid, app.Type()) {
-		return feedback(app.Message())
+		return Feedback(app.Message())
 	}
-	return ends(err)
+	return Ends(err)
+}
+
+// estimateRows is the rows the findings' study estimates name, which byArms
+// gives their arm rows.
+func estimateRows(out *mcv1.AnalysisUpdateRequest) []string {
+	var rows []string
+	for _, f := range out.GetFindings() {
+		for _, e := range slices.Concat(f.GetPooledEstimate().GetRows(), f.GetNotPoolable().GetStudies()) {
+			rows = append(rows, e.GetRowId())
+		}
+	}
+	return rows
 }
 
 const findingsOwnStepChange = "findings-own-step"
@@ -112,13 +144,14 @@ func byArms(post *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec) {
 // themselves: 400 analysis_invalid and 422 invalid_content.
 var analysisInvalid = []string{"analysis_invalid", "invalid_content"}
 
-func feedback(why string) error {
+// Feedback is why, as a finding the agent answers.
+func Feedback(why string) error {
 	return temporal.NewNonRetryableApplicationError(why, "FindingsRefused", nil)
 }
 
-// ends makes err one that ends the Operant rather than one the agent
+// Ends makes err one that ends the Operant rather than one the agent
 // answers: its text alone, no longer an ApplicationError.
-func ends(err error) error {
+func Ends(err error) error {
 	if err == nil {
 		return nil
 	}
