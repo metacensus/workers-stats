@@ -104,9 +104,10 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  # Runs no image. Each image publishes on its own: a leg whose build left no
-  # archive, and has nothing to reuse, fails in one line before it assumes the
-  # push role.
+  # Runs no image. Each image publishes on its own. A leg with no archive fails
+  # in one line before it assumes the push role on a push run's first attempt.
+  # On a re-run or the weekly rebuild it fails on the same line only after the
+  # role is assumed and no sha- image is found to reuse.
   publish:
     name: Publish ${{ matrix.kind }}
     needs: [check, build]
