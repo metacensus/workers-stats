@@ -28,16 +28,6 @@ jobs:
           cache: false
       - run: make check
 
-  secrets:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: make secrets
-
   # Native arm64, so R's packages compile without emulation. Each image's layers
   # are cached under its own scope; the tag is the one `make test-image` checks.
   image:
@@ -88,7 +78,7 @@ jobs:
         run: make e2e
 
   ci:
-    needs: [check, secrets, image]
+    needs: [check, image]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

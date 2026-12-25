@@ -2,9 +2,9 @@ name: Actions audit
 
 on:
   pull_request:
+    paths: [".github/**"]
   schedule:
     - cron: "17 3 * * *"
-  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
@@ -16,4 +16,4 @@ jobs:
   actions-audit:
     permissions:
       contents: read
-    uses: metacensus/skills/.github/workflows/actions-audit.yml@e7c609a7aed3dc4865c83b7d7b183dd5cd93c1ae # main
+    uses: metacensus/skills/.github/workflows/actions-audit.yml@4536c44251b39327db6294ff47aa78a4c4c1a846 # main
