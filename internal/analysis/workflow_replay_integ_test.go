@@ -85,9 +85,10 @@ func replayFindings() *mcv1.AnalysisUpdateRequest {
 // TestRecord records the histories testdata/replay lacks, on the SDK's dev
 // server over the temporal CLI on PATH. The workflows run as Register
 // registers them; their activities are fakes over invented records, the
-// model a script, the orchestrator and sandbox workflows placeholders this
-// test signals for, the store a bucket served for the test, and the sandbox
-// a directory whose commands run on the host, stats-run through uv:
+// model a script over a transcript in memory, the orchestrator and sandbox
+// workflows placeholders this test signals for, the store a bucket served for
+// the test, and the sandbox a directory whose commands run on the host,
+// stats-run through uv:
 //
 //	REPLAY_RECORD=1 go test -tags=integration -run Record ./internal/analysis/
 func TestRecord(t *testing.T) {
@@ -135,6 +136,8 @@ func TestRecord(t *testing.T) {
 		},
 		{workflow: AnswerPythonName, name: "replied-by-url", text: "Which studies does the pool weigh?", turns: finish(reply)},
 		{workflow: AnswerPythonName, name: "replied-with-proposal-by-url", text: "Would random effects suit these studies?", turns: finish(proposal)},
+		{workflow: AnalyzePythonName, name: "completed-rc11", turns: finish(replayFindings())},
+		{workflow: AnswerPythonName, name: "replied-rc11", text: "Which studies does the pool weigh?", turns: finish(reply)},
 	}
 
 	stats, err := filepath.Abs(filepath.Join("..", "..", "stats"))
@@ -162,18 +165,7 @@ func TestRecord(t *testing.T) {
 			w := worker.New(c, "operant", record.Options)
 			Register(w)
 			api.register(w)
-			agentv1.RegisterCallModelActivity(w, func(_ context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
-				replies := 0
-				for _, m := range in.GetContext().GetMessages() {
-					if m.GetRole() == "assistant" {
-						replies++
-					}
-				}
-				if replies >= len(tt.turns) {
-					return nil, temporal.NewNonRetryableApplicationError("the script has no more turns", "Unscripted", nil)
-				}
-				return tt.turns[replies], nil
-			})
+			record.Model(w, tt.turns)
 			if err := w.Start(); err != nil {
 				t.Fatal(err)
 			}
