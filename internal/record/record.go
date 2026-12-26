@@ -31,10 +31,13 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
+	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
 )
 
 // ID is the workflow id the replayer runs every history as, and so the id
@@ -87,6 +90,28 @@ func Serve(t *testing.T, c client.Client, box *Box) {
 		t.Fatal(err)
 	}
 	t.Cleanup(tools.Stop)
+}
+
+// Model registers CallModel as the operant worker does, over a transcript
+// held in memory, each call answered by the script's next turn.
+func Model(w worker.Worker, turns []*agentv1.CallModelOutput) {
+	agent.RegisterActivities(w, script(turns), transcript.New(transcript.NewMemory()))
+}
+
+// script is the model: the turn after the assistant replies its context holds.
+type script []*agentv1.CallModelOutput
+
+func (s script) CallModel(_ context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+	replies := 0
+	for _, m := range in.GetContext().GetMessages() {
+		if m.GetRole() == "assistant" {
+			replies++
+		}
+	}
+	if replies >= len(s) {
+		return nil, temporal.NewNonRetryableApplicationError("the script has no more turns", "Unscripted", nil)
+	}
+	return s[replies], nil
 }
 
 // Box is the sandbox: a directory standing for /workspace, whose

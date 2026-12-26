@@ -50,7 +50,8 @@ func replayApproved() *mcv1.ApprovedRun {
 // TestRecord records the histories testdata/replay lacks, on the SDK's dev
 // server over the temporal CLI on PATH, as internal/analysis's does. The
 // workflows run as Register registers them; their activities are fakes over
-// invented records, the model a script, and the sandbox a directory:
+// invented records, the model a script over a transcript in memory, and the
+// sandbox a directory:
 //
 //	REPLAY_RECORD=1 go test -tags=integration -run Record ./internal/runchat/
 func TestRecord(t *testing.T) {
@@ -92,6 +93,11 @@ func TestRecord(t *testing.T) {
 		{workflow: ConverseName, name: "replied", turns: finish(reply)},
 		{workflow: ConverseName, name: "failure-noted", failed: true},
 		{workflow: ConverseName, name: "continued-as-new", turns: finish(reply), continued: true},
+		{workflow: AnswerName, name: "replied-rc11", turns: finish(reply)},
+		{
+			workflow: AnswerName, name: "refused-fed-back-rc11", turns: finish(reply, reply),
+			refuse: temporal.NewNonRetryableApplicationError("422 invalid_content: a cell the run does not hold", "invalid_content", nil),
+		},
 	}
 
 	c := record.Start(t)
@@ -113,18 +119,7 @@ func TestRecord(t *testing.T) {
 			w := worker.New(c, "run-chat", record.Options)
 			Register(w)
 			api.register(w)
-			agentv1.RegisterCallModelActivity(w, func(_ context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
-				replies := 0
-				for _, m := range in.GetContext().GetMessages() {
-					if m.GetRole() == "assistant" {
-						replies++
-					}
-				}
-				if replies >= len(tt.turns) {
-					return nil, temporal.NewNonRetryableApplicationError("the script has no more turns", "Unscripted", nil)
-				}
-				return tt.turns[replies], nil
-			})
+			record.Model(w, tt.turns)
 			if err := w.Start(); err != nil {
 				t.Fatal(err)
 			}
