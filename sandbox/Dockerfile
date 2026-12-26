@@ -1,7 +1,7 @@
 # Both sandbox images, one target each, on library-agents' sandbox-base. Each
 # runs as uid 65532 on a read-only root with /tmp and /workspace mounted, so
 # HOME and the caches are under /tmp.
-ARG BASE=docker.io/metacensus/sandbox-base:v0.3.0-rc.7@sha256:aca257105dce243456531afcc086605ce24df0c96566faa7e147140c5584b303
+ARG BASE=docker.io/metacensus/sandbox-base:v0.3.0-rc.11@sha256:d1cb2686fed7439f865884818edd498f0ead7ab34251b99c6f285aac066978fc
 
 # CPython and the stats stack are built into /opt, then copied whole, so the
 # image holds no compiler, uv or package cache.
