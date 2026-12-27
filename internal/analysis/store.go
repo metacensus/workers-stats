@@ -17,6 +17,7 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/workflow"
 
+	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/grant"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
@@ -26,8 +27,13 @@ import (
 // fetch, and After holding the staged plan and rows to their sha256 there.
 const stageByURLChange = "stage-by-url"
 
+// sandboxFaultChange gates ending the Operant when sha256sum leaves a staged
+// file without a sum and does not exit 1, as it does naming a file it cannot
+// read: the sandbox is at fault, not the agent.
+const sandboxFaultChange = "staged-sandbox-fault"
+
 // Staged is a file staged in the store: the path under /workspace a sandbox
-// fetches it to, and the object holding it. Its bytes stay out of history.
+// fetches it to, and the object holding it.
 type Staged struct {
 	Path string `json:"path"`
 	Key  string `json:"key"`
@@ -67,7 +73,6 @@ func GrantsFromEnv() (*grant.S3, error) {
 // through a read URL.
 type Store struct {
 	Grants *grant.S3
-	HTTP   *http.Client
 }
 
 // stage writes each of paths' files to the store under a key of the
@@ -96,10 +101,10 @@ func (s *Store) put(ctx context.Context, key string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	resp, err := s.HTTP.Do(req)
+	resp, err := http.DefaultClient.Do(req)
 	var u *url.Error
 	if errors.As(err, &u) {
-		// The URL's signature stays out of the error, and so out of history.
+		// The URL's signature stays out of the error, which history holds.
 		return fmt.Errorf("write %s: %s: %w", key, u.Op, u.Err)
 	}
 	if err != nil {
@@ -129,7 +134,8 @@ func fetch(ctx workflow.Context, sandbox *sandboxv1.Handle, staged []Staged) err
 }
 
 // holdsStaged holds each file in the sandbox to want's sha256, by sha256sum
-// there: a file that differs or is gone is feedback, naming it.
+// there: a file that differs, or that sha256sum exits 1 without a sum of, is
+// feedback, naming it. A file left without a sum otherwise ends the Operant.
 func holdsStaged(ctx workflow.Context, sandbox *sandboxv1.Handle, want ...Staged) error {
 	command := "cd /workspace && sha256sum"
 	for _, f := range want {
@@ -145,8 +151,13 @@ func holdsStaged(ctx workflow.Context, sandbox *sandboxv1.Handle, want ...Staged
 			sums[path] = sum
 		}
 	}
+	unread := exit.State.GetStatus() == execdv1.Status_STATUS_EXITED && exit.State.GetExit() == 1
 	for _, f := range want {
-		if sums[f.Path] != f.Sha256 {
+		sum, ok := sums[f.Path]
+		if !ok && !unread && workflow.GetVersion(ctx, sandboxFaultChange, workflow.DefaultVersion, 1) == 1 {
+			return Ends(fmt.Errorf("sha256sum ended %s, exit %d, without a sum of %s", exit.State.GetStatus(), exit.State.GetExit(), f.Path))
+		}
+		if sum != f.Sha256 {
 			return Feedback(fmt.Sprintf("%s is not the file staged: leave the plan and inputs as they are", f.Path))
 		}
 	}

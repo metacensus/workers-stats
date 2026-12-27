@@ -24,7 +24,7 @@ var Module = fx.Module("analysis",
 	fx.Provide(ClientFromEnv, GrantsFromEnv, func(c *api.Client) Rows { return ResultRows{API: c} }),
 	fx.Invoke(func(w worker.ActivityRegistry, c *api.Client, r Rows, g *grant.S3) {
 		sandboxv1.RegisterGrantsActivities(w, g)
-		(&Activities{API: c, Rows: r, Store: &Store{Grants: g, HTTP: &http.Client{}}}).Register(w)
+		(&Activities{API: c, Rows: r, Store: &Store{Grants: g}}).Register(w)
 	}),
 )
 

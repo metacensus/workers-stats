@@ -46,10 +46,9 @@ var specFaults = []string{"RowsNotStudies", "RowsNotCounts", "SpecRefused", "Too
 
 // prepare stages the analysis's confirmed spec revision in a new sandbox,
 // its plan and the rows its studies stand for, and runs the plan. The files
-// go through the store, so the rows' bytes stay out of history. A plan or
-// rows the run cannot use, and a plan the runner refuses, post the Analysis
-// Failed with what to change, and end the Operant; so does a fault, which
-// says it is none of the member's.
+// go through the store. A plan or rows the run cannot use, and a plan the
+// runner refuses, post the Analysis Failed with what to change, and end the
+// Operant; so does a fault, which says it is none of the member's.
 func (a analyzer) prepare(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, sandbox *sandboxv1.Handle) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
 	var analysis *mcv1.Analysis
