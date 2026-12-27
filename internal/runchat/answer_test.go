@@ -59,12 +59,12 @@ func TestPrepare(t *testing.T) {
 			wantBytes:  []int{150 * kib, 150 * kib, resultsBudget - 300*kib},
 		},
 		{
-			name:       "success - a result of which not one row fits ends the staging",
+			name:       "success - a result of which not one row fits is skipped, and a smaller one after it staged",
 			sizes:      []int{380 * kib, 150 * kib, 1},
-			wantRead:   []string{"result:0", "result/1"},
-			wantLimits: []int{resultsBudget, resultsBudget - 380*kib},
-			wantPut:    []string{"results/result:0.json"},
-			wantBytes:  []int{380 * kib},
+			wantRead:   []string{"result:0", "result/1", "result:2"},
+			wantLimits: []int{resultsBudget, resultsBudget - 380*kib, resultsBudget - 380*kib},
+			wantPut:    []string{"results/result:0.json", "results/result:2.json"},
+			wantBytes:  []int{380 * kib, 1},
 		},
 	}
 	for _, tt := range tests {
