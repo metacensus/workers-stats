@@ -82,7 +82,7 @@ func replayFindings() *mcv1.AnalysisUpdateRequest {
 	}}
 }
 
-// TestRecord records the histories testdata/replay lacks, one history each:
+// TestRecord records the histories testdata/replay lacks, on a dev server that needs the temporal CLI and uv on PATH:
 //
 //	REPLAY_RECORD=1 go test -tags=integration -run Record ./internal/analysis/
 func TestRecord(t *testing.T) {

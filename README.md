@@ -37,7 +37,7 @@ And it registers `stats.v1.ListCalls`, which takes no input, runs no activity, a
 
 The agent's model is Anthropic's, as `MODEL_PROVIDERS=anthropic` with its key in `MODEL_PROVIDER_ANTHROPIC_KEY_FILE`. Beside [the library's environment](https://github.com/metacensus/library-agents/blob/v0.3.0-rc.11/README.md#transcripts), which holds the `TRANSCRIPT_*` variables, the worker reads `METACENSUS_API_URL` and `METACENSUS_API_TOKEN_FILE`, a bearer token read again on each call, and `STATS_STORE_BUCKET` and `AWS_REGION`: the URL of the S3-compatible bucket it stages files in, path-style or virtual-hosted, and its region. It holds the store's credential, from the AWS SDK's default chain, writing each file through a URL it presigns and serving `sandbox.v1.Grant` on its queue, which mints the read URLs a sandbox fetches by; both it and each sandbox's sidecar reach the bucket at that URL. The rows are the arm rows, in the selection's run's results, of each study whose paper the spec neither excludes nor drops for an overlap, read through `ListResults` and `GetResult`; `stats-run` pools from counts, so a selection that sets none posts the Analysis `Failed`. So does a spec whose parts disagree, as [`agree.go`](internal/analysis/agree.go) checks; so does an arm row that an `In` clause keeps only by a value it lacks, and a study whose two arms have different parents.
 
-The transcript bucket needs list, get and put. `TRANSCRIPT_ENDPOINT` and `TRANSCRIPT_BUCKET` are required; a `TRANSCRIPT_REGION` left unset needs `s3:GetBucketLocation` unless the endpoint names the region.
+A `TRANSCRIPT_REGION` left unset needs `s3:GetBucketLocation` unless the endpoint names the region.
 
 ## The run-chat worker
 

@@ -47,7 +47,7 @@ func replayApproved() *mcv1.ApprovedRun {
 	}}}
 }
 
-// TestRecord records the histories testdata/replay lacks, one history each:
+// TestRecord records the histories testdata/replay lacks, on a dev server that needs the temporal CLI on PATH:
 //
 //	REPLAY_RECORD=1 go test -tags=integration -run Record ./internal/runchat/
 func TestRecord(t *testing.T) {
