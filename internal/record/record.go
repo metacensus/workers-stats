@@ -1,9 +1,6 @@
 //go:build integration
 
-// Package record is what TestRecord shares between packages: a dev server
-// whose orchestrator and sandbox workflows are placeholders this package
-// signals for, a sandbox that is a directory, and the waits and writes that
-// record a history as the replayer reads it.
+// Package record is what each package's TestRecord shares.
 package record
 
 import (
@@ -92,13 +89,12 @@ func Serve(t *testing.T, c client.Client, box *Box) {
 	t.Cleanup(tools.Stop)
 }
 
-// Model registers CallModel as the operant worker does, over a transcript
-// held in memory, each call answered by the script's next turn.
+// Model registers CallModel as the operant worker does, over an in-memory transcript.
 func Model(w worker.Worker, turns []*agentv1.CallModelOutput) {
 	agent.RegisterActivities(w, script(turns), transcript.New(transcript.NewMemory()))
 }
 
-// script is the model: the turn after the assistant replies its context holds.
+// script answers with the turn after the assistant replies its context holds.
 type script []*agentv1.CallModelOutput
 
 func (s script) CallModel(_ context.Context, in *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
