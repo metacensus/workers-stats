@@ -82,13 +82,7 @@ func replayFindings() *mcv1.AnalysisUpdateRequest {
 	}}
 }
 
-// TestRecord records the histories testdata/replay lacks, on the SDK's dev
-// server over the temporal CLI on PATH. The workflows run as Register
-// registers them; their activities are fakes over invented records, the
-// model a script over a transcript in memory, the orchestrator and sandbox
-// workflows placeholders this test signals for, the store a bucket served for
-// the test, and the sandbox a directory whose commands run on the host,
-// stats-run through uv:
+// TestRecord records the histories testdata/replay lacks, on a dev server that needs the temporal CLI and uv on PATH:
 //
 //	REPLAY_RECORD=1 go test -tags=integration -run Record ./internal/analysis/
 func TestRecord(t *testing.T) {
@@ -131,15 +125,13 @@ func TestRecord(t *testing.T) {
 		{workflow: ConversePythonName, name: "about-finding", text: "What does this estimate mean?", about: &mcv1.AnalysisChatMessage_About{AnalysisId: replayFinished, Step: "s2"}},
 		{workflow: ConversePythonName, name: "about-cell", text: "Where does this count come from?", about: &mcv1.AnalysisChatMessage_About{Cell: &mcv1.AnalysisCell{RowId: "row-a", Field: "n_events"}}},
 		{workflow: ConversePythonName, name: "continued-as-new", text: "Which studies does the pool weigh?", turns: finish(reply), continued: true},
-		{workflow: AnalyzePythonName, name: "completed-by-url", turns: finish(replayFindings())},
+		{workflow: AnalyzePythonName, name: "completed-rc11", turns: finish(replayFindings())},
 		{
 			workflow: AnalyzePythonName, name: "failed-in-prepare-by-url",
 			rowsErr: temporal.NewNonRetryableApplicationError("study paper-b has no row with counts: name another row", "RowsNotCounts", nil),
 		},
-		{workflow: AnswerPythonName, name: "replied-by-url", text: "Which studies does the pool weigh?", turns: finish(reply)},
-		{workflow: AnswerPythonName, name: "replied-with-proposal-by-url", text: "Would random effects suit these studies?", turns: finish(proposal)},
-		{workflow: AnalyzePythonName, name: "completed-rc11", turns: finish(replayFindings())},
 		{workflow: AnswerPythonName, name: "replied-rc11", text: "Which studies does the pool weigh?", turns: finish(reply)},
+		{workflow: AnswerPythonName, name: "replied-with-proposal-by-url", text: "Would random effects suit these studies?", turns: finish(proposal)},
 		{workflow: AnalyzePythonName, name: "failed-on-refusal", refused: "cyber"},
 	}
 

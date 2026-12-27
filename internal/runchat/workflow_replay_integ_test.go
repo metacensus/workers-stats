@@ -47,11 +47,7 @@ func replayApproved() *mcv1.ApprovedRun {
 	}}}
 }
 
-// TestRecord records the histories testdata/replay lacks, on the SDK's dev
-// server over the temporal CLI on PATH, as internal/analysis's does. The
-// workflows run as Register registers them; their activities are fakes over
-// invented records, the model a script over a transcript in memory, and the
-// sandbox a directory:
+// TestRecord records the histories testdata/replay lacks, on a dev server that needs the temporal CLI on PATH:
 //
 //	REPLAY_RECORD=1 go test -tags=integration -run Record ./internal/runchat/
 func TestRecord(t *testing.T) {
@@ -84,20 +80,15 @@ func TestRecord(t *testing.T) {
 		// it continues as new; failed has the answerer end unanswered.
 		continued, failed bool
 	}{
-		{workflow: AnswerName, name: "replied", turns: finish(reply)},
+		{workflow: AnswerName, name: "replied-rc11", turns: finish(reply)},
 		{workflow: AnswerName, name: "replied-with-proposal", turns: finish(proposal)},
 		{
-			workflow: AnswerName, name: "refused-fed-back", turns: finish(reply, reply),
+			workflow: AnswerName, name: "refused-fed-back-rc11", turns: finish(reply, reply),
 			refuse: temporal.NewNonRetryableApplicationError("422 invalid_content: a cell the run does not hold", "invalid_content", nil),
 		},
 		{workflow: ConverseName, name: "replied", turns: finish(reply)},
 		{workflow: ConverseName, name: "failure-noted", failed: true},
 		{workflow: ConverseName, name: "continued-as-new", turns: finish(reply), continued: true},
-		{workflow: AnswerName, name: "replied-rc11", turns: finish(reply)},
-		{
-			workflow: AnswerName, name: "refused-fed-back-rc11", turns: finish(reply, reply),
-			refuse: temporal.NewNonRetryableApplicationError("422 invalid_content: a cell the run does not hold", "invalid_content", nil),
-		},
 	}
 
 	c := record.Start(t)
