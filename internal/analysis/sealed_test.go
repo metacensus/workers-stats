@@ -16,6 +16,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
 
+	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
@@ -28,7 +29,11 @@ func TestFailUnsealed(t *testing.T) {
 		name string
 		err  error
 		// readErr is what a ReadAnalysis the run makes fails with, ending the run.
-		readErr      error
+		readErr error
+		// modelErr is what a CallModel the run makes fails with, ending the run.
+		modelErr error
+		// cancelled cancels the run once the model has failed, before the run ends.
+		cancelled    bool
 		wantType     string
 		wantFail     string
 		wantLog      string
@@ -93,7 +98,7 @@ func TestFailUnsealed(t *testing.T) {
 		},
 		{
 			name:         "error - a run ended on a refusal posts it Failed with the refused reason",
-			err:          temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil, agent.Refusal{Category: "cyber"}),
+			modelErr:     temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil, agent.Refusal{Category: "cyber"}),
 			wantType:     "AnalysisFailed",
 			wantFail:     refusedWhy,
 			wantLog:      "model refused: x",
@@ -101,9 +106,18 @@ func TestFailUnsealed(t *testing.T) {
 		},
 		{
 			name:        "error - a refusal before analyzer-refused-fails ends the run as it was",
-			err:         temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil, agent.Refusal{Category: "cyber"}),
+			modelErr:    temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil, agent.Refusal{Category: "cyber"}),
 			wantType:    "Refusal",
 			unversioned: analyzerRefusedChange,
+		},
+		{
+			name:         "error - a refusal in a run cancelled before the post still posts it Failed",
+			modelErr:     temporal.NewNonRetryableApplicationError("model refused: x", "Refusal", nil, agent.Refusal{Category: "cyber"}),
+			cancelled:    true,
+			wantType:     "AnalysisFailed",
+			wantFail:     refusedWhy,
+			wantLog:      "model refused: x",
+			wantCategory: "cyber",
 		},
 		{
 			name:     "error - a rejected request fails as it was without reading a marker",
@@ -149,10 +163,28 @@ func TestFailUnsealed(t *testing.T) {
 					return nil, tt.readErr
 				})
 			}
+			if tt.modelErr != nil {
+				register(env, agentv1.CallModelActivityName, func(context.Context, *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+					return nil, tt.modelErr
+				})
+			}
+			if tt.cancelled {
+				env.RegisterDelayedCallback(env.CancelWorkflow, time.Minute)
+			}
 			sealed{env}.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ converter.RawValue, _ *operantv1.Resume, _ *operantv1.Origin) (*operantv1.Result, error) {
-				if tt.readErr != nil {
-					ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
+				ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
+				switch {
+				case tt.readErr != nil:
 					return nil, workflow.ExecuteActivity(ctx, ReadAnalysisName, charter).Get(ctx, nil)
+				case tt.modelErr != nil:
+					err := workflow.ExecuteActivity(ctx, agentv1.CallModelActivityName, &agentv1.CallModelInput{}).Get(ctx, nil)
+					if tt.cancelled {
+						// The run holds until the cancellation lands, then ends on the model's error.
+						if slept := workflow.Sleep(ctx, time.Hour); !temporal.IsCanceledError(slept) {
+							return nil, slept
+						}
+					}
+					return nil, err
 				}
 				return nil, tt.err
 			}, workflow.RegisterOptions{Name: AnalyzePythonName})
