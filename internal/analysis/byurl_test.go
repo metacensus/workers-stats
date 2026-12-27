@@ -3,6 +3,7 @@ package analysis
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -78,11 +79,12 @@ func (r *recorder) holding(b []byte) int {
 	return n
 }
 
-// TestAnalyzer_RowsOverAFile carries the fixture's studies and enough
-// invented ones that the rows are over what a file Put moves through
-// Prepare and After, against a store: the Analysis posts Complete, and no
-// payload of the workflow's holds a row.
-func TestAnalyzer_RowsOverAFile(t *testing.T) {
+// TestAnalyzer_FilesOverAFile carries the fixture's studies and enough
+// invented ones that the rows, and the fixture's values and enough invented
+// ones that the results, are each over what a file Put or Get moves through
+// Prepare and After, against a store: the Analysis posts Complete, with
+// every value, and no payload of the workflow's holds a row or a value.
+func TestAnalyzer_FilesOverAFile(t *testing.T) {
 	spec := fixtureSpec(t)
 	rows := fixtureRows(t)
 	for i := range 40000 {
@@ -93,6 +95,13 @@ func TestAnalyzer_RowsOverAFile(t *testing.T) {
 	csv, err := RowsCSV(rows)
 	require.NoError(t, err)
 	require.Greater(t, len(csv), handle.MaxFileBytes)
+	results := fixtureResults(t)
+	for i := range 40000 {
+		results.Values = append(results.Values, Value{Ref: fmt.Sprintf("s1/estimate/paper-%05d", i), Value: fmt.Sprintf("0.%05d1", i)})
+	}
+	resultsJSON, err := json.MarshalIndent(results, "", "  ")
+	require.NoError(t, err)
+	require.Greater(t, len(resultsJSON), handle.MaxFileBytes)
 
 	fake := &fakeAPI{t: t, spec: spec, results: map[string]*mcv1.Result{}}
 	for _, r := range fixtureRows(t) {
@@ -119,20 +128,20 @@ func TestAnalyzer_RowsOverAFile(t *testing.T) {
 	})
 	register(env, sandboxv1.RunActivityName, func(_ context.Context, in *sandboxv1.RunInput) (*sandboxv1.RunResult, error) {
 		if in.GetArgs().GetCommand() == runPlan {
-			box[ResultsFile] = read(t, "results.json")
+			box[ResultsFile] = resultsJSON
 			return &sandboxv1.RunResult{State: &execdv1.State{Status: execdv1.Status_STATUS_EXITED}}, nil
 		}
 		return sha256sum(box, in.GetArgs().GetCommand())
 	})
-	// A file moved by Put or Get rides in history: only the results may.
+	register(env, sandboxv1.DepositActivityName, func(ctx context.Context, in *sandboxv1.DepositInput) (*sandboxv1.DepositResult, error) {
+		return deposited(ctx, in, box)
+	})
+	// A file moved by Put or Get rides in history.
 	register(env, sandboxv1.PutFileActivityName, func(_ context.Context, in *sandboxv1.PutFileInput) (*sandboxv1.PutFileResult, error) {
 		return nil, temporal.NewNonRetryableApplicationError("put "+in.GetPath(), "Refused", nil)
 	})
 	register(env, sandboxv1.GetFileActivityName, func(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
-		if in.GetPath() != ResultsFile {
-			return nil, temporal.NewNonRetryableApplicationError("get "+in.GetPath(), "Refused", nil)
-		}
-		return &sandboxv1.GetFileResult{Data: box[in.GetPath()]}, nil
+		return nil, temporal.NewNonRetryableApplicationError("get "+in.GetPath(), "Refused", nil)
 	})
 	env.SetStartTime(time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))
 
@@ -148,11 +157,12 @@ func TestAnalyzer_RowsOverAFile(t *testing.T) {
 	require.Len(t, fake.posted, 1)
 	require.Equal(t, mcv1.Analysis_Complete, fake.posted[0].GetStatus())
 	require.Equal(t, "sha256:"+digest(RowsFile, csv).Sha256, fake.posted[0].GetReceipt().GetManifest())
-	// The results Get moves are in history, as the recorder sees; the spec's
-	// studies and the rows are not.
-	require.Positive(t, payloads.holding([]byte(`"s1/estimate/aronson-1948"`)))
+	require.Len(t, fake.posted[0].GetReceipt().GetValues(), len(results.Values))
 	require.Zero(t, payloads.holding([]byte(`"row-39999"`)), "a payload holds the spec's studies")
-	require.Less(t, payloads.largest(), 2<<20, "a payload is over Temporal's 2 MiB")
+	require.Less(t, payloads.largest(), 64<<10, "a payload holds a file")
+	for _, value := range [][]byte{[]byte(results.Values[0].Value), []byte(`"0.399991"`), []byte(`"s1/estimate/paper-39999"`)} {
+		require.Zero(t, payloads.holding(value), "a payload holds %q", value)
+	}
 	for _, line := range [][]byte{[]byte("row_id,paper_id,treatment_events"), []byte("row-00000,paper-00000,"), []byte("row-39999,paper-39999,"), []byte("bcg-01,aronson-1948,")} {
 		require.Zero(t, payloads.holding(line), "a payload holds %q", line)
 	}

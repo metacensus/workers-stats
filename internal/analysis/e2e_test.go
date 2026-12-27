@@ -174,7 +174,7 @@ func runE2E(t *testing.T, image string, out *mcv1.AnalysisUpdateRequest, change 
 	box := &sandboxDir{image: image, dir: t.TempDir()}
 	require.NoError(t, os.Chmod(box.dir, 0o777))
 	register(env, sandboxv1.FetchActivityName, box.fetch)
-	register(env, sandboxv1.GetFileActivityName, box.get)
+	register(env, sandboxv1.DepositActivityName, box.deposit)
 	register(env, sandboxv1.RunActivityName, box.run)
 
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
@@ -380,9 +380,13 @@ func (s *sandboxDir) fetch(ctx context.Context, in *sandboxv1.FetchInput) (*sand
 	return &sandboxv1.FetchResult{Path: in.GetPath()}, os.WriteFile(path, data, 0o666)
 }
 
-func (s *sandboxDir) get(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
-	data, err := os.ReadFile(filepath.Join(s.dir, in.GetPath()))
-	return &sandboxv1.GetFileResult{Data: data}, err
+func (s *sandboxDir) deposit(ctx context.Context, in *sandboxv1.DepositInput) (*sandboxv1.DepositResult, error) {
+	path := strings.TrimPrefix(in.GetPath(), "/workspace/")
+	data, err := os.ReadFile(filepath.Join(s.dir, path))
+	if err != nil {
+		return nil, err
+	}
+	return deposited(ctx, in, map[string][]byte{path: data})
 }
 
 func (s *sandboxDir) run(ctx context.Context, in *sandboxv1.RunInput) (*sandboxv1.RunResult, error) {

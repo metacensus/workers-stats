@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
@@ -30,6 +31,7 @@ const (
 	DigestAnalysisName = "stats.v1.DigestAnalysis"
 	ReadNamedSpecName  = "stats.v1.ReadNamedSpec"
 	StageAnswerName    = "stats.v1.StageAnswer"
+	FinishAnalysisName = "stats.v1.FinishAnalysis"
 )
 
 // Rows reads the rows a spec revision's remaining studies stand for, one per
@@ -57,6 +59,7 @@ func (a *Activities) Register(w worker.ActivityRegistry) {
 	w.RegisterActivityWithOptions(a.DigestAnalysis, activity.RegisterOptions{Name: DigestAnalysisName})
 	w.RegisterActivityWithOptions(a.ReadNamedSpec, activity.RegisterOptions{Name: ReadNamedSpecName})
 	w.RegisterActivityWithOptions(a.StageAnswer, activity.RegisterOptions{Name: StageAnswerName})
+	w.RegisterActivityWithOptions(a.FinishAnalysis, activity.RegisterOptions{Name: FinishAnalysisName})
 }
 
 func (a *Activities) ReadAnalysis(ctx context.Context, in *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
@@ -201,6 +204,50 @@ func (a *Activities) ReadNamedSpec(ctx context.Context, read *mcv1.AnalysisSpecG
 	studies := slices.DeleteFunc(remaining(spec), func(s *mcv1.AnalysisComparability_Study) bool { return !named[s.GetExposedRowId()] })
 	spec.Comparability = &mcv1.AnalysisComparability{Studies: studies}
 	return spec, nil
+}
+
+// Finish is what FinishAnalysis holds findings to beyond the spec: the rows
+// staged, the results deposited, what Check holds, and the time of the fit.
+type Finish struct {
+	Rows    Staged    `json:"rows"`
+	Results Staged    `json:"results"`
+	Holds   holds     `json:"holds"`
+	Now     time.Time `json:"now"`
+}
+
+// maxResultsBytes caps the results FinishAnalysis reads into memory.
+const maxResultsBytes = 64 << 20
+
+// FinishAnalysis does with the results in the store what After does with
+// results it holds: it holds out's findings to them and to the spec revision
+// read names, as ReadNamedSpec reads it, and posts them as charter's
+// Analysis, Complete. Results over maxResultsBytes or that do not parse,
+// findings Check refuses, and a post the API calls invalid are Feedback.
+func (a *Activities) FinishAnalysis(ctx context.Context, charter *mcv1.AnalysisGetRequest, read *mcv1.AnalysisSpecGetRequest, out *mcv1.AnalysisUpdateRequest, f Finish) error {
+	if f.Results.Size > maxResultsBytes {
+		return Feedback(fmt.Sprintf("%s is %d bytes, over the %d an analysis's results can hold", ResultsFile, f.Results.Size, maxResultsBytes))
+	}
+	data, err := a.Store.get(ctx, f.Results)
+	if err != nil {
+		return err
+	}
+	results, err := ParseResults(data)
+	if err != nil {
+		return Feedback(err.Error())
+	}
+	spec, err := a.ReadNamedSpec(ctx, read, estimateRows(out))
+	if err != nil {
+		return err
+	}
+	if err := Check(out, spec, results, f.Holds); err != nil {
+		return Feedback(err.Error())
+	}
+	_, err = a.PostAnalysis(ctx, completed(charter, out, spec, results, f.Rows, f.Now))
+	var app *temporal.ApplicationError
+	if errors.As(err, &app) && slices.Contains(analysisInvalid, app.Type()) {
+		return Feedback(app.Message())
+	}
+	return err
 }
 
 // StageAnswer stages the latest revision of the spec charter names, and the

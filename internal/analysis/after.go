@@ -19,9 +19,9 @@ import (
 
 // after posts the agent's findings as the Analysis, Complete, once the
 // gates pass. It holds the plan and rows in the sandbox to the API's, which
-// the sandbox cannot rewrite, by their sha256, and reads the results back,
-// and of the spec's studies only those the findings name, so the rest stay
-// out of history. Findings Check refuses, a file that differs, and a post
+// the sandbox cannot rewrite, by their sha256, and has finish read the
+// results and the spec and post the findings outside history. Results that
+// do not parse, findings Check refuses, a file that differs, and a post
 // the API calls invalid are feedback to the agent. Any other error ends the Operant.
 func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *operant.Result[*mcv1.AnalysisUpdateRequest], sandbox *sandboxv1.Handle) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
@@ -41,6 +41,9 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 		}
 		if err := holdsStaged(ctx, sandbox, d.Plan, d.Rows); err != nil {
 			return err
+		}
+		if workflow.GetVersion(ctx, resultsByDepositChange, workflow.DefaultVersion, 1) == 1 {
+			return finish(ctx, charter, read, result.Output, d.Rows, sandbox)
 		}
 		rows = d.Rows
 		if staged[ResultsFile], err = handle.Get(ctx, sandbox, ResultsFile); err != nil {
@@ -78,22 +81,51 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 	if err != nil {
 		return Feedback(err.Error())
 	}
-	h := holds{ownStep: workflow.GetVersion(ctx, findingsOwnStepChange, workflow.DefaultVersion, 1) == 1}
-	h.narrative = workflow.GetVersion(ctx, findingsNarrativeChange, workflow.DefaultVersion, 1) == 1
-	if err := Check(result.Output, spec, results, h); err != nil {
+	if err := Check(result.Output, spec, results, readHolds(ctx)); err != nil {
 		return Feedback(err.Error())
 	}
 
-	post := proto.Clone(result.Output).(*mcv1.AnalysisUpdateRequest)
-	post.TopicId, post.AnalysisId, post.Status = charter.GetTopicId(), charter.GetAnalysisId(), mcv1.Analysis_Complete
-	byArms(post, spec)
-	post.Receipt = Receipt(rows, results, spec.GetRevision(), workflow.Now(ctx))
+	post := completed(charter, result.Output, spec, results, rows, workflow.Now(ctx))
 	err = workflow.ExecuteActivity(ctx, PostAnalysisName, post).Get(ctx, nil)
 	var app *temporal.ApplicationError
 	if errors.As(err, &app) && slices.Contains(analysisInvalid, app.Type()) {
 		return Feedback(app.Message())
 	}
 	return Ends(err)
+}
+
+// finish has the sandbox deposit the results in the store, and
+// FinishAnalysis hold the findings to them and post them, so history holds
+// the results' key and digest alone. Its feedback is the agent's, as After's.
+func finish(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, read *mcv1.AnalysisSpecGetRequest, out *mcv1.AnalysisUpdateRequest, rows Staged, sandbox *sandboxv1.Handle) error {
+	results, err := deposit(ctx, sandbox, ResultsFile)
+	if err != nil {
+		return Ends(err)
+	}
+	f := Finish{Rows: rows, Results: results, Holds: readHolds(ctx), Now: workflow.Now(ctx)}
+	err = workflow.ExecuteActivity(ctx, FinishAnalysisName, charter, read, out, f).Get(ctx, nil)
+	var app *temporal.ApplicationError
+	if errors.As(err, &app) && app.Type() == feedbackType {
+		return Feedback(app.Message())
+	}
+	return Ends(err)
+}
+
+// readHolds is what Check holds findings to, by the markers of its checks.
+func readHolds(ctx workflow.Context) holds {
+	h := holds{OwnStep: workflow.GetVersion(ctx, findingsOwnStepChange, workflow.DefaultVersion, 1) == 1}
+	h.Narrative = workflow.GetVersion(ctx, findingsNarrativeChange, workflow.DefaultVersion, 1) == 1
+	return h
+}
+
+// completed is out's findings posted as charter's Analysis, Complete: each
+// study estimate by its arm rows, and the receipt of rows and results.
+func completed(charter *mcv1.AnalysisGetRequest, out *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec, results *Results, rows Staged, now time.Time) *mcv1.AnalysisUpdateRequest {
+	post := proto.Clone(out).(*mcv1.AnalysisUpdateRequest)
+	post.TopicId, post.AnalysisId, post.Status = charter.GetTopicId(), charter.GetAnalysisId(), mcv1.Analysis_Complete
+	byArms(post, spec)
+	post.Receipt = Receipt(rows, results, spec.GetRevision(), now)
+	return post
 }
 
 // estimateRows is the rows the findings' study estimates name, which byArms
@@ -144,9 +176,12 @@ func byArms(post *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec) {
 // themselves: 400 analysis_invalid and 422 invalid_content.
 var analysisInvalid = []string{"analysis_invalid", "invalid_content"}
 
+// feedbackType is Feedback's type.
+const feedbackType = "FindingsRefused"
+
 // Feedback is why, as a finding the agent answers.
 func Feedback(why string) error {
-	return temporal.NewNonRetryableApplicationError(why, "FindingsRefused", nil)
+	return temporal.NewNonRetryableApplicationError(why, feedbackType, nil)
 }
 
 // Ends makes err one that ends the Operant rather than one the agent

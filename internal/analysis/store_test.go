@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -117,6 +118,29 @@ func fetched(ctx context.Context, in *sandboxv1.FetchInput) ([]byte, error) {
 		return nil, fmt.Errorf("fetch %s: not the object staged", in.GetPath())
 	}
 	return data, nil
+}
+
+// deposited is what the sandbox's Deposit answers of files' file at in's
+// path, once a PUT to in's URL writes it.
+func deposited(ctx context.Context, in *sandboxv1.DepositInput, files map[string][]byte) (*sandboxv1.DepositResult, error) {
+	data, ok := files[strings.TrimPrefix(in.GetPath(), "/workspace/")]
+	if !ok {
+		return nil, errors.New("no file " + in.GetPath())
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, in.GetUrl(), bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("deposit %s: %s", in.GetPath(), resp.Status)
+	}
+	f := digest(in.GetPath(), data)
+	return &sandboxv1.DepositResult{Key: in.GetKey(), Sha256: f.Sha256, Size: f.Size}, nil
 }
 
 // specAPI serves spec to GetAnalysisSpec and list to
@@ -367,6 +391,47 @@ func TestStore_Stage(t *testing.T) {
 	}
 }
 
+func TestStore_Get(t *testing.T) {
+	results := digest(ResultsFile, []byte(`{"values": []}`))
+	results.Key = "stats/run-1/" + ResultsFile
+	tests := []struct {
+		name   string
+		object []byte           // what the bucket holds at the key
+		serve  http.HandlerFunc // the store; the bucket when nil
+		error  string
+	}{
+		{name: "success - the object deposited", object: []byte(`{"values": []}`)},
+		{name: "error - an object of another sha256", object: []byte(`{"values": {}}`), error: "read " + results.Key + ": not the object deposited"},
+		{name: "error - an object longer than the one deposited", object: []byte(`{"values": []} `), error: "not the object deposited"},
+		{
+			name:  "error - a read the store refuses, naming its key and not its URL",
+			serve: func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "denied", http.StatusForbidden) },
+			error: "read " + results.Key + ": the store answered 403 Forbidden",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store, b := newStore(t)
+			b.objects["/data/"+results.Key] = tt.object
+			if tt.serve != nil {
+				server := httptest.NewServer(tt.serve)
+				t.Cleanup(server.Close)
+				store.Grants.Bucket = server.URL + "/data"
+			}
+
+			got, err := store.get(t.Context(), results)
+
+			if tt.error != "" {
+				require.ErrorContains(t, err, tt.error)
+				require.NotContains(t, err.Error(), "X-Amz")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, string(tt.object), string(got))
+		})
+	}
+}
+
 func TestHoldsStaged(t *testing.T) {
 	plan, rows := digest(PlanFile, []byte("[]\n")), digest(RowsFile, []byte("row_id\n"))
 	sums := plan.Sha256 + "  " + PlanFile + "\n" + rows.Sha256 + "  " + RowsFile + "\n"
@@ -476,6 +541,90 @@ func TestFetch(t *testing.T) {
 			require.Equal(t, files, store.fetched)
 		})
 	}
+}
+
+func TestDeposit(t *testing.T) {
+	expired := temporal.NewNonRetryableApplicationError("the store answered 403 Forbidden to deposit /workspace/out/results.json; grant a new URL", execdv1.Code_CODE_FAILED_PRECONDITION.String(), nil)
+	other := temporal.NewNonRetryableApplicationError("/workspace/out/results.json cannot be read; call again", "CODE_INTERNAL", nil)
+	data := []byte(`{"values": []}`)
+	tests := []struct {
+		name     string
+		refusals []error
+		key      string // the key Deposit answers, when not the one granted
+		grants   int
+		error    string
+	}{
+		{name: "success - the results granted once, under the run's key", grants: 1},
+		{name: "error - a Deposit answering another key is refused", key: "stats/other-run/" + ResultsFile, grants: 1, error: `as "stats/other-run/out/results.json", not the key granted`},
+		{name: "success - a refused URL is granted again", refusals: []error{expired}, grants: 2},
+		{name: "error - a URL refused twice fails", refusals: []error{expired, expired}, grants: 2, error: "grant a new URL"},
+		{name: "error - another refusal is not granted again", refusals: []error{other}, grants: 1, error: "cannot be read"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			grants := 0
+			register(env, sandboxv1.GrantActivityName, func(_ context.Context, in *sandboxv1.GrantInput) (*sandboxv1.GrantResult, error) {
+				if in.GetAccess() != sandboxv1.GrantAccess_GRANT_ACCESS_WRITE {
+					return nil, errors.New("granted a read")
+				}
+				grants++
+				return &sandboxv1.GrantResult{Url: stagingURL + in.GetKey()}, nil
+			})
+			refusals := tt.refusals
+			register(env, sandboxv1.DepositActivityName, func(_ context.Context, in *sandboxv1.DepositInput) (*sandboxv1.DepositResult, error) {
+				if len(refusals) > 0 {
+					err := refusals[0]
+					refusals = refusals[1:]
+					return nil, err
+				}
+				if in.GetUrl() != stagingURL+in.GetKey() || in.GetPath() != "/workspace/"+ResultsFile {
+					return nil, errors.New("deposited " + in.GetPath() + " to " + in.GetUrl())
+				}
+				f := digest(ResultsFile, data)
+				key := in.GetKey()
+				if tt.key != "" {
+					key = tt.key
+				}
+				return &sandboxv1.DepositResult{Key: key, Sha256: f.Sha256, Size: f.Size}, nil
+			})
+			var got Staged
+			env.ExecuteWorkflow(func(ctx workflow.Context) (err error) {
+				got, err = deposit(ctx, sandbox, ResultsFile)
+				return err
+			})
+			err := env.GetWorkflowError()
+
+			require.Equal(t, tt.grants, grants)
+			if tt.error != "" {
+				require.ErrorContains(t, err, tt.error)
+				return
+			}
+			require.NoError(t, err)
+			want := digest(ResultsFile, data)
+			// The run's id.
+			want.Key = "stats/default-test-run-id/" + ResultsFile
+			require.Equal(t, want, got)
+		})
+	}
+}
+
+func TestActivities_FinishAnalysis(t *testing.T) {
+	store, b := newStore(t)
+	server := &postAPI{spec: fixtureSpec(t)}
+	a := &Activities{API: server.client(t), Store: store}
+	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+	env.RegisterActivity(a.FinishAnalysis)
+	results := Staged{Path: ResultsFile, Key: "stats/run-1/" + ResultsFile, Sha256: digest("", nil).Sha256, Size: maxResultsBytes + 1}
+
+	_, err := env.ExecuteActivity(a.FinishAnalysis, charter, &mcv1.AnalysisSpecGetRequest{}, findings(), Finish{Results: results})
+
+	var app *temporal.ApplicationError
+	require.ErrorAs(t, err, &app)
+	require.Equal(t, feedbackType, app.Type())
+	require.Contains(t, app.Message(), "out/results.json is 67108865 bytes, over the 67108864")
+	require.Empty(t, b.objects)
+	require.Empty(t, server.posted)
 }
 
 func TestGrantsFromEnv(t *testing.T) {
