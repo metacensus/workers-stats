@@ -142,22 +142,27 @@ func (s *Store) do(ctx context.Context, key string, access sandboxv1.GrantAccess
 	}
 	req, err := http.NewRequestWithContext(ctx, method, g.GetUrl(), body)
 	if err != nil {
-		return nil, err
+		return nil, unsigned(verb, key, err)
 	}
 	resp, err := http.DefaultClient.Do(req)
-	var u *url.Error
-	if errors.As(err, &u) {
-		// The URL's signature stays out of the error, which history holds.
-		return nil, fmt.Errorf("%s %s: %s: %w", verb, key, u.Op, u.Err)
-	}
 	if err != nil {
-		return nil, err
+		return nil, unsigned(verb, key, err)
 	}
 	if resp.StatusCode/100 != 2 {
 		_ = resp.Body.Close()
 		return nil, fmt.Errorf("%s %s: the store answered %s", verb, key, resp.Status)
 	}
 	return resp, nil
+}
+
+// unsigned is err naming key and not the URL, whose signature stays out of
+// the error, which history holds.
+func unsigned(verb, key string, err error) error {
+	var u *url.Error
+	if errors.As(err, &u) {
+		return fmt.Errorf("%s %s: %s: %w", verb, key, u.Op, u.Err)
+	}
+	return fmt.Errorf("%s %s: %w", verb, key, err)
 }
 
 // fetch has the sandbox fetch each staged file, through a read URL Grant
@@ -190,15 +195,19 @@ func fetchOne(ctx workflow.Context, sandbox *sandboxv1.Handle, f Staged) error {
 
 // deposit has the sandbox upload path to the store, under a key of the run's
 // own, through a write URL Grant mints on this worker's queue, and is the
-// object it wrote. A Deposit the sandbox refuses as a failed precondition is
-// granted a new URL and deposited once more.
+// object it wrote, under the key granted. A Deposit the sandbox refuses as a
+// failed precondition is granted a new URL and deposited once more; one
+// answering another key is refused.
 func deposit(ctx workflow.Context, sandbox *sandboxv1.Handle, path string) (Staged, error) {
 	key := "stats/" + workflow.GetInfo(ctx).WorkflowExecution.RunID + "/" + path
 	r, err := depositOne(ctx, sandbox, path, key)
 	if refusedURL(err) {
 		r, err = depositOne(ctx, sandbox, path, key)
 	}
-	return Staged{Path: path, Key: r.GetKey(), Sha256: r.GetSha256(), Size: r.GetSize()}, err
+	if err == nil && r.GetKey() != key {
+		err = fmt.Errorf("the sandbox deposited %s as %q, not the key granted", path, r.GetKey())
+	}
+	return Staged{Path: path, Key: key, Sha256: r.GetSha256(), Size: r.GetSize()}, err
 }
 
 func depositOne(ctx workflow.Context, sandbox *sandboxv1.Handle, path, key string) (*sandboxv1.DepositResult, error) {

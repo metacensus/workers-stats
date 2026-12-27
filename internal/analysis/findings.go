@@ -69,11 +69,11 @@ var braces = regexp.MustCompile(`\{([^{}]+)\}`)
 
 // holds is what Check holds the findings to beyond the run they cite.
 type holds struct {
-	// ownStep holds each finding to what its own step computed.
-	ownStep bool
-	// narrative holds a narrative to the plan's pooling method and to each
+	// OwnStep holds each finding to what its own step computed.
+	OwnStep bool `json:"ownStep"`
+	// Narrative holds a narrative to the plan's pooling method and to each
 	// pool step's estimate.
-	narrative bool
+	Narrative bool `json:"narrative"`
 }
 
 // Check answers every way the agent's output fails the run it cites, each a
@@ -120,7 +120,7 @@ func Check(out *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec, results *Re
 			for _, m := range braces.FindAllStringSubmatch(f.GetNarrative().GetText(), -1) {
 				c.required(at, m[1])
 			}
-			if h.narrative {
+			if h.Narrative {
 				c.narrative(at, f.GetNarrative().GetText())
 			}
 		case mcv1.AnalysisFinding_NotPoolable:
@@ -134,7 +134,7 @@ func Check(out *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec, results *Re
 			}
 		}
 	}
-	if h.ownStep {
+	if h.OwnStep {
 		c.ownSteps(spec, out, results)
 	}
 	var marked []string

@@ -328,7 +328,7 @@ func TestCheck(t *testing.T) {
 			if tt.spec != nil {
 				tt.spec(spec)
 			}
-			err := Check(out, spec, fixtureResults(t), holds{ownStep: !tt.before, narrative: !tt.loose})
+			err := Check(out, spec, fixtureResults(t), holds{OwnStep: !tt.before, Narrative: !tt.loose})
 			if tt.error == "" {
 				require.NoError(t, err)
 				return

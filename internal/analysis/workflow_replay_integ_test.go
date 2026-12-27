@@ -23,6 +23,7 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
+	"github.com/metacensus/workers-stats/internal/api"
 	"github.com/metacensus/workers-stats/internal/record"
 )
 
@@ -166,7 +167,8 @@ func TestRecord(t *testing.T) {
 			if tt.expired {
 				bucket.expired = 1
 			}
-			api := &replayAPI{rowsErr: tt.rowsErr, store: store}
+			server := &postAPI{spec: replaySpecRecord()}
+			api := &replayAPI{rowsErr: tt.rowsErr, store: store, server: server, client: server.client(t)}
 			if tt.text != "" {
 				api.messages = []*mcv1.AnalysisChatMessage{{Seq: 1, Role: mcv1.AnalysisChatMessage_Member, UserId: replayMember, Text: tt.text, About: tt.about}}
 			}
@@ -246,6 +248,9 @@ type replayAPI struct {
 	posted   []*mcv1.AnalysisUpdateRequest
 	rowsErr  error
 	store    *Store
+	// server is the API FinishAnalysis posts to, through client.
+	server *postAPI
+	client *api.Client
 }
 
 func (a *replayAPI) register(w worker.ActivityRegistry) {
@@ -317,23 +322,7 @@ func (a *replayAPI) register(w worker.ActivityRegistry) {
 		a.posted = append(a.posted, in)
 		return &mcv1.Analysis{Id: in.GetAnalysisId(), Status: in.GetStatus()}, nil
 	})
-	reg(FinishAnalysisName, func(ctx context.Context, charter *mcv1.AnalysisGetRequest, _ *mcv1.AnalysisSpecGetRequest, out *mcv1.AnalysisUpdateRequest, f Finish) error {
-		data, err := a.store.get(ctx, f.Results)
-		if err != nil {
-			return err
-		}
-		results, err := ParseResults(data)
-		if err != nil {
-			return Feedback(err.Error())
-		}
-		if err := Check(out, replaySpecRecord(), results, holds{ownStep: true, narrative: true}); err != nil {
-			return Feedback(err.Error())
-		}
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		a.posted = append(a.posted, completed(charter, out, replaySpecRecord(), results, f.Rows, f.Now))
-		return nil
-	})
+	reg(FinishAnalysisName, (&Activities{API: a.client, Store: a.store}).FinishAnalysis)
 	reg(ListMessagesName, func(_ context.Context, in *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
 		return a.list(in.GetAfter()), nil
 	})
@@ -377,5 +366,5 @@ func (a *replayAPI) replied() bool {
 func (a *replayAPI) posts() []*mcv1.AnalysisUpdateRequest {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return slices.Clone(a.posted)
+	return slices.Concat(a.posted, a.server.posted)
 }

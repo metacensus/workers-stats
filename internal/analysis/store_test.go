@@ -550,10 +550,12 @@ func TestDeposit(t *testing.T) {
 	tests := []struct {
 		name     string
 		refusals []error
+		key      string // the key Deposit answers, when not the one granted
 		grants   int
 		error    string
 	}{
 		{name: "success - the results granted once, under the run's key", grants: 1},
+		{name: "error - a Deposit answering another key is refused", key: "stats/other-run/" + ResultsFile, grants: 1, error: `as "stats/other-run/out/results.json", not the key granted`},
 		{name: "success - a refused URL is granted again", refusals: []error{expired}, grants: 2},
 		{name: "error - a URL refused twice fails", refusals: []error{expired, expired}, grants: 2, error: "grant a new URL"},
 		{name: "error - another refusal is not granted again", refusals: []error{other}, grants: 1, error: "cannot be read"},
@@ -580,7 +582,11 @@ func TestDeposit(t *testing.T) {
 					return nil, errors.New("deposited " + in.GetPath() + " to " + in.GetUrl())
 				}
 				f := digest(ResultsFile, data)
-				return &sandboxv1.DepositResult{Key: in.GetKey(), Sha256: f.Sha256, Size: f.Size}, nil
+				key := in.GetKey()
+				if tt.key != "" {
+					key = tt.key
+				}
+				return &sandboxv1.DepositResult{Key: key, Sha256: f.Sha256, Size: f.Size}, nil
 			})
 			var got Staged
 			env.ExecuteWorkflow(func(ctx workflow.Context) (err error) {
@@ -601,6 +607,24 @@ func TestDeposit(t *testing.T) {
 			require.Equal(t, want, got)
 		})
 	}
+}
+
+func TestActivities_FinishAnalysis(t *testing.T) {
+	store, b := newStore(t)
+	server := &postAPI{spec: fixtureSpec(t)}
+	a := &Activities{API: server.client(t), Store: store}
+	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+	env.RegisterActivity(a.FinishAnalysis)
+	results := Staged{Path: ResultsFile, Key: "stats/run-1/" + ResultsFile, Sha256: digest("", nil).Sha256, Size: maxResultsBytes + 1}
+
+	_, err := env.ExecuteActivity(a.FinishAnalysis, charter, &mcv1.AnalysisSpecGetRequest{}, findings(), Finish{Results: results})
+
+	var app *temporal.ApplicationError
+	require.ErrorAs(t, err, &app)
+	require.Equal(t, feedbackType, app.Type())
+	require.Contains(t, app.Message(), "out/results.json is 67108865 bytes, over the 67108864")
+	require.Empty(t, b.objects)
+	require.Empty(t, server.posted)
 }
 
 func TestGrantsFromEnv(t *testing.T) {

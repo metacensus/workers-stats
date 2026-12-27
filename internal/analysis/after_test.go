@@ -131,9 +131,6 @@ func TestAfter(t *testing.T) {
 	}{{name: "by Deposit"}, {name: "by Get", byGet: true}, {name: "by Put", byGet: true, byPut: true}}
 	for _, way := range ways {
 		for _, tt := range tests {
-			if !way.byGet && (tt.before || tt.loose) {
-				continue // a run that deposits its results is past both checks
-			}
 			t.Run(way.name+"/"+tt.name, func(t *testing.T) {
 				env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 				now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)

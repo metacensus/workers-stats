@@ -81,9 +81,7 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 	if err != nil {
 		return Feedback(err.Error())
 	}
-	h := holds{ownStep: workflow.GetVersion(ctx, findingsOwnStepChange, workflow.DefaultVersion, 1) == 1}
-	h.narrative = workflow.GetVersion(ctx, findingsNarrativeChange, workflow.DefaultVersion, 1) == 1
-	if err := Check(result.Output, spec, results, h); err != nil {
+	if err := Check(result.Output, spec, results, readHolds(ctx)); err != nil {
 		return Feedback(err.Error())
 	}
 
@@ -104,13 +102,20 @@ func finish(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, read *mcv1.A
 	if err != nil {
 		return Ends(err)
 	}
-	f := Finish{Rows: rows, Results: results, Now: workflow.Now(ctx)}
+	f := Finish{Rows: rows, Results: results, Holds: readHolds(ctx), Now: workflow.Now(ctx)}
 	err = workflow.ExecuteActivity(ctx, FinishAnalysisName, charter, read, out, f).Get(ctx, nil)
 	var app *temporal.ApplicationError
 	if errors.As(err, &app) && app.Type() == feedbackType {
 		return Feedback(app.Message())
 	}
 	return Ends(err)
+}
+
+// readHolds is what Check holds findings to, by the markers of its checks.
+func readHolds(ctx workflow.Context) holds {
+	h := holds{OwnStep: workflow.GetVersion(ctx, findingsOwnStepChange, workflow.DefaultVersion, 1) == 1}
+	h.Narrative = workflow.GetVersion(ctx, findingsNarrativeChange, workflow.DefaultVersion, 1) == 1
+	return h
 }
 
 // completed is out's findings posted as charter's Analysis, Complete: each

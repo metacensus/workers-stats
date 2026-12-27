@@ -207,19 +207,26 @@ func (a *Activities) ReadNamedSpec(ctx context.Context, read *mcv1.AnalysisSpecG
 }
 
 // Finish is what FinishAnalysis holds findings to beyond the spec: the rows
-// staged, the results deposited, and the time of the fit.
+// staged, the results deposited, what Check holds, and the time of the fit.
 type Finish struct {
 	Rows    Staged    `json:"rows"`
 	Results Staged    `json:"results"`
+	Holds   holds     `json:"holds"`
 	Now     time.Time `json:"now"`
 }
+
+// maxResultsBytes caps the results FinishAnalysis reads into memory.
+const maxResultsBytes = 64 << 20
 
 // FinishAnalysis does with the results in the store what After does with
 // results it holds: it holds out's findings to them and to the spec revision
 // read names, as ReadNamedSpec reads it, and posts them as charter's
-// Analysis, Complete. Results that do not parse, findings Check refuses, and
-// a post the API calls invalid are Feedback.
+// Analysis, Complete. Results over maxResultsBytes or that do not parse,
+// findings Check refuses, and a post the API calls invalid are Feedback.
 func (a *Activities) FinishAnalysis(ctx context.Context, charter *mcv1.AnalysisGetRequest, read *mcv1.AnalysisSpecGetRequest, out *mcv1.AnalysisUpdateRequest, f Finish) error {
+	if f.Results.Size > maxResultsBytes {
+		return Feedback(fmt.Sprintf("%s is %d bytes, over the %d an analysis's results can hold", ResultsFile, f.Results.Size, maxResultsBytes))
+	}
 	data, err := a.Store.get(ctx, f.Results)
 	if err != nil {
 		return err
@@ -232,7 +239,7 @@ func (a *Activities) FinishAnalysis(ctx context.Context, charter *mcv1.AnalysisG
 	if err != nil {
 		return err
 	}
-	if err := Check(out, spec, results, holds{ownStep: true, narrative: true}); err != nil {
+	if err := Check(out, spec, results, f.Holds); err != nil {
 		return Feedback(err.Error())
 	}
 	_, err = a.PostAnalysis(ctx, completed(charter, out, spec, results, f.Rows, f.Now))
