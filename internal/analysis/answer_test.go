@@ -710,3 +710,13 @@ func TestReplyInvalid_Codes(t *testing.T) {
 		})
 	}
 }
+
+func TestAnalysisInvalid_Codes(t *testing.T) {
+	for _, code := range analysisInvalid {
+		t.Run("success - "+string(code)+" is a library-api code", func(t *testing.T) {
+			if _, ok := routes.Codes[code]; !ok {
+				t.Errorf("analysisInvalid holds %q, which is no key of routes.Codes", code)
+			}
+		})
+	}
+}
