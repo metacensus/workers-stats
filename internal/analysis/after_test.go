@@ -4,6 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,12 +18,15 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
+	"github.com/metacensus/library-api/go/server/routes"
+	"github.com/metacensus/workers-stats/internal/api"
 )
 
 func TestAfter(t *testing.T) {
@@ -29,7 +37,7 @@ func TestAfter(t *testing.T) {
 		output   func(*mcv1.AnalysisUpdateRequest)
 		before   bool // replays a run from before findingsOwnStepChange, its findings as then
 		loose    bool // replays a run from before findingsNarrativeChange
-		postErr  error
+		postErr  *api.Error
 		posted   func(*mcv1.AnalysisUpdateRequest)
 		feedback string // the refusal the agent reads
 		ends     string // the error that ends the Operant
@@ -100,22 +108,32 @@ func TestAfter(t *testing.T) {
 		},
 		{
 			name:     "error - a post the API calls invalid is feedback",
-			postErr:  temporal.NewNonRetryableApplicationError("400 analysis_invalid: a cell outside", "analysis_invalid", nil),
+			postErr:  &api.Error{Status: 400, Code: "analysis_invalid", Text: "a cell outside"},
 			feedback: "400 analysis_invalid: a cell outside",
 		},
 		{
 			name:     "error - a post with content the API refuses is feedback",
-			postErr:  temporal.NewNonRetryableApplicationError("422 invalid_content: a cell outside the rows", "invalid_content", nil),
+			postErr:  &api.Error{Status: 422, Code: "invalid_content", Text: "a cell outside the rows"},
 			feedback: "422 invalid_content: a cell outside the rows",
 		},
 		{
 			name:    "error - an analysis no longer running ends the Operant",
-			postErr: temporal.NewNonRetryableApplicationError("409 finished: no", "finished", nil),
+			postErr: &api.Error{Status: 409, Code: "finished", Text: "no"},
 			ends:    "409 finished: no",
 		},
 	}
-	for _, way := range stagings {
+	// The ways After reads the results: deposited in the store, and,
+	// replaying a run from before resultsByDepositChange, by a handle's Get,
+	// of files staged by URL or by Put.
+	ways := []struct {
+		name         string
+		byGet, byPut bool
+	}{{name: "by Deposit"}, {name: "by Get", byGet: true}, {name: "by Put", byGet: true, byPut: true}}
+	for _, way := range ways {
 		for _, tt := range tests {
+			if !way.byGet && (tt.before || tt.loose) {
+				continue // a run that deposits its results is past both checks
+			}
 			t.Run(way.name+"/"+tt.name, func(t *testing.T) {
 				env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 				now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
@@ -139,35 +157,42 @@ func TestAfter(t *testing.T) {
 				if tt.sandbox != nil {
 					tt.sandbox(files)
 				}
-				var posted []*mcv1.AnalysisUpdateRequest
+				server := &postAPI{spec: spec, refusal: tt.postErr}
 				register(env, ReadAnalysisName, func(_ context.Context, in *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
 					return &mcv1.Analysis{Id: in.GetAnalysisId(), TopicId: in.GetTopicId(), AnalysisSpecId: spec.GetId(), SpecRevision: spec.GetRevision(), Sandbox: mcv1.AnalysisSandbox_StatsPython}, nil
 				})
 				register(env, ReadSpecName, func(context.Context, *mcv1.AnalysisSpecGetRequest) (*mcv1.AnalysisSpec, error) { return spec, nil })
+				store, _ := newStore(t)
+				served := &Activities{API: server.client(t), Rows: rowsFunc(func() ([]Row, error) { return kept, nil }), Store: store}
 				if way.byPut {
 					env.OnGetVersion(stageByURLChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 					register(env, ReadRowsName, func(_ context.Context, _ *mcv1.AnalysisSpec) ([]byte, error) {
 						return rows, nil
 					})
 				} else {
-					served := &Activities{API: specAPI(t, spec, nil), Rows: rowsFunc(func() ([]Row, error) { return kept, nil })}
 					register(env, DigestAnalysisName, served.DigestAnalysis)
 					register(env, ReadNamedSpecName, served.ReadNamedSpec)
 					register(env, sandboxv1.RunActivityName, func(_ context.Context, in *sandboxv1.RunInput) (*sandboxv1.RunResult, error) {
 						return sha256sum(files, in.GetArgs().GetCommand())
 					})
 				}
-				register(env, PostAnalysisName, func(_ context.Context, in *mcv1.AnalysisUpdateRequest) (*mcv1.Analysis, error) {
-					posted = append(posted, in)
-					return &mcv1.Analysis{}, tt.postErr
-				})
-				register(env, sandboxv1.GetFileActivityName, func(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
-					data, ok := files[in.GetPath()]
-					if !ok {
-						return nil, errors.New("no file " + in.GetPath())
-					}
-					return &sandboxv1.GetFileResult{Data: data}, nil
-				})
+				if way.byGet {
+					env.OnGetVersion(resultsByDepositChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+					register(env, PostAnalysisName, served.PostAnalysis)
+					register(env, sandboxv1.GetFileActivityName, func(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.GetFileResult, error) {
+						data, ok := files[in.GetPath()]
+						if !ok {
+							return nil, errors.New("no file " + in.GetPath())
+						}
+						return &sandboxv1.GetFileResult{Data: data}, nil
+					})
+				} else {
+					sandboxv1.RegisterGrantsActivities(env, store.Grants)
+					register(env, sandboxv1.DepositActivityName, func(ctx context.Context, in *sandboxv1.DepositInput) (*sandboxv1.DepositResult, error) {
+						return deposited(ctx, in, files)
+					})
+					register(env, FinishAnalysisName, served.FinishAnalysis)
+				}
 				out := findings()
 				if tt.before {
 					out = asBefore()
@@ -196,16 +221,68 @@ func TestAfter(t *testing.T) {
 					require.False(t, errors.As(err, &app) && app.NonRetryable(), "an ending error is not feedback: %v", err)
 				default:
 					require.NoError(t, err)
-					require.Len(t, posted, 1)
+					require.Len(t, server.posted, 1)
 					want := findings()
 					tt.posted(want)
 					want.TopicId, want.AnalysisId, want.Status = "topic:bcg", "analysis:1", mcv1.Analysis_Complete
 					want.Receipt = Receipt(digest(RowsFile, rows), fixtureResults(t), spec.GetRevision(), now)
-					require.True(t, proto.Equal(want, posted[0]), "posted %v", posted[0])
+					require.True(t, proto.Equal(want, server.posted[0]), "posted %v", server.posted[0])
 				}
 			})
 		}
 	}
+}
+
+// postAPI serves spec to GetAnalysisSpec, and keeps each UpdateAnalysis's
+// post, or refuses it with refusal.
+type postAPI struct {
+	spec    *mcv1.AnalysisSpec
+	refusal *api.Error
+	posted  []*mcv1.AnalysisUpdateRequest
+}
+
+func (p *postAPI) client(t *testing.T) *api.Client {
+	t.Helper()
+	server := httptest.NewServer(p)
+	t.Cleanup(server.Close)
+	token := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(token, []byte("t"), 0o600))
+	return &api.Client{BaseURL: server.URL, TokenFile: token, HTTP: server.Client()}
+}
+
+func (p *postAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	for _, route := range routes.Routes {
+		if _, ok := match(route, r); !ok {
+			continue
+		}
+		var answer proto.Message
+		switch route.RPC {
+		case "GetAnalysisSpec":
+			answer = p.spec
+		case "UpdateAnalysis":
+			if p.refusal != nil {
+				refuse(w, p.refusal.Status, p.refusal.Code, p.refusal.Text)
+				return
+			}
+			post := &mcv1.AnalysisUpdateRequest{}
+			body, err := io.ReadAll(r.Body)
+			if err == nil {
+				err = protojson.Unmarshal(body, post)
+			}
+			if err != nil {
+				refuse(w, http.StatusBadRequest, "unread", err.Error())
+				return
+			}
+			p.posted = append(p.posted, post)
+			answer = &mcv1.Analysis{}
+		default:
+			continue
+		}
+		body, _ := protojson.Marshal(answer) //nolint:errcheck // a record served whole always marshals.
+		_, _ = w.Write(body)
+		return
+	}
+	refuse(w, http.StatusNotFound, "not_found", r.Method+" "+r.URL.Path)
 }
 
 // sha256sum runs command, holdsStaged's, over files as the sandbox holds

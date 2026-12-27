@@ -79,6 +79,7 @@ func Serve(t *testing.T, c client.Client, box *Box) {
 	sandboxv1.RegisterGetFileActivity(tools, box.Get)
 	sandboxv1.RegisterRunActivity(tools, box.Run)
 	sandboxv1.RegisterFetchActivity(tools, box.Fetch)
+	sandboxv1.RegisterDepositActivity(tools, box.Deposit)
 	if err := tools.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -171,6 +172,32 @@ func (b *Box) Fetch(ctx context.Context, in *sandboxv1.FetchInput) (*sandboxv1.F
 		return nil, err
 	}
 	return &sandboxv1.FetchResult{Path: in.GetPath()}, os.WriteFile(path, data, 0o644)
+}
+
+// Deposit uploads a file under the box to a URL, and is the object it wrote.
+// A store's 4xx it refuses unretried, as the sandbox does.
+func (b *Box) Deposit(ctx context.Context, in *sandboxv1.DepositInput) (*sandboxv1.DepositResult, error) {
+	data, err := os.ReadFile(filepath.Join(b.Dir, strings.TrimPrefix(in.GetPath(), "/workspace/")))
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(in.GetPath()+": no such file", "NotFound", nil)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, in.GetUrl(), bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 == 4 {
+		return nil, temporal.NewNonRetryableApplicationError("the store answered "+resp.Status+" to deposit "+in.GetPath()+"; grant a new URL", execdv1.Code_CODE_FAILED_PRECONDITION.String(), nil)
+	}
+	if resp.StatusCode/100 != 2 {
+		return nil, errors.New("the store answered " + resp.Status + " to deposit " + in.GetPath())
+	}
+	sum := sha256.Sum256(data)
+	return &sandboxv1.DepositResult{Key: in.GetKey(), Sha256: hex.EncodeToString(sum[:]), Size: uint64(len(data))}, nil
 }
 
 // Run runs a command with /workspace and /tmp read as the box's own, and its

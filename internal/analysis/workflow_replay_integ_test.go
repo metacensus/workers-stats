@@ -142,6 +142,8 @@ func TestRecord(t *testing.T) {
 		{workflow: AnalyzePythonName, name: "completed-regranted", turns: finish(replayFindings()), expired: true},
 		{workflow: AnswerPythonName, name: "replied-regranted", text: "Which studies does the pool weigh?", turns: finish(reply), expired: true},
 		{workflow: AnalyzePythonName, name: "completed-after-feedback", turns: slices.Concat(finish(unvalued), finish(replayFindings()))},
+		{workflow: AnalyzePythonName, name: "completed-by-deposit", turns: finish(replayFindings())},
+		{workflow: AnalyzePythonName, name: "completed-after-feedback-by-deposit", turns: slices.Concat(finish(unvalued), finish(replayFindings()))},
 	}
 
 	stats, err := filepath.Abs(filepath.Join("..", "..", "stats"))
@@ -314,6 +316,23 @@ func (a *replayAPI) register(w worker.ActivityRegistry) {
 		defer a.mu.Unlock()
 		a.posted = append(a.posted, in)
 		return &mcv1.Analysis{Id: in.GetAnalysisId(), Status: in.GetStatus()}, nil
+	})
+	reg(FinishAnalysisName, func(ctx context.Context, charter *mcv1.AnalysisGetRequest, _ *mcv1.AnalysisSpecGetRequest, out *mcv1.AnalysisUpdateRequest, f Finish) error {
+		data, err := a.store.get(ctx, f.Results)
+		if err != nil {
+			return err
+		}
+		results, err := ParseResults(data)
+		if err != nil {
+			return Feedback(err.Error())
+		}
+		if err := Check(out, replaySpecRecord(), results, holds{ownStep: true, narrative: true}); err != nil {
+			return Feedback(err.Error())
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.posted = append(a.posted, completed(charter, out, replaySpecRecord(), results, f.Rows, f.Now))
+		return nil
 	})
 	reg(ListMessagesName, func(_ context.Context, in *mcv1.AnalysisChatMessageListRequest) (*mcv1.AnalysisChatMessageList, error) {
 		return a.list(in.GetAfter()), nil
