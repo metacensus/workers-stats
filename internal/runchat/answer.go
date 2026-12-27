@@ -143,8 +143,9 @@ func prepare(ctx workflow.Context, charter *mcv1.RunChatMessageListRequest, sand
 		if err := workflow.ExecuteActivity(ctx, ReadResultName, req, left).Get(ctx, &data); err != nil {
 			return err
 		}
+		// Not one row fits: a smaller result after it still may.
 		if data == nil {
-			return nil
+			continue
 		}
 		if err := handle.Put(ctx, sandbox, ResultPath(r.GetId()), data); err != nil {
 			return err
