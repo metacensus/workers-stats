@@ -143,7 +143,8 @@ func (b *Box) Get(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.Get
 }
 
 // Fetch writes the object a URL names to its path under the box, once its
-// size and sha256 match.
+// size and sha256 match. A store's 4xx it refuses unretried, as the sandbox
+// does.
 func (b *Box) Fetch(ctx context.Context, in *sandboxv1.FetchInput) (*sandboxv1.FetchResult, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, in.GetUrl(), nil)
 	if err != nil {
@@ -154,6 +155,9 @@ func (b *Box) Fetch(ctx context.Context, in *sandboxv1.FetchInput) (*sandboxv1.F
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 == 4 {
+		return nil, temporal.NewNonRetryableApplicationError("the store answered "+resp.Status+" to fetch "+in.GetPath()+"; grant a new URL", execdv1.Code_CODE_FAILED_PRECONDITION.String(), nil)
+	}
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err

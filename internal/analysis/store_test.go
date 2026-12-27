@@ -36,6 +36,9 @@ import (
 type bucket struct {
 	mu      sync.Mutex
 	objects map[string][]byte
+	// expired is the GETs still to refuse, as a store refuses a URL past its
+	// expiry.
+	expired int
 }
 
 func (b *bucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -45,6 +48,11 @@ func (b *bucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if r.Method == http.MethodGet && b.expired > 0 {
+		b.expired--
+		http.Error(w, "request has expired", http.StatusForbidden)
+		return
+	}
 	switch r.Method {
 	case http.MethodPut:
 		data, err := io.ReadAll(r.Body)
@@ -429,6 +437,47 @@ func TestHoldsStaged(t *testing.T) {
 	}
 }
 
+func TestFetch(t *testing.T) {
+	expired := temporal.NewNonRetryableApplicationError("the store answered 403 Forbidden to fetch /workspace/plan.json; grant a new URL", execdv1.Code_CODE_FAILED_PRECONDITION.String(), nil)
+	other := temporal.NewNonRetryableApplicationError("/workspace/plan.json cannot be read; call again", "CODE_INTERNAL", nil)
+	tests := []struct {
+		name     string
+		refusals []error
+		before   bool // replaying a run from before regrantChange
+		grants   int
+		error    string
+	}{
+		{name: "success - each file granted once", grants: 2},
+		{name: "success - a refused URL is granted again", refusals: []error{expired}, grants: 3},
+		{name: "error - a URL refused twice fails", refusals: []error{expired, expired}, grants: 2, error: "grant a new URL"},
+		{name: "error - another refusal is not granted again", refusals: []error{other}, grants: 1, error: "cannot be read"},
+		{name: "error - before the change, a refused URL fails", refusals: []error{expired}, before: true, grants: 1, error: "grant a new URL"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			if tt.before {
+				env.OnGetVersion(regrantChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			store := newStaging(env)
+			store.refusals = tt.refusals
+			files := map[string][]byte{PlanFile: []byte("[]\n"), RowsFile: []byte("row_id\n")}
+			staged := store.stage(files, PlanFile, RowsFile)
+
+			env.ExecuteWorkflow(func(ctx workflow.Context) error { return fetch(ctx, sandbox, staged) })
+			err := env.GetWorkflowError()
+
+			require.Equal(t, tt.grants, store.grants)
+			if tt.error != "" {
+				require.ErrorContains(t, err, tt.error)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, files, store.fetched)
+		})
+	}
+}
+
 func TestGrantsFromEnv(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -465,6 +514,9 @@ type staging struct {
 	objects map[string][]byte // by key
 	fetched map[string][]byte // by path under /workspace
 	order   []string          // the paths fetched, in order
+	grants  int
+	// refusals are what Fetch answers, in order, before it fetches.
+	refusals []error
 }
 
 const stagingURL = "https://store.test/"
@@ -475,9 +527,15 @@ func newStaging(env *testsuite.TestWorkflowEnvironment) *staging {
 		if in.GetAccess() != sandboxv1.GrantAccess_GRANT_ACCESS_READ {
 			return nil, errors.New("granted a write")
 		}
+		s.grants++
 		return &sandboxv1.GrantResult{Url: stagingURL + in.GetKey()}, nil
 	})
 	register(env, sandboxv1.FetchActivityName, func(_ context.Context, in *sandboxv1.FetchInput) (*sandboxv1.FetchResult, error) {
+		if len(s.refusals) > 0 {
+			err := s.refusals[0]
+			s.refusals = s.refusals[1:]
+			return nil, err
+		}
 		data, ok := s.objects[strings.TrimPrefix(in.GetUrl(), stagingURL)]
 		if !ok {
 			return nil, errors.New("no such object")
