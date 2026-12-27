@@ -19,9 +19,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/grant"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
@@ -80,7 +82,7 @@ func newStore(t *testing.T) (*Store, *bucket) {
 	creds := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
 		return aws.Credentials{AccessKeyID: "AKIDTEST", SecretAccessKey: "test"}, nil
 	})
-	return &Store{Grants: &grant.S3{Bucket: server.URL + "/data", Region: "us-east-1", Credentials: creds}, HTTP: server.Client()}, b
+	return &Store{Grants: &grant.S3{Bucket: server.URL + "/data", Region: "us-east-1", Credentials: creds}}, b
 }
 
 // fetched is the object a FetchInput's URL names, held to its size and
@@ -110,10 +112,15 @@ func fetched(ctx context.Context, in *sandboxv1.FetchInput) ([]byte, error) {
 }
 
 // specAPI serves spec to GetAnalysisSpec and list to
-// ListAnalysisChatMessages, and counts the reads of each.
+// ListAnalysisChatMessages; with no spec, it refuses every read.
 func specAPI(t *testing.T, spec *mcv1.AnalysisSpec, list *mcv1.AnalysisChatMessageList) *api.Client {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if spec == nil {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error": "no", "code": "not_admitted"}`))
+			return
+		}
 		var answer proto.Message = spec
 		if strings.Contains(r.URL.Path, "message") {
 			answer = list
@@ -201,21 +208,57 @@ func TestActivities_StageAnalysis(t *testing.T) {
 }
 
 func TestActivities_DigestAnalysis(t *testing.T) {
-	store, b := newStore(t)
-	spec := fixtureSpec(t)
-	a := &Activities{API: specAPI(t, spec, nil), Rows: rowsFunc(func() ([]Row, error) { return fixtureRows(t), nil }), Store: store}
-	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
-	env.RegisterActivity(a.DigestAnalysis)
+	tests := []struct {
+		name  string
+		spec  func(*mcv1.AnalysisSpec) // as the API serves it
+		error string
+		typed string // the refusal's type
+	}{
+		{
+			name:  "error - a spec read back at another revision",
+			spec:  func(s *mcv1.AnalysisSpec) { s.Revision = 3 },
+			error: "read spec revision 3, not the analysis's 2",
+			typed: "SpecMisread",
+		},
+		{
+			name:  "error - a plan reading another input, saying what to change",
+			spec:  func(s *mcv1.AnalysisSpec) { s.Plan[0].Params[0].Value = "bcg.csv" },
+			error: "step s1 of the plan reads bcg.csv, which is not the studies' rows. Ask the agent to fix it",
+			typed: "PlanRefused",
+		},
+		{name: "success - the plan and rows, and nothing staged"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store, b := newStore(t)
+			spec := fixtureSpec(t)
+			served := proto.Clone(spec).(*mcv1.AnalysisSpec)
+			if tt.spec != nil {
+				tt.spec(served)
+			}
+			a := &Activities{API: specAPI(t, served, nil), Rows: rowsFunc(func() ([]Row, error) { return fixtureRows(t), nil }), Store: store}
+			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+			env.RegisterActivity(a.DigestAnalysis)
 
-	value, err := env.ExecuteActivity(a.DigestAnalysis, &mcv1.AnalysisSpecGetRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetId(), Revision: spec.GetRevision()})
+			value, err := env.ExecuteActivity(a.DigestAnalysis, &mcv1.AnalysisSpecGetRequest{TopicId: spec.GetTopicId(), AnalysisSpecId: spec.GetId(), Revision: spec.GetRevision()})
 
-	require.NoError(t, err)
-	var got Digests
-	require.NoError(t, value.Get(&got))
-	plan, err := Plan(spec.GetPlan())
-	require.NoError(t, err)
-	require.Equal(t, Digests{Plan: digest(PlanFile, plan), Rows: digest(RowsFile, read(t, "inputs/bcg.csv"))}, got)
-	require.Empty(t, b.objects)
+			require.Empty(t, b.objects)
+			if tt.error != "" {
+				var app *temporal.ApplicationError
+				require.ErrorAs(t, err, &app)
+				require.True(t, app.NonRetryable())
+				require.Equal(t, tt.typed, app.Type())
+				require.Equal(t, tt.error, app.Message())
+				return
+			}
+			require.NoError(t, err)
+			var got Digests
+			require.NoError(t, value.Get(&got))
+			plan, err := Plan(spec.GetPlan())
+			require.NoError(t, err)
+			require.Equal(t, Digests{Plan: digest(PlanFile, plan), Rows: digest(RowsFile, read(t, "inputs/bcg.csv"))}, got)
+		})
+	}
 }
 
 func TestActivities_ReadNamedSpec(t *testing.T) {
@@ -283,7 +326,7 @@ func TestStore_Stage(t *testing.T) {
 			if tt.serve != nil || tt.closed {
 				server := httptest.NewServer(tt.serve)
 				t.Cleanup(server.Close)
-				store.Grants.Bucket, store.HTTP = server.URL+"/data", server.Client()
+				store.Grants.Bucket = server.URL + "/data"
 				if tt.closed {
 					server.Close()
 				}
@@ -311,6 +354,76 @@ func TestStore_Stage(t *testing.T) {
 				data, err := fetched(context.Background(), &sandboxv1.FetchInput{Url: g.GetUrl(), Path: f.Path, Sha256: f.Sha256, Size: f.Size})
 				require.NoError(t, err)
 				require.Equal(t, data, b.object(f.Key))
+			}
+		})
+	}
+}
+
+func TestHoldsStaged(t *testing.T) {
+	plan, rows := digest(PlanFile, []byte("[]\n")), digest(RowsFile, []byte("row_id\n"))
+	sums := plan.Sha256 + "  " + PlanFile + "\n" + rows.Sha256 + "  " + RowsFile + "\n"
+	tests := []struct {
+		name     string
+		state    *execdv1.State
+		output   string
+		before   bool // replaying a run from before sandboxFaultChange
+		feedback string
+		ends     string
+	}{
+		{name: "success - each file its sum", state: &execdv1.State{Status: execdv1.Status_STATUS_EXITED}, output: sums},
+		{
+			name:     "error - a file that differs is feedback",
+			state:    &execdv1.State{Status: execdv1.Status_STATUS_EXITED},
+			output:   plan.Sha256 + "  " + PlanFile + "\n" + plan.Sha256 + "  " + RowsFile + "\n",
+			feedback: RowsFile + " is not the file staged",
+		},
+		{
+			name:     "error - a file sha256sum cannot read is feedback",
+			state:    &execdv1.State{Status: execdv1.Status_STATUS_EXITED, Exit: 1},
+			output:   plan.Sha256 + "  " + PlanFile + "\nsha256sum: " + RowsFile + ": No such file or directory\n",
+			feedback: RowsFile + " is not the file staged",
+		},
+		{
+			name:  "error - a sha256sum killed before a sum ends the Operant",
+			state: &execdv1.State{Status: execdv1.Status_STATUS_SIGNALED},
+			ends:  "without a sum of " + PlanFile,
+		},
+		{
+			name:  "error - a sha256sum that exits 0 and prints nothing ends the Operant",
+			state: &execdv1.State{Status: execdv1.Status_STATUS_EXITED},
+			ends:  "without a sum of " + PlanFile,
+		},
+		{
+			name:     "error - before the change, a sha256sum killed is feedback",
+			state:    &execdv1.State{Status: execdv1.Status_STATUS_SIGNALED},
+			before:   true,
+			feedback: PlanFile + " is not the file staged",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			if tt.before {
+				env.OnGetVersion(sandboxFaultChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			register(env, sandboxv1.RunActivityName, func(context.Context, *sandboxv1.RunInput) (*sandboxv1.RunResult, error) {
+				return &sandboxv1.RunResult{State: tt.state, Output: tt.output + footer}, nil
+			})
+
+			env.ExecuteWorkflow(func(ctx workflow.Context) error { return holdsStaged(ctx, sandbox, plan, rows) })
+			err := env.GetWorkflowError()
+
+			var app *temporal.ApplicationError
+			switch {
+			case tt.feedback != "":
+				require.ErrorAs(t, err, &app)
+				require.Equal(t, "FindingsRefused", app.Type())
+				require.Contains(t, app.Message(), tt.feedback)
+			case tt.ends != "":
+				require.ErrorContains(t, err, tt.ends)
+				require.False(t, errors.As(err, &app) && app.Type() == "FindingsRefused", "an ending error is not feedback: %v", err)
+			default:
+				require.NoError(t, err)
 			}
 		})
 	}

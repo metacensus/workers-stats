@@ -313,6 +313,63 @@ func TestPrepare(t *testing.T) {
 	}
 }
 
+// TestPrepare_SpecRefused holds a spec read the API refuses: through the
+// store, StageAnalysis reads it, and Prepare posts the refusal as a fault; by
+// Put, the workflow reads it, and the Operant ends without a post.
+func TestPrepare_SpecRefused(t *testing.T) {
+	refusal := "403 not_admitted: no"
+	tests := []struct {
+		name     string
+		byPut    bool
+		wantPost bool
+	}{
+		{name: "error - by URL, a refused spec read posts a fault", wantPost: true},
+		{name: "error - by Put, a refused spec read ends the Operant without a post", byPut: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logged bytes.Buffer
+			suite := &testsuite.WorkflowTestSuite{}
+			suite.SetLogger(log.NewStructuredLogger(slog.New(slog.NewJSONHandler(&logged, nil))))
+			env := suite.NewTestWorkflowEnvironment()
+			spec := fixtureSpec(t)
+			register(env, ReadAnalysisName, func(_ context.Context, in *mcv1.AnalysisGetRequest) (*mcv1.Analysis, error) {
+				return &mcv1.Analysis{Id: in.GetAnalysisId(), TopicId: in.GetTopicId(), AnalysisSpecId: spec.GetId(), SpecRevision: spec.GetRevision(), Sandbox: mcv1.AnalysisSandbox_StatsPython}, nil
+			})
+			a := &Activities{API: specAPI(t, nil, nil)}
+			if tt.byPut {
+				env.OnGetVersion(stageByURLChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+				register(env, ReadSpecName, a.ReadSpec)
+			} else {
+				register(env, StageAnalysisName, a.StageAnalysis)
+			}
+			var posted []*mcv1.AnalysisUpdateRequest
+			register(env, PostAnalysisName, func(_ context.Context, in *mcv1.AnalysisUpdateRequest) (*mcv1.Analysis, error) {
+				posted = append(posted, in)
+				return &mcv1.Analysis{}, nil
+			})
+			analyzer := analyzer{AnalyzePythonName, PythonSandbox, mcv1.AnalysisSandbox_StatsPython}
+
+			env.ExecuteWorkflow(func(ctx workflow.Context) error { return analyzer.prepare(ctx, charter, sandbox) })
+			err := env.GetWorkflowError()
+
+			var app *temporal.ApplicationError
+			require.ErrorAs(t, err, &app)
+			if !tt.wantPost {
+				require.Equal(t, "not_admitted", app.Type())
+				require.Empty(t, posted)
+				requireFault(t, logged.String(), "", "")
+				return
+			}
+			require.Equal(t, "AnalysisFailed", app.Type())
+			want := &mcv1.AnalysisUpdateRequest{TopicId: "topic:bcg", AnalysisId: "analysis:1", Status: mcv1.Analysis_Failed, Error: notTheSpec}
+			require.Len(t, posted, 1)
+			require.True(t, proto.Equal(want, posted[0]), "posted %v", posted[0])
+			requireFault(t, logged.String(), refusal, "")
+		})
+	}
+}
+
 // footer is the status line a sandbox ends a command's output with.
 const footer = "[exited 1 after 400ms; cwd /workspace]"
 
