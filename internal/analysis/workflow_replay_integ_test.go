@@ -126,6 +126,9 @@ func TestRecord(t *testing.T) {
 		// continued has the answerer reply, then signals the Conversation
 		// until it continues as new.
 		continued bool
+		// expired has the store refuse the first fetch, as it refuses a URL
+		// past its expiry.
+		expired bool
 	}{
 		{workflow: ConversePythonName, name: "about-nothing", text: "Which studies does the pool weigh?"},
 		{workflow: ConversePythonName, name: "about-finding", text: "What does this estimate mean?", about: &mcv1.AnalysisChatMessage_About{AnalysisId: replayFinished, Step: "s2"}},
@@ -141,6 +144,8 @@ func TestRecord(t *testing.T) {
 		{workflow: AnalyzePythonName, name: "completed-rc11", turns: finish(replayFindings())},
 		{workflow: AnswerPythonName, name: "replied-rc11", text: "Which studies does the pool weigh?", turns: finish(reply)},
 		{workflow: AnalyzePythonName, name: "failed-on-refusal", refused: "cyber"},
+		{workflow: AnalyzePythonName, name: "completed-regranted", turns: finish(replayFindings()), expired: true},
+		{workflow: AnswerPythonName, name: "replied-regranted", text: "Which studies does the pool weigh?", turns: finish(reply), expired: true},
 	}
 
 	stats, err := filepath.Abs(filepath.Join("..", "..", "stats"))
@@ -159,7 +164,10 @@ func TestRecord(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			store, _ := newStore(t)
+			store, bucket := newStore(t)
+			if tt.expired {
+				bucket.expired = 1
+			}
 			api := &replayAPI{rowsErr: tt.rowsErr, store: store}
 			if tt.text != "" {
 				api.messages = []*mcv1.AnalysisChatMessage{{Seq: 1, Role: mcv1.AnalysisChatMessage_Member, UserId: replayMember, Text: tt.text, About: tt.about}}

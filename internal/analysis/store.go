@@ -15,6 +15,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/config"
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	execdv1 "github.com/metacensus/library-agents/gen/execd/v1"
@@ -31,6 +32,12 @@ const stageByURLChange = "stage-by-url"
 // file without a sum and does not exit 1, as it does naming a file it cannot
 // read: the sandbox is at fault, not the agent.
 const sandboxFaultChange = "staged-sandbox-fault"
+
+// regrantChange gates granting a staged file's URL again, and fetching it
+// once more, when the sandbox refuses the first as a store refuses a URL past
+// its expiry: a URL lives for grant.Expiry, which a backed-up sandbox queue,
+// or Fetch's retries, can outlast.
+const regrantChange = "regrant-refused-url"
 
 // Staged is a file staged in the store: the path under /workspace a sandbox
 // fetches it to, and the object holding it.
@@ -118,19 +125,33 @@ func (s *Store) put(ctx context.Context, key string, data []byte) error {
 }
 
 // fetch has the sandbox fetch each staged file, through a read URL Grant
-// mints on this worker's queue.
+// mints on this worker's queue. A Fetch the sandbox refuses as a failed
+// precondition, as it refuses a store's 4xx, is granted a new URL and fetched
+// once more.
 func fetch(ctx workflow.Context, sandbox *sandboxv1.Handle, staged []Staged) error {
 	for _, f := range staged {
-		g, err := sandboxv1.Grant(ctx, &sandboxv1.GrantInput{Key: f.Key, Access: sandboxv1.GrantAccess_GRANT_ACCESS_READ})
-		if err != nil {
-			return err
+		err := fetchOne(ctx, sandbox, f)
+		var app *temporal.ApplicationError
+		if errors.As(err, &app) && app.Type() == execdv1.Code_CODE_FAILED_PRECONDITION.String() &&
+			workflow.GetVersion(ctx, regrantChange, workflow.DefaultVersion, 1) == 1 {
+			err = fetchOne(ctx, sandbox, f)
 		}
-		in := &sandboxv1.FetchInput{Url: g.GetUrl(), Path: "/workspace/" + f.Path, Sha256: f.Sha256, Size: f.Size}
-		if _, err := sandboxv1.Fetch(ctx, in, sandboxv1.NewFetchActivityOptions().WithTaskQueue(sandbox.GetTaskQueue())); err != nil {
+		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// fetchOne grants a read URL to f's object and has the sandbox fetch it.
+func fetchOne(ctx workflow.Context, sandbox *sandboxv1.Handle, f Staged) error {
+	g, err := sandboxv1.Grant(ctx, &sandboxv1.GrantInput{Key: f.Key, Access: sandboxv1.GrantAccess_GRANT_ACCESS_READ})
+	if err != nil {
+		return err
+	}
+	in := &sandboxv1.FetchInput{Url: g.GetUrl(), Path: "/workspace/" + f.Path, Sha256: f.Sha256, Size: f.Size}
+	_, err = sandboxv1.Fetch(ctx, in, sandboxv1.NewFetchActivityOptions().WithTaskQueue(sandbox.GetTaskQueue()))
+	return err
 }
 
 // holdsStaged holds each file in the sandbox to want's sha256, by sha256sum
