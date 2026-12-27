@@ -115,6 +115,8 @@ func TestRecord(t *testing.T) {
 		turns []*agentv1.CallModelOutput
 		// rowsErr refuses ReadRows.
 		rowsErr error
+		// refused is the category the model refuses every call under.
+		refused string
 		// continued has the answerer reply, then signals the Conversation
 		// until it continues as new.
 		continued bool
@@ -130,6 +132,7 @@ func TestRecord(t *testing.T) {
 		},
 		{workflow: AnswerPythonName, name: "replied-rc11", text: "Which studies does the pool weigh?", turns: finish(reply)},
 		{workflow: AnswerPythonName, name: "replied-with-proposal-by-url", text: "Would random effects suit these studies?", turns: finish(proposal)},
+		{workflow: AnalyzePythonName, name: "failed-on-refusal", refused: "cyber"},
 	}
 
 	stats, err := filepath.Abs(filepath.Join("..", "..", "stats"))
@@ -157,7 +160,11 @@ func TestRecord(t *testing.T) {
 			w := worker.New(c, "operant", record.Options)
 			Register(w)
 			api.register(w)
-			record.Model(w, tt.turns)
+			if tt.refused != "" {
+				record.Refuses(w, tt.refused)
+			} else {
+				record.Model(w, tt.turns)
+			}
 			if err := w.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -194,13 +201,14 @@ func TestRecord(t *testing.T) {
 			case AnalyzePythonName:
 				record.Lease(t, c, run)
 				err := run.Get(ctx, nil)
-				if tt.rowsErr == nil && err != nil {
+				failed := tt.rowsErr != nil || tt.refused != ""
+				if !failed && err != nil {
 					t.Fatalf("want completed, got %v", err)
 				}
-				if tt.rowsErr != nil && err == nil {
+				if failed && err == nil {
 					t.Fatal("want failed, got completed")
 				}
-				if posts := api.posts(); len(posts) != 1 || (posts[0].GetStatus() == mcv1.Analysis_Complete) != (tt.rowsErr == nil) {
+				if posts := api.posts(); len(posts) != 1 || (posts[0].GetStatus() == mcv1.Analysis_Complete) == failed || (tt.refused != "") != (posts[0].GetError() == refusedWhy) {
 					t.Fatalf("posted %v", posts)
 				}
 			case AnswerPythonName:
