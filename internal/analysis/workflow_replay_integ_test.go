@@ -106,6 +106,9 @@ func TestRecord(t *testing.T) {
 			{Step: "s2", Call: "pool", Params: []*mcv1.AnalysisStep_Param{{Name: "effect_sizes", Value: "s1"}, {Name: "method", Value: "random_effects"}}, Why: "The studies pooled by random effects."},
 		},
 	}}
+	// unvalued is findings Check refuses: an estimate that is no value of the run's.
+	unvalued := replayFindings()
+	unvalued.Findings[0].PooledEstimate.Estimate = "0.49"
 	tests := []struct {
 		workflow, name string
 		// text and about are the member's message, seq 1.
@@ -138,6 +141,7 @@ func TestRecord(t *testing.T) {
 		{workflow: AnalyzePythonName, name: "failed-on-refusal", refused: "cyber"},
 		{workflow: AnalyzePythonName, name: "completed-regranted", turns: finish(replayFindings()), expired: true},
 		{workflow: AnswerPythonName, name: "replied-regranted", text: "Which studies does the pool weigh?", turns: finish(reply), expired: true},
+		{workflow: AnalyzePythonName, name: "completed-after-feedback", turns: slices.Concat(finish(unvalued), finish(replayFindings()))},
 	}
 
 	stats, err := filepath.Abs(filepath.Join("..", "..", "stats"))
