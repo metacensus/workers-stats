@@ -1,9 +1,5 @@
 //go:build integration
 
-// Package record is what TestRecord shares between packages: a dev server
-// whose orchestrator and sandbox workflows are placeholders this package
-// signals for, a sandbox that is a directory, and the waits and writes that
-// record a history as the replayer reads it.
 package record
 
 import (
@@ -39,10 +35,6 @@ import (
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
 )
-
-// ID is the workflow id the replayer runs every history as, and so the id
-// each is recorded under: a session names its answerer from it.
-const ID = "ReplayId"
 
 // The sandbox the stand-in orchestrator assigns, and the ids sandbox.proto
 // fixes for the orchestrator and a sandbox's workflow.
@@ -96,6 +88,18 @@ func Serve(t *testing.T, c client.Client, box *Box) {
 // held in memory, each call answered by the script's next turn.
 func Model(w worker.Worker, turns []*agentv1.CallModelOutput) {
 	agent.RegisterActivities(w, script(turns), transcript.New(transcript.NewMemory()))
+}
+
+// Refuses registers CallModel as Model does, every call refused as the
+// library's Anthropic provider refuses one, under category.
+func Refuses(w worker.Worker, category string) {
+	agent.RegisterActivities(w, refusal(category), transcript.New(transcript.NewMemory()))
+}
+
+type refusal string
+
+func (r refusal) CallModel(context.Context, *agentv1.CallModelInput) (*agentv1.CallModelOutput, error) {
+	return nil, temporal.NewNonRetryableApplicationError("model refused: the request is out of scope", "Refusal", nil, agent.Refusal{Category: string(r)})
 }
 
 // script is the model: the turn after the assistant replies its context holds.
