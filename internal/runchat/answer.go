@@ -22,6 +22,7 @@ import (
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
+	"github.com/metacensus/library-api/go/server/routes"
 	"github.com/metacensus/workers-stats/internal/analysis"
 )
 
@@ -61,7 +62,7 @@ const (
 
 // replyInvalid is the codes of ReplyRunChatMessage's refusals of the reply
 // itself, each feedback to the agent.
-var replyInvalid = []string{"message_invalid", "stale_revision", "invalid_content"}
+var replyInvalid = []routes.Code{routes.CodeMessageInvalid, routes.CodeStaleRevision, routes.CodeInvalidContent}
 
 //go:embed answer.md
 var answerPrompt string
@@ -210,17 +211,17 @@ func after(ctx workflow.Context, charter *mcv1.RunChatMessageListRequest, result
 	err := workflow.ExecuteActivity(analysis.Posting(ctx), ReplyName, reply).Get(ctx, nil)
 	var app *temporal.ApplicationError
 	// A member saved a revision since settle read it.
-	if errors.As(err, &app) && app.Type() == "stale_revision" && reply.GetProposal() != nil {
+	if errors.As(err, &app) && routes.Code(app.Type()) == routes.CodeStaleRevision && reply.GetProposal() != nil {
 		approved, err := latest(ctx, charter)
 		if err != nil {
 			return analysis.Ends(err)
 		}
 		return behind(reply.GetProposal(), approved)
 	}
-	if errors.As(err, &app) && slices.Contains(replyInvalid, app.Type()) {
+	if errors.As(err, &app) && slices.Contains(replyInvalid, routes.Code(app.Type())) {
 		return analysis.Feedback(app.Message())
 	}
-	if errors.As(err, &app) && app.Type() == "already_exists" {
+	if errors.As(err, &app) && routes.Code(app.Type()) == routes.CodeAlreadyExists {
 		workflow.GetLogger(ctx).Error("the answer lost its key to an earlier message", "inReplyTo", reply.GetInReplyTo())
 		return nil
 	}

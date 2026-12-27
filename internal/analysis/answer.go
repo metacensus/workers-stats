@@ -289,7 +289,7 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequ
 	if errors.As(err, &app) && slices.Contains(replyInvalid, routes.Code(app.Type())) {
 		return Feedback(app.Message())
 	}
-	if errors.As(err, &app) && app.Type() == "already_exists" {
+	if errors.As(err, &app) && routes.Code(app.Type()) == routes.CodeAlreadyExists {
 		workflow.GetLogger(ctx).Error("the answer lost its key to an earlier message", "inReplyTo", reply.GetInReplyTo())
 		return nil
 	}

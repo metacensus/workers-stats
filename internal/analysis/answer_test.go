@@ -702,20 +702,10 @@ func TestAfterAnswer_Key(t *testing.T) {
 }
 
 func TestReplyInvalid_Codes(t *testing.T) {
-	tests := []struct {
-		name string
-		code routes.Code
-	}{}
 	for _, code := range replyInvalid {
-		tests = append(tests, struct {
-			name string
-			code routes.Code
-		}{"success - " + string(code) + " is a library-api code", code})
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if _, ok := routes.Codes[tt.code]; !ok {
-				t.Errorf("replyInvalid holds %q, which is no key of routes.Codes", tt.code)
+		t.Run("success - "+string(code)+" is a library-api code", func(t *testing.T) {
+			if _, ok := routes.Codes[code]; !ok {
+				t.Errorf("replyInvalid holds %q, which is no key of routes.Codes", code)
 			}
 		})
 	}
