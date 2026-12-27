@@ -104,7 +104,7 @@ func (s *Store) put(ctx context.Context, key string, data []byte) error {
 	resp, err := http.DefaultClient.Do(req)
 	var u *url.Error
 	if errors.As(err, &u) {
-		// The URL's signature stays out of the error.
+		// The URL's signature stays out of the error, which history holds.
 		return fmt.Errorf("write %s: %s: %w", key, u.Op, u.Err)
 	}
 	if err != nil {
@@ -155,7 +155,7 @@ func holdsStaged(ctx workflow.Context, sandbox *sandboxv1.Handle, want ...Staged
 	for _, f := range want {
 		sum, ok := sums[f.Path]
 		if !ok && !unread && workflow.GetVersion(ctx, sandboxFaultChange, workflow.DefaultVersion, 1) == 1 {
-			return Ends(fmt.Errorf("sha256sum ended %v without a sum of %s", exit.State, f.Path))
+			return Ends(fmt.Errorf("sha256sum ended %s, exit %d, without a sum of %s", exit.State.GetStatus(), exit.State.GetExit(), f.Path))
 		}
 		if sum != f.Sha256 {
 			return Feedback(fmt.Sprintf("%s is not the file staged: leave the plan and inputs as they are", f.Path))

@@ -20,9 +20,9 @@ import (
 // after posts the agent's findings as the Analysis, Complete, once the
 // gates pass. It holds the plan and rows in the sandbox to the API's, which
 // the sandbox cannot rewrite, by their sha256, and reads the results back,
-// and of the spec's studies only those the findings name. Findings Check
-// refuses, a file that differs, and a post the API calls invalid are
-// feedback to the agent. Any other error ends the Operant.
+// and of the spec's studies only those the findings name, so the rest stay
+// out of history. Findings Check refuses, a file that differs, and a post
+// the API calls invalid are feedback to the agent. Any other error ends the Operant.
 func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *operant.Result[*mcv1.AnalysisUpdateRequest], sandbox *sandboxv1.Handle) error {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
 	var analysis *mcv1.Analysis
