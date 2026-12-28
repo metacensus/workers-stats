@@ -12,16 +12,22 @@
         {
           "name": "measure",
           "required": true,
-          "oneOf": [
-            "odds_ratio",
-            "risk_ratio"
+          "choices": [
+            {
+              "value": "odds_ratio",
+              "reads": "odds ratio"
+            },
+            {
+              "value": "risk_ratio",
+              "reads": "risk ratio"
+            }
           ]
         }
       ]
     },
     {
       "call": "not_poolable",
-      "reads": "Set rows of {effect_sizes} aside as not poolable, for {reason}",
+      "reads": "Set {row} of {effect_sizes} aside as not poolable, {reason}",
       "params": [
         {
           "name": "effect_sizes",
@@ -31,22 +37,38 @@
         {
           "name": "reason",
           "required": true,
-          "oneOf": [
-            "fewer_than_two_studies",
-            "mixed_adjustment",
-            "overlap_unresolved",
-            "unmapped_variants",
-            "declined"
+          "choices": [
+            {
+              "value": "fewer_than_two_studies",
+              "reads": "because fewer than two studies remain"
+            },
+            {
+              "value": "mixed_adjustment",
+              "reads": "because adjusted and unadjusted ratios are among the studies"
+            },
+            {
+              "value": "overlap_unresolved",
+              "reads": "because both papers of an overlap remain"
+            },
+            {
+              "value": "unmapped_variants",
+              "reads": "because a study's variant spelling is in no variant"
+            },
+            {
+              "value": "declined",
+              "reads": "because the agent declined to pool them"
+            }
           ]
         },
         {
-          "name": "row"
+          "name": "row",
+          "unsetReads": "every row"
         }
       ]
     },
     {
       "call": "pool",
-      "reads": "Pool the studies of {effect_sizes} by {method}",
+      "reads": "Pool the studies of {effect_sizes} into one estimate, {method}",
       "params": [
         {
           "name": "effect_sizes",
@@ -56,17 +78,29 @@
         {
           "name": "method",
           "defaultValue": "random_effects",
-          "oneOf": [
-            "fixed_effect",
-            "random_effects"
+          "choices": [
+            {
+              "value": "fixed_effect",
+              "reads": "taking every study to estimate one true effect"
+            },
+            {
+              "value": "random_effects",
+              "reads": "letting each study have its own true effect, the spread between studies estimated by {tau_squared}"
+            }
           ]
         },
         {
           "name": "tau_squared",
           "defaultValue": "reml",
-          "oneOf": [
-            "reml",
-            "dersimonian_laird"
+          "choices": [
+            {
+              "value": "reml",
+              "reads": "restricted maximum likelihood"
+            },
+            {
+              "value": "dersimonian_laird",
+              "reads": "DerSimonian and Laird's method of moments"
+            }
           ]
         }
       ]
