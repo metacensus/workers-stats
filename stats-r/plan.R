@@ -175,7 +175,8 @@ parse_step <- function(raw, where, calls) {
 }
 
 parse_value <- function(p, value) {
-  if (!is.null(p$oneOf) && !value %in% unlist(p$oneOf)) return(paste("want one of", paste(unlist(p$oneOf), collapse = ", ")))
+  values <- vapply(p$choices, function(c) c$value, "")
+  if (length(values) && !value %in% values) return(paste("want one of", paste(values, collapse = ", ")))
   regex <- if (!is.null(p$refers)) STEP else p$pattern
   if (!is.null(regex) && !full_match(regex, value)) return(paste("want a value of the form", regex))
   NULL

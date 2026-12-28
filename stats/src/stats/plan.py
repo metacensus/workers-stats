@@ -27,22 +27,26 @@ class PlanError(ValueError):
 class Param:
     """A parameter: its name, its parser, and its default: None when it is required, "" when it may be unset.
 
-    `refers` names the call a parameter's value must be an earlier step of.
+    `refers` names the call a parameter's value must be an earlier step of; `unset_reads` is
+    what its brace reads when a step leaves it unset, for a parameter whose default is "".
     """
 
     name: str
     parse: Callable[[str], object]
     default: str | None = None
     refers: str = ""
+    unset_reads: str = ""
 
 
-def choice(*values: str) -> Callable[[str], str]:
+def choice(reads: dict[str, str]) -> Callable[[str], str]:
+    """A parser taking the keys of `reads`, each value's words as its brace reads it."""
+
     def parse(value: str) -> str:
-        if value not in values:
-            raise ValueError(f"want one of {', '.join(values)}")
+        if value not in reads:
+            raise ValueError(f"want one of {', '.join(reads)}")
         return value
 
-    parse.values = values  # type: ignore[attr-defined]
+    parse.reads = reads  # type: ignore[attr-defined]
     return parse
 
 
@@ -60,31 +64,43 @@ def step_of(call: str) -> Param:
     return Param(call, pattern(STEP), refers=call)
 
 
-# AnalysisNotPoolable.Reason's values, as a parameter spells them.
+# AnalysisNotPoolable.Reason's values as a parameter spells them, each with its enum name and its words.
 REASONS = {
-    "fewer_than_two_studies": "FewerThanTwoStudies",
-    "mixed_adjustment": "MixedAdjustment",
-    "overlap_unresolved": "OverlapUnresolved",
-    "unmapped_variants": "UnmappedVariants",
-    "declined": "Declined",
+    "fewer_than_two_studies": ("FewerThanTwoStudies", "a second study"),
+    "mixed_adjustment": ("MixedAdjustment", "estimates adjusted the same way as the rest"),
+    "overlap_unresolved": ("OverlapUnresolved", "a choice of which of two overlapping papers to keep"),
+    "unmapped_variants": ("UnmappedVariants", "each variant mapped to a known one"),
+    "declined": ("Declined", "the agent's agreement to include it"),
 }
 
 CALLS: dict[str, tuple[Param, ...]] = {
     "effect_sizes": (
         Param("input", pattern(INPUT_FILE)),
-        Param("measure", choice("odds_ratio", "risk_ratio")),
+        Param("measure", choice({"odds_ratio": "odds ratio", "risk_ratio": "risk ratio"})),
     ),
-    # With no `row`, every row.
     "not_poolable": (
         step_of("effect_sizes"),
-        Param("reason", choice(*REASONS)),
-        Param("row", str, default=""),
+        Param("reason", choice({value: reads for value, (_, reads) in REASONS.items()})),
+        Param("row", str, default="", unset_reads="every study"),
     ),
     # `tau_squared` is random_effects' estimator.
     "pool": (
         step_of("effect_sizes"),
-        Param("method", choice("fixed_effect", "random_effects"), default="random_effects"),
-        Param("tau_squared", choice("reml", "dersimonian_laird"), default="reml"),
+        Param(
+            "method",
+            choice(
+                {
+                    "fixed_effect": "treating them as sharing one true effect",
+                    "random_effects": "letting each study have its own true effect, the spread between studies estimated by {tau_squared}",
+                }
+            ),
+            default="random_effects",
+        ),
+        Param(
+            "tau_squared",
+            choice({"reml": "restricted maximum likelihood", "dersimonian_laird": "the DerSimonian-Laird method"}),
+            default="reml",
+        ),
     ),
     "heterogeneity": (step_of("pool"),),
     "forest_plot": (
@@ -94,13 +110,13 @@ CALLS: dict[str, tuple[Param, ...]] = {
 }
 
 
-# What each call does, in one sentence; a brace names one of the call's parameters, for a reader to fill with the step's value.
+# What each call does, in one sentence, its braces as `AnalysisCall.reads` reads them.
 READS: dict[str, str] = {
     "effect_sizes": "Compute each study's {measure} from the arm counts in {input}",
-    "not_poolable": "Set rows of {effect_sizes} aside as not poolable, for {reason}",
-    "pool": "Pool the studies of {effect_sizes} by {method}",
+    "not_poolable": "Set aside {row} of {effect_sizes}, because its {effect_sizes.measure} can't be computed without {reason}",
+    "pool": "Pool the studies of {effect_sizes} into one estimate, {method}",
     "heterogeneity": "Measure how far the studies {pool} pooled differ beyond chance",
-    "forest_plot": "Draw the forest plot of {pool} as {file}",
+    "forest_plot": "Draw each study's {pool.effect_sizes.measure} and the pooled estimate of {pool}, and save the plot as {file}",
 }
 
 
@@ -108,12 +124,18 @@ class _ParamRequired(TypedDict):
     name: str
 
 
+class ChoiceEntry(TypedDict):
+    value: str
+    reads: str
+
+
 class ParamEntry(_ParamRequired, total=False):
     required: Literal[True]
     defaultValue: str
-    oneOf: list[str]
     pattern: str
     refers: str
+    choices: list[ChoiceEntry]
+    unsetReads: str
 
 
 class CallEntry(TypedDict):
@@ -139,10 +161,12 @@ def registry() -> CallList:
                 entry["defaultValue"] = p.default
             if p.refers:
                 entry["refers"] = p.refers
-            elif hasattr(p.parse, "values"):
-                entry["oneOf"] = list(p.parse.values)
+            elif hasattr(p.parse, "reads"):
+                entry["choices"] = [{"value": v, "reads": r} for v, r in p.parse.reads.items()]
             elif hasattr(p.parse, "regex"):
                 entry["pattern"] = p.parse.regex.pattern
+            if p.unset_reads:
+                entry["unsetReads"] = p.unset_reads
             entries.append(entry)
         items.append({"call": call, "reads": READS[call], "params": entries})
     return {"items": items}

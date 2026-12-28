@@ -222,7 +222,7 @@ func TestAfterAnswer(t *testing.T) {
 			wantEnds: "sandbox unreachable",
 		},
 		{
-			name: "success - a proposal whose plan reads the staged rows, which stats-run accepts, posts",
+			name: "success - a proposal whose plan reads the staged rows, which stats-run accepts, posts with its reasons",
 			text: "x",
 			proposal: &mcv1.AnalysisChatMessage_Proposal{Plan: []*mcv1.AnalysisStep{{
 				Step: "s1", Call: "effect_sizes", Params: []*mcv1.AnalysisStep_Param{{Name: "input", Value: rowsInput}},
@@ -527,13 +527,14 @@ func TestAfterAnswer(t *testing.T) {
 				require.Equal(t, "topic:bcg", posted[0].GetTopicId())
 				require.Equal(t, "analysisspec:bcg", posted[0].GetAnalysisSpecId())
 				require.Equal(t, tt.wantText, posted[0].GetText())
+				require.True(t, proto.Equal(tt.proposal, posted[0].GetProposal()), "the proposal posts as the agent wrote it")
 			}
 		})
 	}
 }
 
 // marking proposes countsSpec, changed by leave, with a plan that marks
-// paper-a's row as not poolable.
+// paper-a's row as not poolable, and the reason for that row.
 func marking(leave func(*mcv1.AnalysisSpec)) *mcv1.AnalysisChatMessage_Proposal {
 	spec := countsSpec()
 	leave(spec)
@@ -542,6 +543,9 @@ func marking(leave func(*mcv1.AnalysisSpec)) *mcv1.AnalysisChatMessage_Proposal 
 		Plan: append(effectSizes("risk_ratio"), &mcv1.AnalysisStep{Step: "s2", Call: "not_poolable", Params: []*mcv1.AnalysisStep_Param{
 			{Name: "effect_sizes", Value: "s1"}, {Name: "reason", Value: "declined"}, {Name: "row", Value: "a-exp"},
 		}}),
+		Reasons: []*mcv1.AnalysisChatMessage_Proposal_Reason{
+			{Part: mcv1.AnalysisSpec_Step, Key: "s2", Param: "row", Why: "Its counts are too small to trust."},
+		},
 	}
 }
 

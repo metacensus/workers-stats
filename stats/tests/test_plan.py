@@ -108,13 +108,128 @@ def test_a_bad_byte_after_a_bom_is_named_by_its_file_offset(tmp_path):
         plan.load(path)
 
 
-def test_reads_names_only_its_calls_parameters():
-    assert list(plan.READS) == list(plan.CALLS)
-    for call, sentence in plan.READS.items():
-        names = {p.name for p in plan.CALLS[call]}
-        braced = set(re.findall(r"\{([^{}]*)\}", sentence))
-        assert braced <= names, (call, braced - names)
-        assert not re.search(r"[{}]", re.sub(r"\{[^{}]*\}", "", sentence)), call
+BRACE = re.compile(r"\{([^{}]*)\}")
+
+
+def brace_loops(items: list) -> list[list[tuple[str, str]]]:
+    """The loops among a registry's braces, as `AnalysisCall.reads` reads them.
+
+    A node is one parameter of one call. A parameter's choices lead, through each brace in
+    their `reads`, to the parameter the brace reads: `{p}` to the call's own p, `{p.q}` along
+    p's `refers` to q of the call it names, and so on. A loop is a path from a node back to
+    itself. A brace naming no parameter, or a step along a parameter with no `refers`, fails.
+    """
+    calls = {item["call"]: {p["name"]: p for p in item["params"]} for item in items}
+
+    def target(call: str, path: str) -> tuple[str, str]:
+        *through, last = path.split(".")
+        for name in through:
+            assert name in calls[call], f"{call}: {{{path}}} names no parameter {name}"
+            assert calls[call][name].get("refers"), f"{call}: {{{path}}} steps along {name}, which refers to no call"
+            call = calls[call][name]["refers"]
+            assert call in calls, f"{{{path}}} steps along {name}, which refers to {call}, no call of the registry"
+        assert last in calls[call], f"{{{path}}} names no parameter {last} of {call}"
+        return call, last
+
+    def braces(call: str, sentence: str) -> list[tuple[str, str]]:
+        assert not re.search(r"[{}]", BRACE.sub("", sentence)), f"{call}: unbalanced brace in {sentence!r}"
+        return [target(call, path) for path in BRACE.findall(sentence)]
+
+    leads = {
+        (call, name): [t for c in p.get("choices", []) for t in braces(call, c["reads"])]
+        for call, params in calls.items()
+        for name, p in params.items()
+    }
+    for item in items:
+        braces(item["call"], item["reads"])
+    loops = []
+    for start in leads:
+        seen: set[tuple[str, str]] = set()
+        stack = [[start, t] for t in leads[start]]
+        while stack:
+            path = stack.pop()
+            if path[-1] == start:
+                loops.append(path)
+                break
+            if path[-1] not in seen:
+                seen.add(path[-1])
+                stack.extend([*path, t] for t in leads[path[-1]])
+    return loops
+
+
+def test_no_calls_braces_loop():
+    assert brace_loops(plan.registry()["items"]) == []
+
+
+def choices(items: dict, call: str, name: str, reads: str) -> None:
+    next(p for p in items[call]["params"] if p["name"] == name)["choices"] = [{"value": "v", "reads": reads}]
+
+
+def refer(items: dict, call: str, name: str, to: str) -> None:
+    items[call]["params"].append({"name": name, "refers": to})
+
+
+def seeded(edit) -> list:
+    items = {item["call"]: item for item in copy.deepcopy(plan.registry()["items"])}
+    edit(items)
+    return list(items.values())
+
+
+@pytest.mark.parametrize(
+    ("edit", "loop"),
+    [
+        (lambda c: choices(c, "pool", "tau_squared", "by {tau_squared}"), [("pool", "tau_squared"), ("pool", "tau_squared")]),
+        (
+            lambda c: choices(c, "pool", "tau_squared", "unlike {method}"),
+            [("pool", "method"), ("pool", "tau_squared"), ("pool", "method")],
+        ),
+        (
+            lambda c: (refer(c, "effect_sizes", "self", "effect_sizes"), choices(c, "effect_sizes", "measure", "as {self.measure} reads")),
+            [("effect_sizes", "measure"), ("effect_sizes", "measure")],
+        ),
+        (
+            lambda c: (
+                choices(c, "heterogeneity", "pool", "of {pool.method}"),
+                choices(c, "pool", "tau_squared", "as in {effect_sizes.measure}"),
+                refer(c, "effect_sizes", "back", "heterogeneity"),
+                choices(c, "effect_sizes", "measure", "the measure {back.pool}"),
+            ),
+            [("heterogeneity", "pool"), ("pool", "method"), ("pool", "tau_squared"), ("effect_sizes", "measure"), ("heterogeneity", "pool")],
+        ),
+        (
+            lambda c: (
+                choices(c, "heterogeneity", "pool", "of {pool.effect_sizes.measure}"),
+                refer(c, "effect_sizes", "back", "heterogeneity"),
+                choices(c, "effect_sizes", "measure", "the measure {back.pool}"),
+            ),
+            [("heterogeneity", "pool"), ("effect_sizes", "measure"), ("heterogeneity", "pool")],
+        ),
+    ],
+    ids=["a choice reads its own parameter", "through another choice", "along refers to itself", "along refers through other calls", "two steps along refers"],
+)
+def test_a_seeded_brace_loop_is_found(edit, loop):
+    assert loop in brace_loops(seeded(edit))
+
+
+@pytest.mark.parametrize(
+    ("reads", "message"),
+    [
+        ("by {weights}", "names no parameter weights of pool"),
+        ("by {method.x}", "steps along method, which refers to no call"),
+        ("by {effect_sizes.x}", "names no parameter x of effect_sizes"),
+        ("by {method", "unbalanced brace"),
+    ],
+    ids=["an unknown parameter", "a step along no refers", "an unknown parameter of the referred call", "an unclosed brace"],
+)
+def test_a_brace_naming_no_parameter_fails(reads, message):
+    with pytest.raises(AssertionError, match=re.escape(message)):
+        brace_loops(seeded(lambda c: choices(c, "pool", "tau_squared", reads)))
+
+
+def test_a_brace_along_refers_to_no_call_fails():
+    edit = lambda c: (refer(c, "pool", "elsewhere", "meta_regression"), choices(c, "pool", "tau_squared", "by {elsewhere.x}"))
+    with pytest.raises(AssertionError, match=re.escape("steps along elsewhere, which refers to meta_regression, no call of the registry")):
+        brace_loops(seeded(edit))
 
 
 def test_registry_says_what_each_parameter_takes():
@@ -125,12 +240,17 @@ def test_registry_says_what_each_parameter_takes():
         "reads": plan.READS["effect_sizes"],
         "params": [
             {"name": "input", "required": True, "pattern": plan.INPUT_FILE.pattern},
-            {"name": "measure", "required": True, "oneOf": ["odds_ratio", "risk_ratio"]},
+            {
+                "name": "measure",
+                "required": True,
+                "choices": [{"value": "odds_ratio", "reads": "odds ratio"}, {"value": "risk_ratio", "reads": "risk ratio"}],
+            },
         ],
     }
     assert got["pool"]["params"][0] == {"name": "effect_sizes", "required": True, "refers": "effect_sizes"}
-    assert got["pool"]["params"][1] == {"name": "method", "defaultValue": "random_effects", "oneOf": ["fixed_effect", "random_effects"]}
-    assert got["not_poolable"]["params"][2] == {"name": "row"}
+    assert got["pool"]["params"][1]["defaultValue"] == "random_effects"
+    assert [c["value"] for c in got["pool"]["params"][1]["choices"]] == ["fixed_effect", "random_effects"]
+    assert got["not_poolable"]["params"][2] == {"name": "row", "unsetReads": "every study"}
 
 
 def test_registry_values_have_their_fields_json_types():
@@ -139,9 +259,19 @@ def test_registry_values_have_their_fields_json_types():
         assert isinstance(item["reads"], str)
         for p in item["params"]:
             assert p.get("required", True) is True, p
-            for key in ("defaultValue", "pattern", "refers"):
+            for key in ("defaultValue", "pattern", "refers", "unsetReads"):
                 assert isinstance(p.get(key, ""), str), (item["call"], p)
-            assert isinstance(p.get("oneOf", []), list) and all(isinstance(v, str) for v in p.get("oneOf", [])), p
+            for c in p.get("choices", []):
+                assert set(c) == {"value", "reads"} and all(isinstance(v, str) and v for v in c.values()), p
+
+
+def test_a_parameter_has_unset_words_when_optional_with_no_default():
+    for item in plan.registry()["items"]:
+        for p in item["params"]:
+            optional_bare = not p.get("required") and not p.get("defaultValue")
+            assert bool(p.get("unsetReads")) == optional_bare, (item["call"], p)
+            assert not BRACE.search(p.get("unsetReads", "")), (item["call"], p)
+            assert sum(bool(p.get(k)) for k in ("pattern", "refers", "choices")) <= 1, (item["call"], p)
 
 
 def test_registry_is_the_calls_both_runners_hold():
