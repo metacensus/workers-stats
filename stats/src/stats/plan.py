@@ -64,22 +64,13 @@ def step_of(call: str) -> Param:
     return Param(call, pattern(STEP), refers=call)
 
 
-# AnalysisNotPoolable.Reason's values, as a parameter spells them.
+# AnalysisNotPoolable.Reason's values as a parameter spells them, each with its enum name and its words.
 REASONS = {
-    "fewer_than_two_studies": "FewerThanTwoStudies",
-    "mixed_adjustment": "MixedAdjustment",
-    "overlap_unresolved": "OverlapUnresolved",
-    "unmapped_variants": "UnmappedVariants",
-    "declined": "Declined",
-}
-
-# Each reason in words, from AnalysisNotPoolable.Reason's definitions.
-REASON_READS = {
-    "fewer_than_two_studies": "because fewer than two studies remain",
-    "mixed_adjustment": "because adjusted and unadjusted ratios are among the studies",
-    "overlap_unresolved": "because both papers of an overlap remain",
-    "unmapped_variants": "because a study's variant spelling is in no variant",
-    "declined": "because the agent declined to pool them",
+    "fewer_than_two_studies": ("FewerThanTwoStudies", "because fewer than two studies remain"),
+    "mixed_adjustment": ("MixedAdjustment", "because adjusted and unadjusted ratios are among the studies"),
+    "overlap_unresolved": ("OverlapUnresolved", "because both papers of an overlap remain"),
+    "unmapped_variants": ("UnmappedVariants", "because a study's variant spelling is in no variant"),
+    "declined": ("Declined", "because the agent declined to pool them"),
 }
 
 CALLS: dict[str, tuple[Param, ...]] = {
@@ -89,7 +80,7 @@ CALLS: dict[str, tuple[Param, ...]] = {
     ),
     "not_poolable": (
         step_of("effect_sizes"),
-        Param("reason", choice(REASON_READS)),
+        Param("reason", choice({value: reads for value, (_, reads) in REASONS.items()})),
         Param("row", str, default="", unset_reads="every row"),
     ),
     # `tau_squared` is random_effects' estimator.

@@ -127,6 +127,7 @@ def brace_loops(items: list) -> list[list[tuple[str, str]]]:
             assert name in calls[call], f"{call}: {{{path}}} names no parameter {name}"
             assert calls[call][name].get("refers"), f"{call}: {{{path}}} steps along {name}, which refers to no call"
             call = calls[call][name]["refers"]
+            assert call in calls, f"{{{path}}} steps along {name}, which refers to {call}, no call of the registry"
         assert last in calls[call], f"{{{path}}} names no parameter {last} of {call}"
         return call, last
 
@@ -217,6 +218,12 @@ def test_a_brace_naming_no_parameter_fails(reads, message):
         brace_loops(seeded(lambda c: choices(c, "pool", "tau_squared", reads)))
 
 
+def test_a_brace_along_refers_to_no_call_fails():
+    edit = lambda c: (refer(c, "pool", "elsewhere", "meta_regression"), choices(c, "pool", "tau_squared", "by {elsewhere.x}"))
+    with pytest.raises(AssertionError, match=re.escape("steps along elsewhere, which refers to meta_regression, no call of the registry")):
+        brace_loops(seeded(edit))
+
+
 def test_registry_says_what_each_parameter_takes():
     got = {item["call"]: item for item in plan.registry()["items"]}
     assert list(got) == list(plan.CALLS)
@@ -236,7 +243,6 @@ def test_registry_says_what_each_parameter_takes():
     assert got["pool"]["params"][1]["defaultValue"] == "random_effects"
     assert [c["value"] for c in got["pool"]["params"][1]["choices"]] == ["fixed_effect", "random_effects"]
     assert got["not_poolable"]["params"][2] == {"name": "row", "unsetReads": "every row"}
-    assert list(plan.REASON_READS) == list(plan.REASONS)
 
 
 def test_registry_values_have_their_fields_json_types():

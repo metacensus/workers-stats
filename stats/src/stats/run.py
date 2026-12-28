@@ -98,7 +98,7 @@ class _Run:
         for row_id in [row] if row else list(rows):
             marked.add(row_id)
             self.not_pooled.append(
-                {"step": s.step, "rowId": row_id, "paperId": rows[row_id].paper_id, "reason": plan.REASONS[s.params["reason"]]}
+                {"step": s.step, "rowId": row_id, "paperId": rows[row_id].paper_id, "reason": plan.REASONS[s.params["reason"]][0]}
             )
         self.record(s.step, "rows", 1 if row else len(rows))
 
