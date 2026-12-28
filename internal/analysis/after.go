@@ -15,6 +15,7 @@ import (
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
+	"github.com/metacensus/library-api/go/server/routes"
 )
 
 // after posts the agent's findings as the Analysis, Complete, once the
@@ -88,7 +89,7 @@ func after(ctx workflow.Context, charter *mcv1.AnalysisGetRequest, result *opera
 	post := completed(charter, result.Output, spec, results, rows, workflow.Now(ctx))
 	err = workflow.ExecuteActivity(ctx, PostAnalysisName, post).Get(ctx, nil)
 	var app *temporal.ApplicationError
-	if errors.As(err, &app) && slices.Contains(analysisInvalid, app.Type()) {
+	if errors.As(err, &app) && slices.Contains(analysisInvalid, routes.Code(app.Type())) {
 		return Feedback(app.Message())
 	}
 	return Ends(err)
@@ -174,7 +175,7 @@ func byArms(post *mcv1.AnalysisUpdateRequest, spec *mcv1.AnalysisSpec) {
 
 // analysisInvalid is the codes of UpdateAnalysis's refusals of the findings
 // themselves: 400 analysis_invalid and 422 invalid_content.
-var analysisInvalid = []string{"analysis_invalid", "invalid_content"}
+var analysisInvalid = []routes.Code{routes.CodeAnalysisInvalid, routes.CodeInvalidContent}
 
 // feedbackType is Feedback's type.
 const feedbackType = "FindingsRefused"

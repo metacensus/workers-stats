@@ -17,6 +17,7 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
+	"github.com/metacensus/library-api/go/server/routes"
 	"github.com/metacensus/workers-stats/internal/analysis"
 )
 
@@ -314,4 +315,14 @@ func TestAnswerer_Registers(t *testing.T) {
 	operant.Register(env, Answerer())
 	require.Equal(t, analysis.PythonSandbox, Answerer().Agent.Sandbox)
 	require.NotContains(t, answerPrompt, "{{")
+}
+
+func TestReplyInvalid_Codes(t *testing.T) {
+	for _, code := range replyInvalid {
+		t.Run("success - "+string(code)+" is a library-api code", func(t *testing.T) {
+			if _, ok := routes.Codes[code]; !ok {
+				t.Errorf("replyInvalid holds %q, which is no key of routes.Codes", code)
+			}
+		})
+	}
 }

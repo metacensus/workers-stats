@@ -28,6 +28,7 @@ import (
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 	sandboxmocks "github.com/metacensus/library-agents/mocks/sandbox/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
+	"github.com/metacensus/library-api/go/server/routes"
 	"github.com/metacensus/workers-stats/internal/api"
 )
 
@@ -695,6 +696,26 @@ func TestAfterAnswer_Key(t *testing.T) {
 				} else {
 					require.NotContains(t, logged.String(), "lost its key")
 				}
+			}
+		})
+	}
+}
+
+func TestReplyInvalid_Codes(t *testing.T) {
+	for _, code := range replyInvalid {
+		t.Run("success - "+string(code)+" is a library-api code", func(t *testing.T) {
+			if _, ok := routes.Codes[code]; !ok {
+				t.Errorf("replyInvalid holds %q, which is no key of routes.Codes", code)
+			}
+		})
+	}
+}
+
+func TestAnalysisInvalid_Codes(t *testing.T) {
+	for _, code := range analysisInvalid {
+		t.Run("success - "+string(code)+" is a library-api code", func(t *testing.T) {
+			if _, ok := routes.Codes[code]; !ok {
+				t.Errorf("analysisInvalid holds %q, which is no key of routes.Codes", code)
 			}
 		})
 	}

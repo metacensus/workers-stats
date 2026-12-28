@@ -21,6 +21,7 @@ import (
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
+	"github.com/metacensus/library-api/go/server/routes"
 )
 
 // The Operants that answer a spec's conversation, one per sandbox. A
@@ -45,7 +46,7 @@ const (
 // replyInvalid is the codes of ReplyAnalysisChatMessage's refusals of the reply
 // itself. A not_found is one only when the reply names an Analysis in its
 // about; any other ends the Operant.
-var replyInvalid = []string{"message_invalid", "stale_revision", "sandbox_changed", "invalid_content"}
+var replyInvalid = []routes.Code{routes.CodeMessageInvalid, routes.CodeStaleRevision, routes.CodeSandboxChanged, routes.CodeInvalidContent}
 
 // Posting runs a reply's post. Its timeout outlasts the API client's, so a
 // call that hangs fails in the activity.
@@ -282,13 +283,13 @@ func afterAnswer(ctx workflow.Context, charter *mcv1.AnalysisChatMessageListRequ
 	}
 	err := workflow.ExecuteActivity(Posting(ctx), ReplyName, reply).Get(ctx, nil)
 	var app *temporal.ApplicationError
-	if errors.As(err, &app) && app.Type() == "not_found" && reply.GetAbout().GetAnalysisId() != "" {
+	if errors.As(err, &app) && routes.Code(app.Type()) == routes.CodeNotFound && reply.GetAbout().GetAnalysisId() != "" {
 		return Feedback(fmt.Sprintf("about.analysisId %q names no Analysis: name one a member's about names, or leave about unset", reply.GetAbout().GetAnalysisId()))
 	}
-	if errors.As(err, &app) && slices.Contains(replyInvalid, app.Type()) {
+	if errors.As(err, &app) && slices.Contains(replyInvalid, routes.Code(app.Type())) {
 		return Feedback(app.Message())
 	}
-	if errors.As(err, &app) && app.Type() == "already_exists" {
+	if errors.As(err, &app) && routes.Code(app.Type()) == routes.CodeAlreadyExists {
 		workflow.GetLogger(ctx).Error("the answer lost its key to an earlier message", "inReplyTo", reply.GetInReplyTo())
 		return nil
 	}

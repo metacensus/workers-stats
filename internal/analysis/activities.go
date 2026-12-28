@@ -13,6 +13,7 @@ import (
 	"go.temporal.io/sdk/worker"
 
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
+	"github.com/metacensus/library-api/go/server/routes"
 	"github.com/metacensus/workers-stats/internal/api"
 )
 
@@ -244,7 +245,7 @@ func (a *Activities) FinishAnalysis(ctx context.Context, charter *mcv1.AnalysisG
 	}
 	_, err = a.PostAnalysis(ctx, completed(charter, out, spec, results, f.Rows, f.Now))
 	var app *temporal.ApplicationError
-	if errors.As(err, &app) && slices.Contains(analysisInvalid, app.Type()) {
+	if errors.As(err, &app) && slices.Contains(analysisInvalid, routes.Code(app.Type())) {
 		return Feedback(app.Message())
 	}
 	return err
