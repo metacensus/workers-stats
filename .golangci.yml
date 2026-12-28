@@ -3,13 +3,25 @@ version: "2"
 run:
   timeout: 5m
 
+# The rules that hold go/kit as every service's one logger, request id,
+# outbound client and bounded read.
 linters:
   default: none
   enable:
+    - bodyclose
+    - depguard
     - errcheck
     - forbidigo
+    - noctx
     - nolintlint
+    - sloglint
   settings:
+    depguard:
+      rules:
+        logging:
+          deny:
+            - pkg: log$
+              desc: log through a *slog.Logger, kit.NewLogger's in a service
     errcheck:
       check-blank: true
       exclude-functions:
@@ -24,6 +36,33 @@ linters:
       forbid:
         - pattern: ^testing\.(T|B|F|TB)\.Skip(f|Now)?$
           msg: call a named gate that skips locally and fails under CI, as needsUV does
+        - pattern: ^fmt\.Print
+          msg: log through a *slog.Logger
+        - pattern: ^slog\.(SetDefault|Default)$
+          msg: pass the *slog.Logger, or read kit.Logger from the request's context
+        - pattern: ^http\.DefaultClient$
+          msg: call out through kit.NewClient, which bounds the call
+        - pattern: ^http\.(Get|Head|Post|PostForm)$
+          msg: call out through kit.NewClient with a request that carries its context
+        - pattern: ^http\.Error$
+          msg: write an error response through kit.WriteError
+        - pattern: ^io\.ReadAll$
+          msg: read through kit.ReadAll or kit.Decode, under a limit
     nolintlint:
       require-explanation: true
       require-specific: true
+    sloglint:
+      no-global: all
+      context: scope
+  exclusions:
+    rules:
+      # A test's request and its helpers have no caller's context to carry.
+      - path: _test\.go
+        linters:
+          - noctx
+      # A test's fake server and fixtures stand in for the outside world: they
+      # answer with http.Error, read what they were sent and call out unbounded.
+      - path: _test\.go
+        linters:
+          - forbidigo
+        text: kit\.

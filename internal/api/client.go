@@ -17,9 +17,13 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/metacensus/library-api/go/kit"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 	"github.com/metacensus/library-api/go/server/routes"
 )
+
+// maxAnswer bounds the API answer a call reads.
+const maxAnswer = 64 << 20
 
 // Client reads its bearer token from TokenFile on each call, so a rotated
 // file takes effect without a restart.
@@ -51,7 +55,7 @@ func (c *Client) Call(ctx context.Context, rpc string, in, out proto.Message) er
 		return err
 	}
 	defer resp.Body.Close()
-	answer, err := io.ReadAll(resp.Body)
+	answer, err := kit.ReadAll(resp.Body, maxAnswer)
 	if err != nil {
 		return err
 	}
