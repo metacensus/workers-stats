@@ -196,8 +196,16 @@ def seeded(edit) -> list:
             ),
             [("heterogeneity", "pool"), ("pool", "method"), ("pool", "tau_squared"), ("effect_sizes", "measure"), ("heterogeneity", "pool")],
         ),
+        (
+            lambda c: (
+                choices(c, "heterogeneity", "pool", "of {pool.effect_sizes.measure}"),
+                refer(c, "effect_sizes", "back", "heterogeneity"),
+                choices(c, "effect_sizes", "measure", "the measure {back.pool}"),
+            ),
+            [("heterogeneity", "pool"), ("effect_sizes", "measure"), ("heterogeneity", "pool")],
+        ),
     ],
-    ids=["a choice reads its own parameter", "through another choice", "along refers to itself", "along refers through other calls"],
+    ids=["a choice reads its own parameter", "through another choice", "along refers to itself", "along refers through other calls", "two steps along refers"],
 )
 def test_a_seeded_brace_loop_is_found(edit, loop):
     assert loop in brace_loops(seeded(edit))
@@ -242,7 +250,7 @@ def test_registry_says_what_each_parameter_takes():
     assert got["pool"]["params"][0] == {"name": "effect_sizes", "required": True, "refers": "effect_sizes"}
     assert got["pool"]["params"][1]["defaultValue"] == "random_effects"
     assert [c["value"] for c in got["pool"]["params"][1]["choices"]] == ["fixed_effect", "random_effects"]
-    assert got["not_poolable"]["params"][2] == {"name": "row", "unsetReads": "every row"}
+    assert got["not_poolable"]["params"][2] == {"name": "row", "unsetReads": "every study"}
 
 
 def test_registry_values_have_their_fields_json_types():

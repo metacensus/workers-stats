@@ -27,7 +27,7 @@
     },
     {
       "call": "not_poolable",
-      "reads": "Set {row} of {effect_sizes} aside as not poolable, {reason}",
+      "reads": "Set aside {row} of {effect_sizes}, because its {effect_sizes.measure} can't be computed without {reason}",
       "params": [
         {
           "name": "effect_sizes",
@@ -40,29 +40,29 @@
           "choices": [
             {
               "value": "fewer_than_two_studies",
-              "reads": "because fewer than two studies remain"
+              "reads": "a second study"
             },
             {
               "value": "mixed_adjustment",
-              "reads": "because adjusted and unadjusted ratios are among the studies"
+              "reads": "estimates adjusted the same way as the rest"
             },
             {
               "value": "overlap_unresolved",
-              "reads": "because both papers of an overlap remain"
+              "reads": "a choice of which of two overlapping papers to keep"
             },
             {
               "value": "unmapped_variants",
-              "reads": "because a study's variant spelling is in no variant"
+              "reads": "each variant mapped to a known one"
             },
             {
               "value": "declined",
-              "reads": "because the agent declined to pool them"
+              "reads": "the agent's agreement to include it"
             }
           ]
         },
         {
           "name": "row",
-          "unsetReads": "every row"
+          "unsetReads": "every study"
         }
       ]
     },
@@ -81,7 +81,7 @@
           "choices": [
             {
               "value": "fixed_effect",
-              "reads": "taking every study to estimate one true effect"
+              "reads": "treating them as sharing one true effect"
             },
             {
               "value": "random_effects",
@@ -99,7 +99,7 @@
             },
             {
               "value": "dersimonian_laird",
-              "reads": "DerSimonian and Laird's method of moments"
+              "reads": "the DerSimonian-Laird method"
             }
           ]
         }
@@ -118,7 +118,7 @@
     },
     {
       "call": "forest_plot",
-      "reads": "Draw the forest plot of {pool} as {file}",
+      "reads": "Draw each study's {pool.effect_sizes.measure} and the pooled estimate of {pool}, and save the plot as {file}",
       "params": [
         {
           "name": "pool",

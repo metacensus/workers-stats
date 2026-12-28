@@ -66,11 +66,11 @@ def step_of(call: str) -> Param:
 
 # AnalysisNotPoolable.Reason's values as a parameter spells them, each with its enum name and its words.
 REASONS = {
-    "fewer_than_two_studies": ("FewerThanTwoStudies", "because fewer than two studies remain"),
-    "mixed_adjustment": ("MixedAdjustment", "because adjusted and unadjusted ratios are among the studies"),
-    "overlap_unresolved": ("OverlapUnresolved", "because both papers of an overlap remain"),
-    "unmapped_variants": ("UnmappedVariants", "because a study's variant spelling is in no variant"),
-    "declined": ("Declined", "because the agent declined to pool them"),
+    "fewer_than_two_studies": ("FewerThanTwoStudies", "a second study"),
+    "mixed_adjustment": ("MixedAdjustment", "estimates adjusted the same way as the rest"),
+    "overlap_unresolved": ("OverlapUnresolved", "a choice of which of two overlapping papers to keep"),
+    "unmapped_variants": ("UnmappedVariants", "each variant mapped to a known one"),
+    "declined": ("Declined", "the agent's agreement to include it"),
 }
 
 CALLS: dict[str, tuple[Param, ...]] = {
@@ -81,7 +81,7 @@ CALLS: dict[str, tuple[Param, ...]] = {
     "not_poolable": (
         step_of("effect_sizes"),
         Param("reason", choice({value: reads for value, (_, reads) in REASONS.items()})),
-        Param("row", str, default="", unset_reads="every row"),
+        Param("row", str, default="", unset_reads="every study"),
     ),
     # `tau_squared` is random_effects' estimator.
     "pool": (
@@ -90,7 +90,7 @@ CALLS: dict[str, tuple[Param, ...]] = {
             "method",
             choice(
                 {
-                    "fixed_effect": "taking every study to estimate one true effect",
+                    "fixed_effect": "treating them as sharing one true effect",
                     "random_effects": "letting each study have its own true effect, the spread between studies estimated by {tau_squared}",
                 }
             ),
@@ -98,7 +98,7 @@ CALLS: dict[str, tuple[Param, ...]] = {
         ),
         Param(
             "tau_squared",
-            choice({"reml": "restricted maximum likelihood", "dersimonian_laird": "DerSimonian and Laird's method of moments"}),
+            choice({"reml": "restricted maximum likelihood", "dersimonian_laird": "the DerSimonian-Laird method"}),
             default="reml",
         ),
     ),
@@ -113,10 +113,10 @@ CALLS: dict[str, tuple[Param, ...]] = {
 # What each call does, in one sentence, its braces as `AnalysisCall.reads` reads them.
 READS: dict[str, str] = {
     "effect_sizes": "Compute each study's {measure} from the arm counts in {input}",
-    "not_poolable": "Set {row} of {effect_sizes} aside as not poolable, {reason}",
+    "not_poolable": "Set aside {row} of {effect_sizes}, because its {effect_sizes.measure} can't be computed without {reason}",
     "pool": "Pool the studies of {effect_sizes} into one estimate, {method}",
     "heterogeneity": "Measure how far the studies {pool} pooled differ beyond chance",
-    "forest_plot": "Draw the forest plot of {pool} as {file}",
+    "forest_plot": "Draw each study's {pool.effect_sizes.measure} and the pooled estimate of {pool}, and save the plot as {file}",
 }
 
 
