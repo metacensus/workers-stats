@@ -23,6 +23,7 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/grant"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/handle"
+	"github.com/metacensus/library-api/go/kit"
 )
 
 // stageByURLChange gates staging each file in the store for the sandbox to
@@ -83,6 +84,13 @@ func GrantsFromEnv() (*grant.S3, error) {
 
 // Store is the bucket Grants mints URLs to. The operant worker writes and
 // reads a file there through a URL of its own minting, as a sandbox does.
+// storeClient reaches the object store through the URLs a grant mints, bounded
+// as every outbound call is.
+var storeClient = kit.NewClient(storeTimeout)
+
+// storeTimeout bounds one transfer to or from the object store.
+const storeTimeout = 5 * time.Minute
+
 type Store struct {
 	Grants *grant.S3
 }
@@ -119,7 +127,7 @@ func (s *Store) get(ctx context.Context, f Staged) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(f.Size)+1))
+	data, err := kit.ReadAll(resp.Body, int64(f.Size)+1)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", f.Key, err)
 	}
@@ -144,7 +152,7 @@ func (s *Store) do(ctx context.Context, key string, access sandboxv1.GrantAccess
 	if err != nil {
 		return nil, unsigned(verb, key, err)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := storeClient.Do(req)
 	if err != nil {
 		return nil, unsigned(verb, key, err)
 	}

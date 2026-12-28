@@ -2,7 +2,6 @@ package analysis
 
 import (
 	"errors"
-	"net/http"
 	"os"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/grant"
+	"github.com/metacensus/library-api/go/kit"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 	"github.com/metacensus/workers-stats/internal/api"
 )
@@ -46,7 +46,7 @@ func ClientFromEnv() (*api.Client, error) {
 	c := &api.Client{
 		BaseURL:   os.Getenv("METACENSUS_API_URL"),
 		TokenFile: os.Getenv("METACENSUS_API_TOKEN_FILE"),
-		HTTP:      &http.Client{Timeout: time.Minute},
+		HTTP:      kit.NewClient(time.Minute),
 	}
 	if c.BaseURL == "" || c.TokenFile == "" {
 		return nil, errors.New("METACENSUS_API_URL and METACENSUS_API_TOKEN_FILE are required")

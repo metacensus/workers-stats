@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -35,6 +34,7 @@ import (
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	transcript "github.com/metacensus/library-agents/lib/transcript/v1"
+	"github.com/metacensus/library-api/go/kit"
 )
 
 // The sandbox the stand-in orchestrator assigns, and the ids sandbox.proto
@@ -143,6 +143,10 @@ func (b *Box) Get(_ context.Context, in *sandboxv1.GetFileInput) (*sandboxv1.Get
 	return &sandboxv1.GetFileResult{Data: data}, nil
 }
 
+// storeClient reaches the object store through the URLs a grant mints, bounded
+// as every outbound call is.
+var storeClient = kit.NewClient(5 * time.Minute)
+
 // Fetch writes the object a URL names to its path under the box, once its
 // size and sha256 match. A store's 4xx it refuses unretried, as the sandbox
 // does.
@@ -151,7 +155,7 @@ func (b *Box) Fetch(ctx context.Context, in *sandboxv1.FetchInput) (*sandboxv1.F
 	if err != nil {
 		return nil, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := storeClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +163,7 @@ func (b *Box) Fetch(ctx context.Context, in *sandboxv1.FetchInput) (*sandboxv1.F
 	if resp.StatusCode/100 == 4 {
 		return nil, temporal.NewNonRetryableApplicationError("the store answered "+resp.Status+" to fetch "+in.GetPath()+"; grant a new URL", execdv1.Code_CODE_FAILED_PRECONDITION.String(), nil)
 	}
-	data, err := io.ReadAll(resp.Body)
+	data, err := kit.ReadAll(resp.Body, int64(in.GetSize())+1)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +189,7 @@ func (b *Box) Deposit(ctx context.Context, in *sandboxv1.DepositInput) (*sandbox
 	if err != nil {
 		return nil, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := storeClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
