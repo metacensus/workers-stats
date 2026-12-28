@@ -88,13 +88,25 @@ func Serve(t *testing.T, c client.Client, box *Box) {
 
 // Model registers CallModel as the operant worker does, over an in-memory transcript.
 func Model(w worker.Worker, turns []*agentv1.CallModelOutput) {
-	agent.RegisterActivities(w, script(turns), transcript.New(transcript.NewMemory()))
+	agent.RegisterActivities(w, pinned{script(turns)}, transcript.New(transcript.NewMemory()))
 }
 
 // Refuses registers CallModel as Model does, every call refused as the
 // library's Anthropic provider refuses one, under category.
 func Refuses(w worker.Worker, category string) {
-	agent.RegisterActivities(w, refusal(category), transcript.New(transcript.NewMemory()))
+	agent.RegisterActivities(w, pinned{refusal(category)}, transcript.New(transcript.NewMemory()))
+}
+
+// pinned serves a model call and refuses ChooseModel as a worker that reads
+// no model config does: every definition here pins its provider and model.
+type pinned struct{ caller }
+
+type caller interface {
+	CallModel(context.Context, *agentv1.CallModelInput) (*agentv1.CallModelOutput, error)
+}
+
+func (pinned) ChooseModel(context.Context, *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error) {
+	return nil, temporal.NewNonRetryableApplicationError("the worker reads no model config", agent.NoModelConfigType, nil)
 }
 
 type refusal string

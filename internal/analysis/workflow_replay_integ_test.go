@@ -145,6 +145,8 @@ func TestRecord(t *testing.T) {
 		{workflow: AnalyzePythonName, name: "completed-after-feedback", turns: slices.Concat(finish(unvalued), finish(replayFindings()))},
 		{workflow: AnalyzePythonName, name: "completed-by-deposit", turns: finish(replayFindings())},
 		{workflow: AnalyzePythonName, name: "completed-after-feedback-by-deposit", turns: slices.Concat(finish(unvalued), finish(replayFindings()))},
+		{workflow: AnalyzePythonName, name: "completed-rc18", turns: finish(replayFindings())},
+		{workflow: AnswerPythonName, name: "replied-rc18", text: "Which studies does the pool weigh?", turns: finish(reply)},
 	}
 
 	stats, err := filepath.Abs(filepath.Join("..", "..", "stats"))
