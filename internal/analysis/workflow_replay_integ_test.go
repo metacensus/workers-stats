@@ -24,6 +24,7 @@ import (
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 	"github.com/metacensus/workers-stats/internal/api"
+	"github.com/metacensus/workers-stats/internal/project"
 	"github.com/metacensus/workers-stats/internal/record"
 )
 
@@ -147,6 +148,7 @@ func TestRecord(t *testing.T) {
 		{workflow: AnalyzePythonName, name: "completed-after-feedback-by-deposit", turns: slices.Concat(finish(unvalued), finish(replayFindings()))},
 		{workflow: AnalyzePythonName, name: "completed-rc18", turns: finish(replayFindings())},
 		{workflow: AnswerPythonName, name: "replied-rc18", text: "Which studies does the pool weigh?", turns: finish(reply)},
+		{workflow: PrepareProjectName, name: "prepared", turns: finish(&agentv1.Instructions{Text: "The project is checked out."})},
 	}
 
 	stats, err := filepath.Abs(filepath.Join("..", "..", "stats"))
@@ -174,9 +176,11 @@ func TestRecord(t *testing.T) {
 			if tt.text != "" {
 				api.messages = []*mcv1.AnalysisChatMessage{{Seq: 1, Role: mcv1.AnalysisChatMessage_Member, UserId: replayMember, Text: tt.text, About: tt.about}}
 			}
-			record.Serve(t, c, &record.Box{Dir: t.TempDir(), Stats: stats})
+			box := &record.Box{Dir: t.TempDir(), Stats: stats}
+			record.Serve(t, c, box)
 			w := worker.New(c, "operant", record.Options)
 			Register(w)
+			operant.Register(w, PrepareProject())
 			api.register(w)
 			if tt.refused != "" {
 				record.Refuses(w, tt.refused)
@@ -189,8 +193,17 @@ func TestRecord(t *testing.T) {
 			defer w.Stop()
 
 			var charter proto.Message = &mcv1.AnalysisChatMessageListRequest{TopicId: replayTopic, AnalysisSpecId: replaySpec}
-			if tt.workflow == AnalyzePythonName {
+			switch tt.workflow {
+			case AnalyzePythonName:
 				charter = &mcv1.AnalysisGetRequest{TopicId: replayTopic, AnalysisId: replayAnalysis}
+			case PrepareProjectName:
+				files := project.Files(t)
+				for path, data := range files {
+					if err := store.put(ctx, "corpus/"+path, data); err != nil {
+						t.Fatal(err)
+					}
+				}
+				charter = project.Corpus(files, 1, func(path string) string { return "corpus/" + path })
 			}
 			run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: record.ID, TaskQueue: "operant"}, tt.workflow, charter)
 			if err != nil {
@@ -229,6 +242,15 @@ func TestRecord(t *testing.T) {
 				if posts := api.posts(); len(posts) != 1 || (posts[0].GetStatus() == mcv1.Analysis_Complete) == failed || (tt.refused != "") != (posts[0].GetError() == refusedWhy) {
 					t.Fatalf("posted %v", posts)
 				}
+			case PrepareProjectName:
+				record.Lease(t, c, run)
+				record.Resulted(t, c, run)
+				for _, tree := range []string{project.Tree, project.Submodule} {
+					if _, err := os.Stat(filepath.Join(box.Dir, tree, ".git")); err != nil {
+						t.Fatalf("%s is not checked out: %v", tree, err)
+					}
+				}
+				record.Cancel(t, c, run)
 			case AnswerPythonName:
 				record.Signal(t, c, record.ID, operant.MessageSignalName, &operantv1.MessageInput{From: replayMember, Text: "[seq] 1\n\n" + tt.text})
 				record.Lease(t, c, run)

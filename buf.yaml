@@ -1,0 +1,10 @@
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+# Temporal persists proto payloads as protojson, so JSON names are the wire.
+breaking:
+  use:
+    - WIRE_JSON

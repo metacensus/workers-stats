@@ -14,12 +14,16 @@ run() {
 
 test "$(docker image inspect -f '{{.Config.User}}' "$image")" = 65532:65532
 test "$(run 'id -u')" = 65532
-run '! command -v git && ! command -v gh'
+run '! command -v gh'
 
 case $kind in
 python|r)
   # As the sandbox pod runs it: HOME and the working directory are writable.
-  run 'test "$(pwd)" = /workspace && touch "$HOME/.probe" /workspace/.probe' ;;
+  run 'test "$(pwd)" = /workspace && touch "$HOME/.probe" /workspace/.probe'
+  # git checks a project's work trees out of their bundles.
+  run 'command -v git' ;;
+operant)
+  run '! command -v git' ;;
 esac
 
 # A network call that succeeds is the failure.
