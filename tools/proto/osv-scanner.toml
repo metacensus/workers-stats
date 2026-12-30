@@ -1,0 +1,10 @@
+# osv-scanner reads only the config in a manifest's own directory, so tools/proto/go.mod's is here.
+
+# go-digest v1.0.0's code is Apache-2.0, in its LICENSE
+# (https://github.com/opencontainers/go-digest/blob/ea51bea511f75cfa3ef6098cc253c5c3609b037a/LICENSE);
+# only its documentation, under LICENSE.docs, is CC-BY-SA-4.0. It reaches the build only through buf.
+[[PackageOverrides]]
+name = "github.com/opencontainers/go-digest"
+version = "1.0.0"
+ecosystem = "Go"
+license.override = ["Apache-2.0"]
