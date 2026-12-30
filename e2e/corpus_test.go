@@ -23,11 +23,11 @@ import (
 	"github.com/metacensus/workers-stats/internal/project"
 )
 
-// The checks the Agent runs once Prepare has: both work trees' HEAD, the
-// sha256 of every PDF and PNG under data/, and whether any data/processed/
-// is left.
-const (
-	heads     = "cd /workspace && git -C " + project.Tree + " rev-parse --verify --quiet HEAD && git -C " + project.Submodule + " rev-parse --verify --quiet HEAD"
+// The checks the Agent runs once Prepare has: both work trees' HEAD, each
+// the top of its own repository, the sha256 of every PDF and PNG under
+// data/, and whether any data/processed/ is left.
+var (
+	heads     = "cd /workspace && " + head(project.Tree) + " && " + head(project.Submodule)
 	sums      = "cd /workspace && test ! -e .corpus && find " + project.Tree + " -name .git -prune -o -type f -path '*/data/*' \\( -name '*.pdf' -o -name '*.png' \\) -print | LC_ALL=C sort | xargs sha256sum"
 	processed = "cd /workspace && ls -d " + project.Tree + "/data/processed " + project.Submodule + "/data/processed 2>/dev/null; echo checked"
 )
@@ -70,6 +70,12 @@ func TestPrepareProject_ChecksTheCorpusOut(t *testing.T) {
 			}
 		})
 	}
+}
+
+// head prints dir's HEAD, and fails unless dir is the top of its own
+// repository, not a directory of another's.
+func head(dir string) string {
+	return "git -C " + dir + " rev-parse --verify --quiet HEAD && test \"$(git -C " + dir + " rev-parse --show-toplevel)\" = /workspace/" + dir
 }
 
 // stage puts the invented project's files in the store under keys of the

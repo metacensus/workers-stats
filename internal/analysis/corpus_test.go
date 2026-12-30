@@ -61,6 +61,7 @@ func TestPhased(t *testing.T) {
 		{name: "error - a path climbing out is refused", corpus: &statsv1.ProjectCorpus{Files: []*statsv1.StagedFile{corpusFile("demo/../x.bundle")}}, error: "not relative segments"},
 		{name: "error - an absolute path is refused", corpus: &statsv1.ProjectCorpus{Files: []*statsv1.StagedFile{corpusFile("/demo.bundle")}}, error: "not relative segments"},
 		{name: "error - a hidden segment is refused", corpus: &statsv1.ProjectCorpus{Files: []*statsv1.StagedFile{corpusFile("demo/.git/x.bundle")}}, error: "not relative segments"},
+		{name: "error - a segment read as an option is refused", corpus: &statsv1.ProjectCorpus{Files: []*statsv1.StagedFile{corpusFile("demo/--depth.bundle")}}, error: "not relative segments"},
 		{name: "error - a quote is refused", corpus: &statsv1.ProjectCorpus{Files: []*statsv1.StagedFile{corpusFile("demo'; rm -rf x.bundle")}}, error: "not relative segments"},
 		{
 			name:   "success - phase 1 holds every file",
@@ -191,6 +192,8 @@ func (s *corpusSandbox) fetch(_ context.Context, in *sandboxv1.FetchInput) (*san
 
 func TestPrepareCorpus(t *testing.T) {
 	expired := temporal.NewNonRetryableApplicationError("the store answered 403 Forbidden; grant a new URL", execdv1.Code_CODE_FAILED_PRECONDITION.String(), nil)
+	broken := temporal.NewNonRetryableApplicationError("/workspace/.corpus/demo.bundle cannot be written", "CODE_INTERNAL", nil)
+	others := []string{".corpus/demo/lib/shared.bundle", ".corpus/demo/data/raw/trial.pdf", ".corpus/demo/data/processed/forest.png", ".corpus/demo/lib/shared/data/raw/codebook.pdf"}
 	all := []string{".corpus/demo/lib/shared.bundle", ".corpus/demo.bundle", ".corpus/demo/data/raw/trial.pdf", ".corpus/demo/data/processed/forest.png", ".corpus/demo/lib/shared/data/raw/codebook.pdf"}
 	phase0 := []string{".corpus/demo/lib/shared.bundle", ".corpus/demo.bundle", ".corpus/demo/data/raw/trial.pdf", ".corpus/demo/lib/shared/data/raw/codebook.pdf"}
 	tests := []struct {
@@ -198,11 +201,13 @@ func TestPrepareCorpus(t *testing.T) {
 		corpus   *statsv1.ProjectCorpus
 		before   bool // replaying a run from before projectCorpusChange
 		refusals map[string]error
-		exit     int32
-		fetched  []string
-		grants   int
-		error    string
-		errType  string
+		// begun is the files that begin to fetch, when more than fetched.
+		begun   int
+		exit    int32
+		fetched []string
+		grants  int
+		error   string
+		errType string
 	}{
 		{name: "error - a corpus with no bundle is refused before any command", corpus: &statsv1.ProjectCorpus{Phase: 1}, errType: BadCorpusType},
 		{name: "success - before the change, Prepare runs no command", corpus: inventedCorpus(1), before: true},
@@ -212,6 +217,10 @@ func TestPrepareCorpus(t *testing.T) {
 			name: "success - a refused URL is granted again", corpus: inventedCorpus(1), fetched: all, grants: 6,
 			refusals: map[string]error{".corpus/demo.bundle": expired},
 		},
+		{
+			name: "error - one failed fetch fails as it is, its type kept", corpus: inventedCorpus(1), fetched: others, begun: 5, grants: 5,
+			refusals: map[string]error{".corpus/demo.bundle": broken}, errType: "CODE_INTERNAL",
+		},
 		{name: "error - a checkout that exits 1 fails", corpus: inventedCorpus(1), fetched: all, grants: 5, exit: 1, error: "the corpus's checkout ended"},
 	}
 	for _, tt := range tests {
@@ -220,10 +229,10 @@ func TestPrepareCorpus(t *testing.T) {
 			if tt.before {
 				env.OnGetVersion(projectCorpusChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
-			s := newCorpusSandbox(env, len(tt.fetched), tt.refusals)
+			s := newCorpusSandbox(env, max(tt.begun, len(tt.fetched)), tt.refusals)
 			commands := sandboxmocks.NewMockCommandsActivities(t)
 			sandboxv1.RegisterCommandsActivities(env, commands)
-			if tt.fetched != nil {
+			if tt.fetched != nil && tt.begun == 0 {
 				files, err := phased(tt.corpus)
 				require.NoError(t, err)
 				want := checkout(files, tt.corpus.GetPhase())
@@ -241,6 +250,7 @@ func TestPrepareCorpus(t *testing.T) {
 				var app *temporal.ApplicationError
 				require.True(t, errors.As(err, &app), "got %v", err)
 				require.Equal(t, tt.errType, app.Type())
+				require.True(t, app.NonRetryable(), "%v retries", app)
 			case tt.error != "":
 				require.ErrorContains(t, err, tt.error)
 			default:

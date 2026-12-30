@@ -85,7 +85,7 @@ func (x *ProjectCorpus) GetPhase() uint32 {
 type StagedFile struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// path is relative to /workspace: segments of letters, digits, '.', '_'
-	// and '-', none of them starting with '.'.
+	// and '-', none of them starting with '.' or '-'.
 	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Key  string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
 	// sha256 is in lowercase hex.

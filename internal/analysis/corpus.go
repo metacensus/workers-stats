@@ -46,7 +46,7 @@ const BadCorpusType = "BadCorpus"
 
 // corpusSegment is one segment of a corpus path, which the checkout's
 // command holds quoted.
-var corpusSegment = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]*$`)
+var corpusSegment = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
 
 // PrepareCorpus fills a new sandbox's /workspace with corpus: it fetches
 // every object the phase holds, all at once, through the store, then clones
@@ -102,11 +102,11 @@ func phased(corpus *statsv1.ProjectCorpus) ([]*statsv1.StagedFile, error) {
 }
 
 // corpusPath refuses a path that is not relative to /workspace in plain
-// segments, none of them hidden.
+// segments, none of them hidden or read as an option.
 func corpusPath(p string) error {
 	for _, segment := range strings.Split(p, "/") {
 		if !corpusSegment.MatchString(segment) {
-			return fmt.Errorf("the corpus path %q is not relative segments of letters, digits, '.', '_' and '-', none starting with '.'", p)
+			return fmt.Errorf("the corpus path %q is not relative segments of letters, digits, '.', '_' and '-', none starting with '.' or '-'", p)
 		}
 	}
 	return nil
@@ -118,7 +118,8 @@ func processed(p string) bool {
 }
 
 // fetchAll has the sandbox fetch every staged file at once, each as fetch
-// fetches one, and is every failure joined.
+// fetches one. One failure is returned as it is, so its type and whether it
+// retries survive; several are joined.
 func fetchAll(ctx workflow.Context, sandbox *sandboxv1.Handle, staged []Staged) error {
 	errs := make([]error, len(staged))
 	wg := workflow.NewWaitGroup(ctx)
@@ -130,6 +131,10 @@ func fetchAll(ctx workflow.Context, sandbox *sandboxv1.Handle, staged []Staged) 
 		})
 	}
 	wg.Wait(ctx)
+	errs = slices.DeleteFunc(errs, func(err error) bool { return err == nil })
+	if len(errs) == 1 {
+		return errs[0]
+	}
 	return errors.Join(errs...)
 }
 

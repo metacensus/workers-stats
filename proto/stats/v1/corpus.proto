@@ -20,7 +20,7 @@ message ProjectCorpus {
 // StagedFile is one object in the store and the path a sandbox fetches it to.
 message StagedFile {
   // path is relative to /workspace: segments of letters, digits, '.', '_'
-  // and '-', none of them starting with '.'.
+  // and '-', none of them starting with '.' or '-'.
   string path = 1;
   string key = 2;
   // sha256 is in lowercase hex.
