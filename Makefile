@@ -1,4 +1,4 @@
-.PHONY: check tools lint test secrets build test-image e2e shared release-guard
+.PHONY: check tools proto lint test secrets build test-image e2e test-integration shared release-guard
 
 .DEFAULT_GOAL := help
 
@@ -23,13 +23,21 @@ check: shared lint test
 
 BIN := $(CURDIR)/.bin
 
-## tools — install golangci-lint and workflowcheck from tools/go.mod into the gitignored .bin/
+## tools — install golangci-lint and workflowcheck from tools/go.mod, and buf and protoc-gen-go from tools/proto/go.mod, into the gitignored .bin/
 tools:
 	cd tools && GOWORK=off GOBIN=$(BIN) go install tool
+	cd tools/proto && GOWORK=off GOBIN=$(BIN) go install tool
 
-## lint — fail if Go is unformatted or fails vet (the integration tests too), golangci-lint or workflowcheck, a script has a syntax error, or a Dockerfile fails BuildKit's checks (needs Docker)
+## proto — regenerate gen/ from proto/
+proto: tools
+	PATH="$(BIN):$$PATH" $(BIN)/buf generate
+
+## lint — fail if proto/ fails buf's lint or format or gen/ is not what it generates, Go is unformatted or fails vet (the integration tests too), golangci-lint or workflowcheck, a script has a syntax error, or a Dockerfile fails BuildKit's checks (needs Docker)
 lint: tools
-	test -z "$$(gofmt -l cmd internal stats/fixtures)"
+	$(BIN)/buf lint
+	$(BIN)/buf format -d --exit-code
+	gen=$$(mktemp -d) && PATH="$(BIN):$$PATH" $(BIN)/buf generate -o "$$gen" && diff -r "$$gen/gen" gen && rm -rf "$$gen"
+	test -z "$$(gofmt -l cmd internal e2e stats/fixtures)"
 	go vet ./...
 	go vet -tags=integration ./...
 	$(BIN)/golangci-lint run ./...
@@ -75,6 +83,25 @@ test-image:
 ## e2e — drive prepare, the gates and after over the fixture in the built stats-python image, against a fake API (run make build KIND=python first; needs Docker and Go)
 e2e:
 	E2E_SANDBOX_IMAGE=$(IMAGE) go test -v -run '^TestE2E$$' -count=1 ./internal/analysis | tee /dev/stderr | grep -q -e '--- PASS: TestE2E '
+
+# library-agents at the version go.mod pins, whose e2e harness test-integration
+# runs, its images built from the module cache.
+AGENTS_DIR = $(shell go list -m -f '{{.Dir}}' github.com/metacensus/library-agents)
+
+## test-integration — prepare an invented project's corpus in a stats-python sandbox, through library-agents' e2e harness, its object store and the images built here from it (needs Docker)
+# Tagged per checkout, so worktrees testing at once never load each other's images.
+test-integration: TAG = test-$(shell printf %s '$(CURDIR)' | cksum | cut -d' ' -f1)
+test-integration: SIDECAR_IMAGE = metacensus/worker-agents-sidecar:$(TAG)
+test-integration: NODE_IMAGE = metacensus/e2e-node:$(TAG)
+test-integration: STATS_SANDBOX_IMAGE = sandbox-stats-python:$(TAG)
+test-integration: BASE_IMAGE = $(shell sed -nE 's/^[[:space:]]*BaseImage *= *"([^"]*)"/\1/p' $(AGENTS_DIR)/lib/sandbox/v1/types.go)
+test-integration:
+	test -n "$(AGENTS_DIR)" && test -n "$(BASE_IMAGE)"
+	docker build -t $(BASE_IMAGE) - < $(AGENTS_DIR)/lib/sandbox/v1/Dockerfile
+	docker build -f $(AGENTS_DIR)/cmd/workers/sidecar/Dockerfile -t $(SIDECAR_IMAGE) $(AGENTS_DIR)
+	docker build -t $(NODE_IMAGE) $(AGENTS_DIR)/e2e/harness
+	docker build -f sandbox/Dockerfile --target python -t $(STATS_SANDBOX_IMAGE) .
+	SIDECAR_IMAGE=$(SIDECAR_IMAGE) NODE_IMAGE=$(NODE_IMAGE) STATS_SANDBOX_IMAGE=$(STATS_SANDBOX_IMAGE) go test -v -failfast -tags=integration -count=1 -timeout 20m ./e2e/...
 
 ## release-guard — fetch origin's tags, then refuse a release while the tree is dirty or HEAD is off origin/main
 release-guard:

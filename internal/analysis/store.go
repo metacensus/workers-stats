@@ -179,15 +179,21 @@ func unsigned(verb, key string, err error) error {
 // once more.
 func fetch(ctx workflow.Context, sandbox *sandboxv1.Handle, staged []Staged) error {
 	for _, f := range staged {
-		err := fetchOne(ctx, sandbox, f)
-		if refusedURL(err) && workflow.GetVersion(ctx, regrantChange, workflow.DefaultVersion, 1) == 1 {
-			err = fetchOne(ctx, sandbox, f)
-		}
-		if err != nil {
+		if err := fetchRegranted(ctx, sandbox, f); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// fetchRegranted has the sandbox fetch f, granting it a new URL and fetching
+// it once more when the sandbox refuses the first.
+func fetchRegranted(ctx workflow.Context, sandbox *sandboxv1.Handle, f Staged) error {
+	err := fetchOne(ctx, sandbox, f)
+	if refusedURL(err) && workflow.GetVersion(ctx, regrantChange, workflow.DefaultVersion, 1) == 1 {
+		err = fetchOne(ctx, sandbox, f)
+	}
+	return err
 }
 
 // fetchOne grants a read URL to f's object and has the sandbox fetch it.

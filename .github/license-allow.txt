@@ -27,6 +27,7 @@ X11
 ISC
 BSD-2-Clause
 BSD-3-Clause
+MIT-0               # OSI-approved, https://opensource.org/license/mit-0: MIT without its notice condition, so laxer than MIT
 0BSD
 Zlib
 BSL-1.0

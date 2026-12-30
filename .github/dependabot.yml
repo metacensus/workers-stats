@@ -31,7 +31,7 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
   - package-ecosystem: "gomod"
-    directories: ["/", "/tools"]
+    directories: ["/", "/tools", "/tools/proto"]
     schedule:
       interval: "weekly"
     cooldown:

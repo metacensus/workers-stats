@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package stats.v1;
+
+option go_package = "github.com/metacensus/workers-stats/gen/stats/v1;statsv1";
+
+// ProjectCorpus is a research project's tree, staged in the stats store, as
+// a sandbox's Prepare takes it: each repository, the project and its
+// submodule, one git bundle, and each LFS file its own object.
+message ProjectCorpus {
+  // files are every object of the tree. A file whose path ends in .bundle is
+  // a repository's git bundle, cloned into the path without the suffix; any
+  // other is an LFS file, placed over its pointer in the work tree that holds
+  // it.
+  repeated StagedFile files = 1;
+  // phase is the project's phase. Phase 0 holds no data/processed/.
+  uint32 phase = 2;
+}
+
+// StagedFile is one object in the store and the path a sandbox fetches it to.
+message StagedFile {
+  // path is relative to /workspace: segments of letters, digits, '.', '_'
+  // and '-', none of them starting with '.' or '-'.
+  string path = 1;
+  string key = 2;
+  // sha256 is in lowercase hex.
+  string sha256 = 3;
+  uint64 size = 4;
+}

@@ -7,6 +7,7 @@ ARG TARGETOS TARGETARCH
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY cmd cmd
+COPY gen gen
 COPY internal internal
 COPY stats/fixtures/calls.go stats/fixtures/calls.json stats/fixtures/
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
