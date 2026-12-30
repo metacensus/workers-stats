@@ -50,21 +50,20 @@ type analyzer struct {
 }
 
 // Analyzer is the Operant that writes the findings of an analysis of kind
-// in sandbox. Its Charter names the analysis, which Prepare reads.
-func Analyzer(name, sandbox string, kind mcv1.AnalysisSandbox_Kind) operant.Operant[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateRequest] {
+// in sandbox, its model for the job analyze as models says. Its Charter
+// names the analysis, which Prepare reads.
+func Analyzer(name, sandbox string, kind mcv1.AnalysisSandbox_Kind, models Models) operant.Operant[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateRequest] {
 	a := analyzer{name: name, sandbox: sandbox, kind: kind}
 	return operant.Operant[*mcv1.AnalysisGetRequest, *mcv1.AnalysisUpdateRequest]{
 		Name: name,
-		Agent: agent.Def{
-			Provider: "anthropic",
-			Model:    "claude-opus-5-5",
-			Sandbox:  sandbox,
-			Tools:    []agent.Toolset{agent.Command, agent.Filesystem},
+		Agent: models.def(AnalyzeJob, agent.Def{
+			Sandbox: sandbox,
+			Tools:   []agent.Toolset{agent.Command, agent.Filesystem},
 			Prompt: agent.Prompt{
 				Fixed:   prompt,
 				Charter: "Write the findings of analysis {{.AnalysisId}} of topic {{.TopicId}}.",
 			},
-		},
+		}),
 		Prepare: a.prepare,
 		After:   afterOrFault,
 		OneShot: true,

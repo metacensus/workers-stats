@@ -84,6 +84,9 @@ func replayFindings() *mcv1.AnalysisUpdateRequest {
 	}}
 }
 
+// chosenRoute is the one route a chosen history's model config answers.
+var chosenRoute = &agentv1.Route{Provider: "anthropic", Model: "claude-haiku-5-5"}
+
 // TestRecord records the histories testdata/replay lacks, on a dev server that needs the temporal CLI and uv on PATH:
 //
 //	REPLAY_RECORD=1 go test -tags=integration -run Record ./internal/analysis/
@@ -128,6 +131,10 @@ func TestRecord(t *testing.T) {
 		// expired has the store refuse the first fetch, as it refuses a URL
 		// past its expiry.
 		expired bool
+		// chosen has the worker read a model config, which routes every job
+		// to route, or to none where route is nil.
+		chosen bool
+		route  *agentv1.Route
 	}{
 		{workflow: ConversePythonName, name: "about-nothing", text: "Which studies does the pool weigh?"},
 		{workflow: ConversePythonName, name: "about-finding", text: "What does this estimate mean?", about: &mcv1.AnalysisChatMessage_About{AnalysisId: replayFinished, Step: "s2"}},
@@ -149,6 +156,9 @@ func TestRecord(t *testing.T) {
 		{workflow: AnalyzePythonName, name: "completed-rc18", turns: finish(replayFindings())},
 		{workflow: AnswerPythonName, name: "replied-rc18", text: "Which studies does the pool weigh?", turns: finish(reply)},
 		{workflow: PrepareProjectName, name: "prepared", turns: finish(&agentv1.Instructions{Text: "The project is checked out."})},
+		{workflow: AnalyzePythonName, name: "completed-chosen", turns: finish(replayFindings()), chosen: true, route: chosenRoute},
+		{workflow: AnswerPythonName, name: "replied-chosen", text: "Which studies does the pool weigh?", turns: finish(reply), chosen: true, route: chosenRoute},
+		{workflow: AnalyzePythonName, name: "failed-on-no-route", chosen: true},
 	}
 
 	stats, err := filepath.Abs(filepath.Join("..", "..", "stats"))
@@ -179,12 +189,15 @@ func TestRecord(t *testing.T) {
 			box := &record.Box{Dir: t.TempDir(), Stats: stats}
 			record.Serve(t, c, box)
 			w := worker.New(c, "operant", record.Options)
-			Register(w)
+			Register(w, Models{Chosen: tt.chosen})
 			operant.Register(w, PrepareProject())
 			api.register(w)
-			if tt.refused != "" {
+			switch {
+			case tt.refused != "":
 				record.Refuses(w, tt.refused)
-			} else {
+			case tt.chosen:
+				record.Chooses(w, tt.turns, tt.route)
+			default:
 				record.Model(w, tt.turns)
 			}
 			if err := w.Start(); err != nil {
@@ -230,9 +243,13 @@ func TestRecord(t *testing.T) {
 				// Its parent's close cancels the answerer; the next scenario starts one of the same id.
 				_ = c.GetWorkflow(ctx, answerer, "").Get(ctx, nil)
 			case AnalyzePythonName:
-				record.Lease(t, c, run)
+				// A job with no route fails before the run asks for a sandbox.
+				unrouted := tt.chosen && tt.route == nil
+				if !unrouted {
+					record.Lease(t, c, run)
+				}
 				err := run.Get(ctx, nil)
-				failed := tt.rowsErr != nil || tt.refused != ""
+				failed := tt.rowsErr != nil || tt.refused != "" || unrouted
 				if !failed && err != nil {
 					t.Fatalf("want completed, got %v", err)
 				}

@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 	"github.com/metacensus/library-api/go/server/routes"
@@ -314,6 +315,8 @@ func TestAnswerer_Registers(t *testing.T) {
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	operant.Register(env, Answerer())
 	require.Equal(t, analysis.PythonSandbox, Answerer().Agent.Sandbox)
+	require.Equal(t, agent.Job{Type: AnswerJob}, Answerer().Agent.Job)
+	require.Equal(t, []string{analysis.PinnedProvider, analysis.PinnedModel}, []string{Answerer().Agent.Provider, Answerer().Agent.Model}, "a removal names the model the run is pinned to")
 	require.NotContains(t, answerPrompt, "{{")
 }
 

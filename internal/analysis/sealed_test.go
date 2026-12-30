@@ -120,6 +120,22 @@ func TestFailUnsealed(t *testing.T) {
 			wantCategory: "cyber",
 		},
 		{
+			name:     "error - a job the model config routes nowhere posts a fault",
+			err:      temporal.NewNonRetryableApplicationError(`no route for job "analyze" in an allowed, served provider`, agent.NoRouteType, nil),
+			wantType: "AnalysisFailed",
+			wantFail: notTheSpec,
+			wantLog:  `no model for job analyze: no route for job "analyze" in an allowed, served provider`,
+			unread:   true,
+		},
+		{
+			name:     "error - a run that finds no model config posts a fault",
+			err:      temporal.NewNonRetryableApplicationError("the worker reads no model config", agent.NoModelConfigType, nil),
+			wantType: "AnalysisFailed",
+			wantFail: notTheSpec,
+			wantLog:  "no model for job analyze: the worker reads no model config",
+			unread:   true,
+		},
+		{
 			name:     "error - a rejected request fails as it was without reading a marker",
 			err:      temporal.NewNonRetryableApplicationError("model rejected the request", "Rejected", nil),
 			wantType: "Rejected",

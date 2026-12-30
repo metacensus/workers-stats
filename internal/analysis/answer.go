@@ -99,20 +99,19 @@ var answerPrompt = strings.ReplaceAll(answerTemplate, "{{rows}}", rowsInput)
 var answerRunnerPrompt string
 
 // Answerer is the Operant that answers a spec's conversation in sandbox,
-// whose stats-run checks a proposal's plan before it posts.
-func Answerer(name, sandbox string) operant.Operant[*mcv1.AnalysisChatMessageListRequest, *mcv1.AnalysisChatMessageReplyRequest] {
+// whose stats-run checks a proposal's plan before it posts, its model for the
+// job answer-spec as models says.
+func Answerer(name, sandbox string, models Models) operant.Operant[*mcv1.AnalysisChatMessageListRequest, *mcv1.AnalysisChatMessageReplyRequest] {
 	return operant.Operant[*mcv1.AnalysisChatMessageListRequest, *mcv1.AnalysisChatMessageReplyRequest]{
 		Name: name,
-		Agent: agent.Def{
-			Provider: "anthropic",
-			Model:    "claude-opus-5-5",
-			Sandbox:  sandbox,
-			Tools:    []agent.Toolset{agent.Command, agent.Filesystem},
+		Agent: models.def(AnswerSpecJob, agent.Def{
+			Sandbox: sandbox,
+			Tools:   []agent.Toolset{agent.Command, agent.Filesystem},
 			Prompt: agent.Prompt{
 				Fixed:   answerPrompt + "\n" + answerRunnerPrompt,
 				Charter: "Answer the newest member messages in the conversation on analysis spec {{.AnalysisSpecId}} of topic {{.TopicId}}.",
 			},
-		},
+		}),
 		Prepare: prepareAnswer,
 		// A member edits the spec between messages, so a warm wake restages it.
 		PrepareWarm: true,

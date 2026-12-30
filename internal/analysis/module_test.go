@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -22,15 +23,19 @@ func (r *recording) RegisterWorkflowWithOptions(w any, options workflow.Register
 
 // Register panics on a template mistake; the test fails on the panic.
 func TestRegister(t *testing.T) {
-	var s testsuite.WorkflowTestSuite
-	w := &recording{WorkflowRegistry: s.NewTestWorkflowEnvironment()}
+	for _, models := range []Models{{}, {Chosen: true}} {
+		t.Run(fmt.Sprintf("success - chosen=%t", models.Chosen), func(t *testing.T) {
+			var s testsuite.WorkflowTestSuite
+			w := &recording{WorkflowRegistry: s.NewTestWorkflowEnvironment()}
 
-	Register(w)
+			Register(w, models)
 
-	require.ElementsMatch(t, []string{
-		"AnalyzeTopicPython", "AnalyzeTopicR",
-		"AnswerSpecPython", "AnswerSpecR",
-		"ConverseSpecPython", "ConverseSpecR",
-		"stats.v1.ListCalls",
-	}, w.names)
+			require.ElementsMatch(t, []string{
+				"AnalyzeTopicPython", "AnalyzeTopicR",
+				"AnswerSpecPython", "AnswerSpecR",
+				"ConverseSpecPython", "ConverseSpecR",
+				"stats.v1.ListCalls",
+			}, w.names)
+		})
+	}
 }

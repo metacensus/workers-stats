@@ -13,6 +13,7 @@ import (
 
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
+	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
@@ -24,8 +25,8 @@ const spendLimitChange = "spend-limit-fails"
 const analyzerRefusedChange = "analyzer-refused-fails"
 
 // A lease denial ends the Operant before Prepare, which no hook sees.
-func RegisterAnalyzer(w worker.WorkflowRegistry, name, sandbox string, kind mcv1.AnalysisSandbox_Kind) {
-	operant.Register(sealed{w}, Analyzer(name, sandbox, kind))
+func RegisterAnalyzer(w worker.WorkflowRegistry, name, sandbox string, kind mcv1.AnalysisSandbox_Kind, models Models) {
+	operant.Register(sealed{w}, Analyzer(name, sandbox, kind, models))
 }
 
 type sealed struct{ worker.WorkflowRegistry }
@@ -37,7 +38,7 @@ func (s sealed) RegisterWorkflowWithOptions(w any, options workflow.RegisterOpti
 	}
 	s.WorkflowRegistry.RegisterWorkflowWithOptions(func(ctx workflow.Context, charter converter.RawValue, resume *operantv1.Resume, origin *operantv1.Origin) (*operantv1.Result, error) {
 		result, err := run(ctx, charter, resume, origin)
-		return result, failUnsealed(ctx, charter, failSpent(ctx, charter, failRefused(ctx, charter, err)))
+		return result, failUnrouted(ctx, charter, failUnsealed(ctx, charter, failSpent(ctx, charter, failRefused(ctx, charter, err))))
 	}, options)
 }
 
@@ -72,6 +73,23 @@ func failSpent(ctx workflow.Context, raw converter.RawValue, err error) error {
 	workflow.GetLogger(ctx).Error("analysis stopped by the agent's spent budget", "analysisId", charter.GetAnalysisId(), "detail", err.Error())
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
 	return fail(ctx, charter, spentWhy)
+}
+
+// failUnrouted posts a fault when the worker's model config holds no route
+// for the job, or the worker reads none, either of which ends the run before
+// its first lease. No marker gates it: a run meets it only where it chose its
+// model, which no run recorded before it did.
+func failUnrouted(ctx workflow.Context, raw converter.RawValue, err error) error {
+	var app *temporal.ApplicationError
+	if !errors.As(err, &app) || (app.Type() != agent.NoRouteType && app.Type() != agent.NoModelConfigType) {
+		return err
+	}
+	var charter *mcv1.AnalysisGetRequest
+	if converter.GetDefaultDataConverter().FromPayload(raw.Payload(), &charter) != nil {
+		return err
+	}
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: Bounded})
+	return fault(ctx, charter, "no model for job "+AnalyzeJob+": "+app.Message())
 }
 
 func failUnsealed(ctx workflow.Context, raw converter.RawValue, err error) error {
