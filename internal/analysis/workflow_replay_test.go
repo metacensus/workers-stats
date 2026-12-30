@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"go.temporal.io/sdk/client"
@@ -24,6 +25,16 @@ func TestReplay(t *testing.T) {
 	}
 	if len(files) == 0 {
 		t.Fatal("no recorded histories under testdata/replay")
+	}
+	// The histories of a run whose model a config chose, or routed nowhere.
+	for _, chosen := range []string{
+		"testdata/replay/AnalyzeTopicPython/completed-chosen.json",
+		"testdata/replay/AnswerSpecPython/replied-chosen.json",
+		"testdata/replay/AnalyzeTopicPython/failed-on-no-route.json",
+	} {
+		if !slices.Contains(files, chosen) {
+			t.Errorf("%s is not recorded", chosen)
+		}
 	}
 	for _, file := range files {
 		for _, models := range []Models{{}, {Chosen: true}} {
