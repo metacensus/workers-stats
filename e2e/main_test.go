@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sync/atomic"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -29,15 +30,9 @@ func TestMain(m *testing.M) {
 		Operants: func(w worker.WorkflowRegistry) {
 			operant.Register(w, analysis.PrepareProject())
 		},
-		// Grant runs on the operant worker, as the stats worker serves it,
-		// minting URLs to the store at the address pods reach it by. The
-		// harness sets that address and the store's credential before any
-		// worker starts.
+		// Grant runs on the operant worker, as the stats worker serves it.
 		Activities: func(w worker.ActivityRegistry) {
-			sandboxv1.RegisterGrantsActivities(w, &grant.S3{
-				Bucket: "http://" + os.Getenv("SANDBOX_STORE_ADDRESS") + "/" + bucket, Region: "us-east-1",
-				Credentials: credentials(os.Getenv("AWS_ACCESS_KEY_ID"), os.Getenv("AWS_SECRET_ACCESS_KEY")),
-			})
+			sandboxv1.RegisterGrantsActivities(w, podGrants{})
 		},
 		Types: func(context.Context, harness.Env) ([]harness.Type, error) {
 			image := os.Getenv("STATS_SANDBOX_IMAGE")
@@ -47,6 +42,22 @@ func TestMain(m *testing.M) {
 			return []harness.Type{{Name: analysis.PythonSandbox, Image: image, Toolsets: []string{"command"}}}, nil
 		},
 	})
+}
+
+// pods mints URLs to the store at the address pods reach it by, its
+// PodEndpoint, which the harness hands a Scenario; stage sets it before any
+// Operant asks for a grant.
+var pods atomic.Pointer[grant.S3]
+
+// podGrants serves Grant through pods.
+type podGrants struct{}
+
+func (podGrants) Grant(ctx context.Context, in *sandboxv1.GrantInput) (*sandboxv1.GrantResult, error) {
+	g := pods.Load()
+	if g == nil {
+		return nil, errors.New("no test has staged a corpus, so no grant reaches the store")
+	}
+	return g.Grant(ctx, in)
 }
 
 func credentials(id, secret string) aws.CredentialsProvider {

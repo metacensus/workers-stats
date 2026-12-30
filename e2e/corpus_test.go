@@ -79,11 +79,13 @@ func head(dir string) string {
 }
 
 // stage puts the invented project's files in the store under keys of the
-// test's own, and is them as a corpus of phase.
+// test's own, sets pods from the store, and is them as a corpus of phase.
 func stage(t *testing.T, s *harness.Scenario, phase uint32) *statsv1.ProjectCorpus {
 	t.Helper()
 	store := s.ObjectStore()
-	here := &grant.S3{Bucket: store.Endpoint + "/" + bucket, Region: "us-east-1", Credentials: credentials(store.AccessKeyID, store.SecretAccessKey)}
+	creds := credentials(store.AccessKeyID, store.SecretAccessKey)
+	pods.Store(&grant.S3{Bucket: store.PodEndpoint + "/" + bucket, Region: "us-east-1", Credentials: creds})
+	here := &grant.S3{Bucket: store.Endpoint + "/" + bucket, Region: "us-east-1", Credentials: creds}
 	key := func(path string) string { return "corpus/" + strings.ReplaceAll(t.Name(), "/", "-") + "/" + path }
 	files := project.Files(t)
 	for path, data := range files {
