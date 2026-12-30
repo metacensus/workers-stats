@@ -335,8 +335,8 @@ github.com/mattn/go-runewidth v0.0.24 h1:cpokDiIn0MGnhdHwuWnJBITySJ20QyNGnY2kR/a
 github.com/mattn/go-runewidth v0.0.24/go.mod h1:XBkDxAl56ILZc9knddidhrOlY5R/pDhgLpndooCuJAs=
 github.com/mattn/go-sqlite3 v1.14.22 h1:2gZY6PC6kBnID23Tichd1K+Z0oS6nE/XwU+Vz/5o4kU=
 github.com/mattn/go-sqlite3 v1.14.22/go.mod h1:Uh1q+B4BYcTPb+yiD3kU8Ct7aC0hY9fxUwlHK0RXw+Y=
-github.com/metacensus/library-agents v0.3.0-rc.18 h1:5mrJPoZwtivWumV4N+YTIuPoiQDEyTCher70cLM7uUo=
-github.com/metacensus/library-agents v0.3.0-rc.18/go.mod h1:WSZFrC3lmAswywe/8+BWiTZX0xMBce5jj8uojwRcsJg=
+github.com/metacensus/library-agents v0.3.0-rc.19 h1:uOXb8fDLWfbCv69NBBnLzScduWNhDVSOKTxD1T5afIc=
+github.com/metacensus/library-agents v0.3.0-rc.19/go.mod h1:WSZFrC3lmAswywe/8+BWiTZX0xMBce5jj8uojwRcsJg=
 github.com/metacensus/library-api v0.81.0 h1:AvwOMKKa1wq+HyfzHpRwXNGxN/Dj3uNU1dtbhwy8trc=
 github.com/metacensus/library-api v0.81.0/go.mod h1:aj6hPddixAEVyDHsd49fM/lzEXZiT1XTnXrxXUZQABw=
 github.com/metacensus/library-temporal-kube v0.1.0 h1:b/a79oSy6qJy6CINr6l3my9WWecA8bw9cfuGxeeigD8=
