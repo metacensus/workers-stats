@@ -39,7 +39,21 @@ The agent's model is Anthropic's, as `MODEL_PROVIDERS=anthropic` with its key in
 
 A `TRANSCRIPT_REGION` left unset needs `s3:GetBucketLocation` unless the endpoint names the region.
 
-The workers run on library-agents v0.3.0-rc.19. Each agent definition pins provider `anthropic` and model `claude-opus-5-5` and names no job, so the workers read no `MODEL_CONFIG`, and none sets `Close` or `Idle`. Once any of their Operants has started on rc.19, the operant and run-chat workers roll back no further than v0.3.0-rc.13, the first release carrying `deliver-v1`, which every run on rc.19 records beside rc.12's `ledger-v1` and an older worker does not replay, as [the library's operant spec](https://github.com/metacensus/library-agents/blob/v0.3.0-rc.19/spec/operant/v1/operant.md#conventions) holds; once any of their Operants has received a `Close` or been revived, as `operant close` and `operant revive` do, no further than v0.3.0-rc.14, the first carrying `close-v1`, `closing-v1` and `revive-v1`.
+The workers run on library-agents v0.3.0-rc.19. Each agent definition names its job: `analyze` for `AnalyzeTopicPython` and `AnalyzeTopicR`, `answer-spec` for `AnswerSpecPython` and `AnswerSpecR`, and `answer-run` for `AnswerRun`. The operant worker reads `MODEL_CONFIG` once, at its start: unset, it pins its definitions to provider `anthropic` and model `claude-opus-5-5`; set, it pins none, and the config [the library](https://github.com/metacensus/library-agents/blob/v0.3.0-rc.19/README.md#the-file-model-config) reads chooses each run's model for its job, once, at the run's start, and records the choice, so a run replays as it was recorded whichever a worker decided. `MODEL_CONFIG=file` reads the YAML `MODEL_CONFIG_FILE` names, each job's routes on providers `MODEL_PROVIDERS` lists:
+
+```yaml
+jobs:
+  analyze:
+    flex: pinned
+    order:
+      - {provider: anthropic, model: claude-haiku-5-5}
+  answer-spec:
+    flex: pinned
+    order:
+      - {provider: anthropic, model: claude-haiku-5-5}
+```
+
+A job the config routes nowhere fails its run before it asks for a sandbox: the Analysis posts `Failed` as a fault no change to the spec fixes, and a spec's session notes its answerer's end. `AnswerRun` stays pinned whatever the run-chat worker's config, since each removal it proposes names its model as producer and no hook reads the model a config chose. No definition sets `Close` or `Idle`. Once a config has chosen any run's model, the operant worker rolls back no further than v0.3.0-rc.18, the first release carrying `model-choice-v1`, whose `State.model_choice` an older worker does not decode. Once any of their Operants has started on rc.19, the operant and run-chat workers roll back no further than v0.3.0-rc.13, the first release carrying `deliver-v1`, which every run on rc.19 records beside rc.12's `ledger-v1` and an older worker does not replay, as [the library's operant spec](https://github.com/metacensus/library-agents/blob/v0.3.0-rc.19/spec/operant/v1/operant.md#conventions) holds; once any of their Operants has received a `Close` or been revived, as `operant close` and `operant revive` do, no further than v0.3.0-rc.14, the first carrying `close-v1`, `closing-v1` and `revive-v1`.
 
 [`PrepareCorpus`](internal/analysis/corpus.go) prepares a sandbox from a research project: its input a `stats.v1.ProjectCorpus` ([`corpus.proto`](proto/stats/v1/corpus.proto)), each repository, the project and its submodule, one git bundle in the store, and each LFS file its own object. It has the sandbox fetch every object the phase holds at once, each by a short-lived URL, so only the URL, path, digest and size reach history; clones each bundle into its work tree under `/workspace`, the outer first; and places each LFS file over its pointer. A phase 0 sandbox holds no `data/processed/`. No workflow the workers register calls it yet: `PrepareProject`, an Operant whose Prepare it is, is registered only by the replay test and `make test-integration`.
 

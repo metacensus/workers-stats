@@ -19,22 +19,23 @@ import (
 
 // Module serves the Operant's activities against METACENSUS_API_URL, with
 // the bearer token in METACENSUS_API_TOKEN_FILE, and sandbox.v1.Grant beside
-// them, staging files in the store GrantsFromEnv names.
+// them, staging files in the store GrantsFromEnv names, and provides the
+// definitions' Models from MODEL_CONFIG.
 var Module = fx.Module("analysis",
-	fx.Provide(ClientFromEnv, GrantsFromEnv, func(c *api.Client) Rows { return ResultRows{API: c} }),
+	fx.Provide(ClientFromEnv, GrantsFromEnv, ModelsFromEnv, func(c *api.Client) Rows { return ResultRows{API: c} }),
 	fx.Invoke(func(w worker.ActivityRegistry, c *api.Client, r Rows, g *grant.S3) {
 		sandboxv1.RegisterGrantsActivities(w, g)
 		(&Activities{API: c, Rows: r, Store: &Store{Grants: g}}).Register(w)
 	}),
 )
 
-// Register registers every workflow the operant worker serves, as the worker
-// and the replay test both register them.
-func Register(w worker.WorkflowRegistry) {
-	RegisterAnalyzer(w, AnalyzePythonName, PythonSandbox, mcv1.AnalysisSandbox_StatsPython)
-	RegisterAnalyzer(w, AnalyzeRName, RSandbox, mcv1.AnalysisSandbox_StatsR)
-	operant.Register(w, Answerer(AnswerPythonName, PythonSandbox))
-	operant.Register(w, Answerer(AnswerRName, RSandbox))
+// Register registers every workflow the operant worker serves, their models
+// as models says, as the worker and the replay test both register them.
+func Register(w worker.WorkflowRegistry, models Models) {
+	RegisterAnalyzer(w, AnalyzePythonName, PythonSandbox, mcv1.AnalysisSandbox_StatsPython, models)
+	RegisterAnalyzer(w, AnalyzeRName, RSandbox, mcv1.AnalysisSandbox_StatsR, models)
+	operant.Register(w, Answerer(AnswerPythonName, PythonSandbox, models))
+	operant.Register(w, Answerer(AnswerRName, RSandbox, models))
 	Conversation{Name: ConversePythonName, Answerer: AnswerPythonName}.Register(w)
 	Conversation{Name: ConverseRName, Answerer: AnswerRName}.Register(w)
 	w.RegisterWorkflowWithOptions(ListCalls, workflow.RegisterOptions{Name: ListCallsName})

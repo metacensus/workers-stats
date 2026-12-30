@@ -35,7 +35,7 @@ func TestReplay(t *testing.T) {
 				t.Fatal(err)
 			}
 			replayer := worker.NewWorkflowReplayer()
-			analysis.Register(replayer)
+			analysis.Register(replayer, analysis.Models{})
 			Register(replayer)
 			if err := replayer.ReplayWorkflowHistoryWithOptions(nil, history, worker.ReplayWorkflowHistoryOptions{
 				OriginalExecution: workflow.Execution{ID: record.ID},

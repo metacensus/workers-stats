@@ -54,10 +54,15 @@ const (
 	resultsBudget = 384 << 10
 )
 
-// The agent's model, which a removal it proposes names as its producer.
+// AnswerJob is the job the run-chat agent's definition names.
+const AnswerJob = "answer-run"
+
+// The agent's model, which a removal it proposes names as its producer. A
+// hook cannot read the model a config chose for the run, so the definition
+// stays pinned to it whatever the worker's model config.
 const (
-	provider = "anthropic"
-	model    = "claude-opus-5-5"
+	provider = analysis.PinnedProvider
+	model    = analysis.PinnedModel
 )
 
 // replyInvalid is the codes of ReplyRunChatMessage's refusals of the reply
@@ -75,6 +80,7 @@ func Answerer() operant.Operant[*mcv1.RunChatMessageListRequest, *mcv1.RunChatMe
 		Agent: agent.Def{
 			Provider: provider,
 			Model:    model,
+			Job:      agent.Job{Type: AnswerJob},
 			Sandbox:  analysis.PythonSandbox,
 			Tools:    []agent.Toolset{agent.Command, agent.Filesystem},
 			Prompt: agent.Prompt{

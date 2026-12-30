@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,7 +15,8 @@ import (
 	"github.com/metacensus/workers-stats/internal/record"
 )
 
-// Histories come from TestRecord, each replayed as the id it was recorded under.
+// Histories come from TestRecord, each replayed as the id it was recorded
+// under, by a worker that reads no model config and by one that reads one.
 func TestReplay(t *testing.T) {
 	files, err := filepath.Glob("testdata/replay/*/*.json")
 	if err != nil {
@@ -24,23 +26,25 @@ func TestReplay(t *testing.T) {
 		t.Fatal("no recorded histories under testdata/replay")
 	}
 	for _, file := range files {
-		t.Run(file, func(t *testing.T) {
-			data, err := os.ReadFile(file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			history, err := client.HistoryFromJSON(bytes.NewReader(data), client.HistoryJSONOptions{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			replayer := worker.NewWorkflowReplayer()
-			Register(replayer)
-			operant.Register(replayer, PrepareProject())
-			if err := replayer.ReplayWorkflowHistoryWithOptions(nil, history, worker.ReplayWorkflowHistoryOptions{
-				OriginalExecution: workflow.Execution{ID: record.ID},
-			}); err != nil {
-				t.Fatal(err)
-			}
-		})
+		for _, models := range []Models{{}, {Chosen: true}} {
+			t.Run(fmt.Sprintf("%s/chosen=%t", file, models.Chosen), func(t *testing.T) {
+				data, err := os.ReadFile(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				history, err := client.HistoryFromJSON(bytes.NewReader(data), client.HistoryJSONOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				replayer := worker.NewWorkflowReplayer()
+				Register(replayer, models)
+				operant.Register(replayer, PrepareProject())
+				if err := replayer.ReplayWorkflowHistoryWithOptions(nil, history, worker.ReplayWorkflowHistoryOptions{
+					OriginalExecution: workflow.Execution{ID: record.ID},
+				}); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
 	}
 }

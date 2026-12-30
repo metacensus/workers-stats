@@ -555,8 +555,8 @@ func TestAnswerPrompt_NamesTheStagedRows(t *testing.T) {
 }
 
 func TestAnswerer_EachSandboxIsToldOfStatsRun(t *testing.T) {
-	require.Contains(t, Answerer(AnswerPythonName, PythonSandbox).Agent.Prompt.Fixed, "stats-run --calls")
-	require.Contains(t, Answerer(AnswerRName, RSandbox).Agent.Prompt.Fixed, "stats-run --calls")
+	require.Contains(t, Answerer(AnswerPythonName, PythonSandbox, Models{}).Agent.Prompt.Fixed, "stats-run --calls")
+	require.Contains(t, Answerer(AnswerRName, RSandbox, Models{}).Agent.Prompt.Fixed, "stats-run --calls")
 }
 
 func TestAfterAnswer_About(t *testing.T) {

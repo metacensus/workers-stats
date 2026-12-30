@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -91,6 +92,13 @@ func Model(w worker.Worker, turns []*agentv1.CallModelOutput) {
 	agent.RegisterActivities(w, pinned{script(turns)}, transcript.New(transcript.NewMemory()))
 }
 
+// Chooses registers CallModel as Model does, and ChooseModel as a worker
+// whose model config routes every job to route alone, or, with route nil,
+// holds no route for any.
+func Chooses(w worker.Worker, turns []*agentv1.CallModelOutput, route *agentv1.Route) {
+	agent.RegisterActivities(w, chooser{script(turns), route}, transcript.New(transcript.NewMemory()))
+}
+
 // Refuses registers CallModel as Model does, every call refused as the
 // library's Anthropic provider refuses one, under category.
 func Refuses(w worker.Worker, category string) {
@@ -98,7 +106,7 @@ func Refuses(w worker.Worker, category string) {
 }
 
 // pinned serves a model call and refuses ChooseModel as a worker that reads
-// no model config does: every definition here pins its provider and model.
+// no model config does, where every definition pins its provider and model.
 type pinned struct{ caller }
 
 type caller interface {
@@ -107,6 +115,20 @@ type caller interface {
 
 func (pinned) ChooseModel(context.Context, *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error) {
 	return nil, temporal.NewNonRetryableApplicationError("the worker reads no model config", agent.NoModelConfigType, nil)
+}
+
+// chooser serves a model call and answers ChooseModel with its route, as a
+// config named scripted at revision 1.
+type chooser struct {
+	caller
+	route *agentv1.Route
+}
+
+func (c chooser) ChooseModel(_ context.Context, in *agentv1.ChooseModelInput) (*agentv1.ModelChoice, error) {
+	if c.route == nil {
+		return nil, temporal.NewNonRetryableApplicationError("no route for job "+strconv.Quote(in.GetJob())+" in an allowed, served provider", agent.NoRouteType, nil)
+	}
+	return &agentv1.ModelChoice{Job: in.GetJob(), Flex: agentv1.Flex_FLEX_PINNED, Config: "scripted", Revision: "1", Order: []*agentv1.Route{c.route}}, nil
 }
 
 type refusal string
