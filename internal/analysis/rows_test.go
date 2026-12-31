@@ -359,14 +359,13 @@ func TestResultRows_Rows(t *testing.T) {
 			error: "the exposed arm of paper-a, row a-exp, is not kept: the outcome on \"outcome\" reads a parent key the results of the selection's schema version hold more than once. Choose another row for the study, or change the selection",
 		},
 		{
-			name: "error - two arms under different parents",
+			name: "success - two arms under different parents yield the study's row",
 			results: func(r map[string][]*mcv1.Result) {
 				aExp(r).ParentKey, aCmp(r).ParentKey = "a-g1", "a-g2"
 				r["paper-a"][0].Rows = append(r["paper-a"][0].Rows,
 					&mcv1.ResultRow{Entity: "group", Key: "a-g1", ParentKey: "a-study"}, &mcv1.ResultRow{Entity: "group", Key: "a-g2", ParentKey: "a-study"})
 			},
-			kind:  "RowsNotStudies",
-			error: "the arms of paper-a, rows a-exp and a-cmp, have different parents. Choose two rows under one parent for the study",
+			want: want,
 		},
 		{
 			name:    "error - another outcome, on the parent",

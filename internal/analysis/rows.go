@@ -116,15 +116,11 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 		}
 		row := Row{RowID: s.GetExposedRowId(), PaperID: s.GetPaperId()}
 		var err error
-		var exp, cmp *mcv1.ResultRow
-		if exp, row.TreatmentEvents, row.TreatmentTotal, err = arm(sel, frame, byKey, mcanalysis.Exposed, s.GetExposedRowId(), s.GetPaperId()); err != nil {
+		if row.TreatmentEvents, row.TreatmentTotal, err = arm(sel, frame, byKey, mcanalysis.Exposed, s.GetExposedRowId(), s.GetPaperId()); err != nil {
 			return nil, err
 		}
-		if cmp, row.ControlEvents, row.ControlTotal, err = arm(sel, frame, byKey, mcanalysis.Comparator, s.GetComparatorRowId(), s.GetPaperId()); err != nil {
+		if row.ControlEvents, row.ControlTotal, err = arm(sel, frame, byKey, mcanalysis.Comparator, s.GetComparatorRowId(), s.GetPaperId()); err != nil {
 			return nil, err
-		}
-		if exp.GetParentKey() != cmp.GetParentKey() {
-			return nil, notStudies("the arms of %s, rows %s and %s, have different parents. Choose two rows under one parent for the study", s.GetPaperId(), exp.GetKey(), cmp.GetKey())
 		}
 		rows = append(rows, row)
 	}
@@ -134,23 +130,23 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 // arms is the name a refusal gives each arm.
 var arms = map[mcanalysis.Role]string{mcanalysis.Exposed: "exposed", mcanalysis.Comparator: "comparator"}
 
-func arm(sel *mcv1.AnalysisSelection, frame *mcv1.RunFrame, byKey mcanalysis.Rows, role mcanalysis.Role, key, paper string) (found *mcv1.ResultRow, events, total uint64, err error) {
+func arm(sel *mcv1.AnalysisSelection, frame *mcv1.RunFrame, byKey mcanalysis.Rows, role mcanalysis.Role, key, paper string) (events, total uint64, err error) {
 	if why := mcanalysis.Refusal(sel, byKey, key, role); why != "" {
-		return nil, 0, 0, notStudies("the %s arm of %s, row %s, is not kept: %s. Choose another row for the study, or change the selection", arms[role], paper, key, why)
+		return 0, 0, notStudies("the %s arm of %s, row %s, is not kept: %s. Choose another row for the study, or change the selection", arms[role], paper, key, why)
 	}
 	rows := byKey[key]
 	counts := sel.GetCounts()
 	entity := rows[0].GetEntity()
 	if events, err = integer(rows[0], counts.GetEvents(), paper, !sel.GetIncludeDerived() && mcanalysis.Derived(frame, entity, counts.GetEvents())); err != nil {
-		return nil, 0, 0, err
+		return 0, 0, err
 	}
 	if total, err = integer(rows[0], counts.GetTotal(), paper, !sel.GetIncludeDerived() && mcanalysis.Derived(frame, entity, counts.GetTotal())); err != nil {
-		return nil, 0, 0, err
+		return 0, 0, err
 	}
 	if total == 0 || events > total {
-		return nil, 0, 0, notStudies("row %s of %s: %s is not positive and at least %s. Choose other fields, or leave the study out", key, paper, counts.GetTotal(), counts.GetEvents())
+		return 0, 0, notStudies("row %s of %s: %s is not positive and at least %s. Choose other fields, or leave the study out", key, paper, counts.GetTotal(), counts.GetEvents())
 	}
-	return rows[0], events, total, nil
+	return events, total, nil
 }
 
 func frameAt(run *mcv1.Run, version string) *mcv1.RunFrame {
