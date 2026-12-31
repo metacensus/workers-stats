@@ -6,7 +6,7 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.51.2
 	github.com/aws/aws-sdk-go-v2/config v1.34.3
 	github.com/metacensus/library-agents v0.3.0-rc.19
-	github.com/metacensus/library-api v0.81.0
+	github.com/metacensus/library-api v0.83.0
 	github.com/stretchr/testify v1.12.1
 	go.temporal.io/api v1.64.6
 	go.temporal.io/sdk v1.53.0

@@ -337,8 +337,8 @@ github.com/mattn/go-sqlite3 v1.14.22 h1:2gZY6PC6kBnID23Tichd1K+Z0oS6nE/XwU+Vz/5o
 github.com/mattn/go-sqlite3 v1.14.22/go.mod h1:Uh1q+B4BYcTPb+yiD3kU8Ct7aC0hY9fxUwlHK0RXw+Y=
 github.com/metacensus/library-agents v0.3.0-rc.19 h1:uOXb8fDLWfbCv69NBBnLzScduWNhDVSOKTxD1T5afIc=
 github.com/metacensus/library-agents v0.3.0-rc.19/go.mod h1:WSZFrC3lmAswywe/8+BWiTZX0xMBce5jj8uojwRcsJg=
-github.com/metacensus/library-api v0.81.0 h1:AvwOMKKa1wq+HyfzHpRwXNGxN/Dj3uNU1dtbhwy8trc=
-github.com/metacensus/library-api v0.81.0/go.mod h1:aj6hPddixAEVyDHsd49fM/lzEXZiT1XTnXrxXUZQABw=
+github.com/metacensus/library-api v0.83.0 h1:CejmQ2LfZYiegzZHh6Ra+U2tSrdbvgtUIQ1TFMzy0hI=
+github.com/metacensus/library-api v0.83.0/go.mod h1:aj6hPddixAEVyDHsd49fM/lzEXZiT1XTnXrxXUZQABw=
 github.com/metacensus/library-temporal-kube v0.1.0 h1:b/a79oSy6qJy6CINr6l3my9WWecA8bw9cfuGxeeigD8=
 github.com/metacensus/library-temporal-kube v0.1.0/go.mod h1:sZLbFCzvvpRs7u8RiFruM5vxlEyEvVKU/8yAQEq6Z9Y=
 github.com/microcosm-cc/bluemonday v1.0.26 h1:xbqSvqzQMeEHCqMi64VAs4d8uy6Mequs3rQ0k/Khz58=
