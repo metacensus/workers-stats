@@ -39,7 +39,8 @@ func (s *Stager) git(ctx context.Context, dir string, args ...string) ([]byte, e
 
 // gitConfigEnv is the credential as an Authorization header git sends to
 // the origin of the project's own repository, and to no other host: a
-// submodule's URL is the repository's content, and is read without it.
+// submodule's URL is the repository's content, so one on another host is
+// read without it.
 func (s *Stager) gitConfigEnv() []string {
 	if s.Token == "" || s.origin == "" {
 		return nil

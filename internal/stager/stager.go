@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"slices"
@@ -72,8 +73,6 @@ type Stager struct {
 
 	// origin is the project's own, the only one the credential goes to.
 	origin string
-
-	origins []string
 }
 
 // Stage reads the project and stages it: every repository as a bundle, the
@@ -118,6 +117,12 @@ func (s *Stager) check() error {
 	}
 	if err := analysis.CheckCorpusPath(s.Name); err != nil {
 		return fmt.Errorf("the project name: %w", err)
+	}
+	if s.Origin != "" {
+		u, err := url.Parse(s.Origin)
+		if err != nil || u.Host == "" || u.Path != "" || (u.Scheme != "https" && !(s.Insecure && u.Scheme == "http")) {
+			return fmt.Errorf("the credential origin %q is not an https scheme and host", s.Origin)
+		}
 	}
 	if err := analysis.CheckCorpusPath(s.Prefix); err != nil {
 		return fmt.Errorf("the store prefix: %w", err)

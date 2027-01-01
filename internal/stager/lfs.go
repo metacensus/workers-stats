@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -141,7 +142,11 @@ func (s *Stager) lfsFetch(ctx context.Context, endpoint string, p pointer) ([]by
 	r, err := lfsClient.Do(get)
 	if err != nil {
 		// The URL may hold a signature: the error names the object alone.
-		return nil, fmt.Errorf("the LFS download of %s failed", p.oid)
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return nil, fmt.Errorf("the LFS download of %s failed: %w", p.oid, err)
 	}
 	defer func() { _ = r.Body.Close() }()
 	if r.StatusCode/100 != 2 {
