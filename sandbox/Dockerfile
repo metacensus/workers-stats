@@ -2,7 +2,7 @@
 # runs as uid 65532 on a read-only root with /tmp and /workspace mounted, so
 # HOME and the caches are under /tmp. Each holds git, which checks a research
 # project's work trees out of its bundles.
-ARG BASE=docker.io/metacensus/sandbox-base:v0.3.0-rc.11@sha256:d1cb2686fed7439f865884818edd498f0ead7ab34251b99c6f285aac066978fc
+ARG BASE=docker.io/metacensus/sandbox-base:v0.3.0-rc.21@sha256:39117fc8e5e907e3287632915d934f2aea81bca8f4ee72f6c91ca0620b8d2dc3
 
 # CPython and the stats stack are built into /opt, then copied whole, so the
 # image holds no compiler, uv or package cache.

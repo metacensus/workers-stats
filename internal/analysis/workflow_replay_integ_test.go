@@ -22,6 +22,7 @@ import (
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
+	"github.com/metacensus/library-agents/lib/workers/config"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 	"github.com/metacensus/workers-stats/internal/api"
 	"github.com/metacensus/workers-stats/internal/project"
@@ -155,6 +156,8 @@ func TestRecord(t *testing.T) {
 		{workflow: AnalyzePythonName, name: "completed-after-feedback-by-deposit", turns: slices.Concat(finish(unvalued), finish(replayFindings()))},
 		{workflow: AnalyzePythonName, name: "completed-rc18", turns: finish(replayFindings())},
 		{workflow: AnswerPythonName, name: "replied-rc18", text: "Which studies does the pool weigh?", turns: finish(reply)},
+		{workflow: AnalyzePythonName, name: "completed-rc21", turns: finish(replayFindings())},
+		{workflow: AnswerPythonName, name: "replied-rc21", text: "Which studies does the pool weigh?", turns: finish(reply)},
 		{workflow: PrepareProjectName, name: "prepared", turns: finish(&agentv1.Instructions{Text: "The project is checked out."})},
 		{workflow: AnalyzePythonName, name: "completed-chosen", turns: finish(replayFindings()), chosen: true, route: chosenRoute},
 		{workflow: AnswerPythonName, name: "replied-chosen", text: "Which studies does the pool weigh?", turns: finish(reply), chosen: true, route: chosenRoute},
@@ -189,8 +192,8 @@ func TestRecord(t *testing.T) {
 			box := &record.Box{Dir: t.TempDir(), Stats: stats}
 			record.Serve(t, c, box)
 			w := worker.New(c, "operant", record.Options)
-			Register(w, Models{Chosen: tt.chosen})
-			operant.Register(w, PrepareProject())
+			Register(w, &config.Config{}, Models{Chosen: tt.chosen})
+			operant.Register(w, &config.Config{}, PrepareProject())
 			api.register(w)
 			switch {
 			case tt.refused != "":

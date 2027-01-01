@@ -12,6 +12,7 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/grant"
+	"github.com/metacensus/library-agents/lib/workers/config"
 	"github.com/metacensus/library-api/go/kit"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 	"github.com/metacensus/workers-stats/internal/api"
@@ -31,11 +32,11 @@ var Module = fx.Module("analysis",
 
 // Register registers every workflow the operant worker serves, their models
 // as models says, as the worker and the replay test both register them.
-func Register(w worker.WorkflowRegistry, models Models) {
-	RegisterAnalyzer(w, AnalyzePythonName, PythonSandbox, mcv1.AnalysisSandbox_StatsPython, models)
-	RegisterAnalyzer(w, AnalyzeRName, RSandbox, mcv1.AnalysisSandbox_StatsR, models)
-	operant.Register(w, Answerer(AnswerPythonName, PythonSandbox, models))
-	operant.Register(w, Answerer(AnswerRName, RSandbox, models))
+func Register(w worker.WorkflowRegistry, cfg *config.Config, models Models) {
+	RegisterAnalyzer(w, cfg, AnalyzePythonName, PythonSandbox, mcv1.AnalysisSandbox_StatsPython, models)
+	RegisterAnalyzer(w, cfg, AnalyzeRName, RSandbox, mcv1.AnalysisSandbox_StatsR, models)
+	operant.Register(w, cfg, Answerer(AnswerPythonName, PythonSandbox, models))
+	operant.Register(w, cfg, Answerer(AnswerRName, RSandbox, models))
 	Conversation{Name: ConversePythonName, Answerer: AnswerPythonName}.Register(w)
 	Conversation{Name: ConverseRName, Answerer: AnswerRName}.Register(w)
 	w.RegisterWorkflowWithOptions(ListCalls, workflow.RegisterOptions{Name: ListCallsName})

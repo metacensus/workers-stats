@@ -21,6 +21,7 @@ import (
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
 	operantv1 "github.com/metacensus/library-agents/gen/operant/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
+	"github.com/metacensus/library-agents/lib/workers/config"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 	"github.com/metacensus/workers-stats/internal/analysis"
 	"github.com/metacensus/workers-stats/internal/record"
@@ -94,6 +95,11 @@ func TestRecord(t *testing.T) {
 			workflow: AnswerName, name: "refused-fed-back-rc18", turns: finish(reply, reply),
 			refuse: temporal.NewNonRetryableApplicationError("422 invalid_content: a cell the run does not hold", "invalid_content", nil),
 		},
+		{
+			workflow: AnswerName, name: "refused-fed-back-rc21", turns: finish(reply, reply),
+			refuse: temporal.NewNonRetryableApplicationError("422 invalid_content: a cell the run does not hold", "invalid_content", nil),
+		},
+		{workflow: AnswerName, name: "replied-rc21", turns: finish(reply)},
 	}
 
 	c := record.Start(t)
@@ -113,7 +119,7 @@ func TestRecord(t *testing.T) {
 			}}}
 			record.Serve(t, c, &record.Box{Dir: t.TempDir()})
 			w := worker.New(c, "run-chat", record.Options)
-			Register(w)
+			Register(w, &config.Config{})
 			api.register(w)
 			record.Model(w, tt.turns)
 			if err := w.Start(); err != nil {

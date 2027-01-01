@@ -15,6 +15,7 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
+	"github.com/metacensus/library-agents/lib/workers/config"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 )
 
@@ -25,8 +26,8 @@ const spendLimitChange = "spend-limit-fails"
 const analyzerRefusedChange = "analyzer-refused-fails"
 
 // A lease denial ends the Operant before Prepare, which no hook sees.
-func RegisterAnalyzer(w worker.WorkflowRegistry, name, sandbox string, kind mcv1.AnalysisSandbox_Kind, models Models) {
-	operant.Register(sealed{w}, Analyzer(name, sandbox, kind, models))
+func RegisterAnalyzer(w worker.WorkflowRegistry, cfg *config.Config, name, sandbox string, kind mcv1.AnalysisSandbox_Kind, models Models) {
+	operant.Register(sealed{w}, cfg, Analyzer(name, sandbox, kind, models))
 }
 
 type sealed struct{ worker.WorkflowRegistry }

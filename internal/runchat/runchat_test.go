@@ -7,6 +7,8 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
+
+	"github.com/metacensus/library-agents/lib/workers/config"
 )
 
 // recording registers each workflow and keeps its name.
@@ -25,7 +27,7 @@ func TestRegister(t *testing.T) {
 	var s testsuite.WorkflowTestSuite
 	w := &recording{WorkflowRegistry: s.NewTestWorkflowEnvironment()}
 
-	Register(w)
+	Register(w, &config.Config{})
 
 	require.ElementsMatch(t, []string{ConverseName, AnswerName}, w.names)
 }

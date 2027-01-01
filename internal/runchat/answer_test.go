@@ -17,6 +17,7 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	agent "github.com/metacensus/library-agents/lib/agent/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
+	"github.com/metacensus/library-agents/lib/workers/config"
 	mcv1 "github.com/metacensus/library-api/go/metacensus/v1"
 	"github.com/metacensus/library-api/go/server/routes"
 	"github.com/metacensus/workers-stats/internal/analysis"
@@ -313,7 +314,7 @@ func TestAfter(t *testing.T) {
 
 func TestAnswerer_Registers(t *testing.T) {
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	operant.Register(env, Answerer())
+	operant.Register(env, &config.Config{}, Answerer())
 	require.Equal(t, analysis.PythonSandbox, Answerer().Agent.Sandbox)
 	require.Equal(t, agent.Job{Type: AnswerJob}, Answerer().Agent.Job)
 	require.Equal(t, []string{analysis.PinnedProvider, analysis.PinnedModel}, []string{Answerer().Agent.Provider, Answerer().Agent.Model}, "a removal names the model the run is pinned to")
