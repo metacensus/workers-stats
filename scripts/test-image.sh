@@ -23,7 +23,8 @@ python|r)
   # git checks a project's work trees out of their bundles.
   run 'command -v git' ;;
 operant)
-  run '! command -v git' ;;
+  # git is the stager's, which clones a project and bundles it.
+  run 'command -v git && command -v /bin/stager' ;;
 esac
 
 # A network call that succeeds is the failure.
@@ -86,7 +87,13 @@ operant)
       exit 1
     fi
     echo "$out" | grep -q TEMPORAL_TASK_QUEUE
-  done ;;
+  done
+  # The stager needs its store and a project before it reads anything.
+  if out=$(docker run --rm --network none --read-only --entrypoint /bin/stager "$image" 2>&1); then
+    echo "$image /bin/stager started without its configuration" >&2
+    exit 1
+  fi
+  echo "$out" | grep -q STATS_STORE_BUCKET ;;
 *)
   echo "unknown kind $kind" >&2
   exit 2 ;;
