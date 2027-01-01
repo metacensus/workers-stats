@@ -12,6 +12,7 @@ Work lands through a branch and a pull request, with CI green before it merges. 
 - `sandbox/python/build-constraints.txt` pins by hash the tools that build statsmodels' and matplotlib's sdists and the stats package.
 - `cmd/workers/operant` is the operant worker, `internal/analysis` its workflows; `cmd/workers/run-chat` is the run-chat worker, `internal/runchat` its workflows. Their Dockerfile, under `cmd/workers/operant`, builds both into one image.
 - `internal/record` is what each package's `TestRecord` shares.
+- `cmd/stager` stages a research project in the stats store as the `ProjectCorpus` that `PrepareCorpus` reads; `internal/stager` is its code.
 - `internal/project` is the invented research project the corpus tests stage.
 - `proto/` is the workers' own messages, `gen/` the Go `make proto` generates from them.
 - `e2e/` runs `PrepareProject` through library-agents' e2e harness, as `make test-integration`.
