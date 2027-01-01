@@ -218,6 +218,8 @@ func TestStage_RefusesAPrefixOrNameOutsideTheStore(t *testing.T) {
 		"empty":    func(s *Stager) { s.Prefix = "" },
 		"absolute": func(s *Stager) { s.Prefix = "/stats" },
 		"name":     func(s *Stager) { s.Name = "../demo" },
+		"origin":   func(s *Stager) { s.Origin = "https://u:tok@example.com" },
+		"path":     func(s *Stager) { s.Origin = "https://example.com/x" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newStager(t, demo, grants, project.NewLFSServer(t, ""))

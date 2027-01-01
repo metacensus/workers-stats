@@ -108,8 +108,9 @@ func (s *Stager) Stage(ctx context.Context) (corpus *statsv1.ProjectCorpus, err 
 	return corpus, nil
 }
 
-// check refuses a stager that cannot be told apart from a misuse: a project
-// name or prefix that is not plain corpus segments, which also keeps every
+// check refuses a stager that cannot be told apart from a misuse: a
+// credential origin that is not scheme://host, a project name or prefix that
+// is not plain corpus segments, which also keeps every
 // key under the prefix.
 func (s *Stager) check() error {
 	if s.URL == "" || s.Grants == nil {
@@ -120,8 +121,8 @@ func (s *Stager) check() error {
 	}
 	if s.Origin != "" {
 		u, err := url.Parse(s.Origin)
-		if err != nil || u.Host == "" || u.Path != "" || (u.Scheme != "https" && !(s.Insecure && u.Scheme == "http")) {
-			return fmt.Errorf("the credential origin %q is not an https scheme and host", s.Origin)
+		if err != nil || s.Origin != u.Scheme+"://"+u.Host || u.Host == "" || (u.Scheme != "https" && !(s.Insecure && u.Scheme == "http")) {
+			return errors.New("the credential origin is not a lowercase scheme://host over https")
 		}
 	}
 	if err := analysis.CheckCorpusPath(s.Prefix); err != nil {
