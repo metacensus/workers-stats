@@ -12,12 +12,9 @@ on:
   schedule:
     - cron: "23 3 * * 0"
 
-# On main a newer run waits instead of cancelling, so it never stops a publish
-# midway. GitHub keeps only the newest pending run per group, so a commit whose
-# pending run is replaced gets no sha- image. A pull request's runs group by its
-# ref and cancel.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Pushes and scheduled runs each get their own group, so a release's verify never finds main's run at its commit cancelled.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
