@@ -156,6 +156,8 @@ func TestRecord(t *testing.T) {
 		{workflow: AnalyzePythonName, name: "completed-after-feedback-by-deposit", turns: slices.Concat(finish(unvalued), finish(replayFindings()))},
 		{workflow: AnalyzePythonName, name: "completed-rc18", turns: finish(replayFindings())},
 		{workflow: AnswerPythonName, name: "replied-rc18", text: "Which studies does the pool weigh?", turns: finish(reply)},
+		{workflow: AnalyzePythonName, name: "completed-rc21", turns: finish(replayFindings())},
+		{workflow: AnswerPythonName, name: "replied-rc21", text: "Which studies does the pool weigh?", turns: finish(reply)},
 		{workflow: PrepareProjectName, name: "prepared", turns: finish(&agentv1.Instructions{Text: "The project is checked out."})},
 		{workflow: AnalyzePythonName, name: "completed-chosen", turns: finish(replayFindings()), chosen: true, route: chosenRoute},
 		{workflow: AnswerPythonName, name: "replied-chosen", text: "Which studies does the pool weigh?", turns: finish(reply), chosen: true, route: chosenRoute},

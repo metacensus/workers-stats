@@ -95,6 +95,11 @@ func TestRecord(t *testing.T) {
 			workflow: AnswerName, name: "refused-fed-back-rc18", turns: finish(reply, reply),
 			refuse: temporal.NewNonRetryableApplicationError("422 invalid_content: a cell the run does not hold", "invalid_content", nil),
 		},
+		{
+			workflow: AnswerName, name: "refused-fed-back-rc21", turns: finish(reply, reply),
+			refuse: temporal.NewNonRetryableApplicationError("422 invalid_content: a cell the run does not hold", "invalid_content", nil),
+		},
+		{workflow: AnswerName, name: "replied-rc21", turns: finish(reply)},
 	}
 
 	c := record.Start(t)
