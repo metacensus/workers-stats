@@ -582,6 +582,16 @@ func TestResultRows_Rows(t *testing.T) {
 			error: "row a-exp of paper-a: n_total is not positive and at least n_events. Choose other fields, or leave the study out",
 		},
 		{
+			name: "error - every study at fault is named in one message",
+			results: func(r map[string][]*mcv1.Result) {
+				aStudy(r).Cells = nil
+				r["paper-b"][0].Rows = r["paper-b"][0].Rows[:2]
+			},
+			kind: "RowsNotStudies",
+			error: "the exposed arm of paper-a, row a-exp, is not kept: the outcome on \"outcome\" does not keep it. Choose another row for the study, or change the selection\n" +
+				"the comparator arm of paper-b, row b-cmp, is not kept: the results of the selection's schema version do not hold its key once. Choose another row for the study, or change the selection",
+		},
+		{
 			name:   "error - a refusal does not retry, typed by its code",
 			status: http.StatusForbidden,
 			kind:   "not_admitted",

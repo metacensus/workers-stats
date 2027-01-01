@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -99,6 +100,7 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 	papers := map[string]mcanalysis.Rows{}
 	studies := remaining(spec)
 	rows := make([]Row, 0, len(studies))
+	var faults []string
 	for _, s := range studies {
 		byKey, read := papers[s.GetPaperId()]
 		if !read {
@@ -116,13 +118,21 @@ func (r ResultRows) Rows(ctx context.Context, spec *mcv1.AnalysisSpec) ([]Row, e
 		}
 		row := Row{RowID: s.GetExposedRowId(), PaperID: s.GetPaperId()}
 		var err error
-		if row.TreatmentEvents, row.TreatmentTotal, err = arm(sel, frame, byKey, mcanalysis.Exposed, s.GetExposedRowId(), s.GetPaperId()); err != nil {
-			return nil, err
+		if row.TreatmentEvents, row.TreatmentTotal, err = arm(sel, frame, byKey, mcanalysis.Exposed, s.GetExposedRowId(), s.GetPaperId()); err == nil {
+			row.ControlEvents, row.ControlTotal, err = arm(sel, frame, byKey, mcanalysis.Comparator, s.GetComparatorRowId(), s.GetPaperId())
 		}
-		if row.ControlEvents, row.ControlTotal, err = arm(sel, frame, byKey, mcanalysis.Comparator, s.GetComparatorRowId(), s.GetPaperId()); err != nil {
-			return nil, err
+		if err != nil {
+			var app *temporal.ApplicationError
+			if !errors.As(err, &app) {
+				return nil, err
+			}
+			faults = append(faults, app.Message())
+			continue
 		}
 		rows = append(rows, row)
+	}
+	if len(faults) > 0 {
+		return nil, notStudies("%s", strings.Join(faults, "\n"))
 	}
 	return rows, nil
 }
