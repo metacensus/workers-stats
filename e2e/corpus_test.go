@@ -96,7 +96,7 @@ func stage(t *testing.T, s *harness.Scenario, phase uint32, staged bool) *statsv
 	prefix := "corpus/" + strings.ReplaceAll(t.Name(), "/", "-")
 	if staged {
 		demo, _ := project.Repos(t)
-		st := &stager.Stager{Name: project.Tree, URL: demo, Phase: phase, Prefix: prefix, Grants: here, LFSEndpoint: project.NewLFSServer(t, "").Endpoint}
+		st := &stager.Stager{Name: project.Tree, URL: demo, Phase: phase, Prefix: prefix, Grants: here, LFSEndpoint: project.NewLFSServer(t, "").Endpoint, Insecure: true}
 		corpus, err := st.Stage(t.Context())
 		if err != nil {
 			t.Fatal(err)

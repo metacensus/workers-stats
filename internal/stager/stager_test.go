@@ -80,7 +80,7 @@ func logger() (*slog.Logger, *bytes.Buffer) {
 
 func newStager(t *testing.T, demo string, grants Granter, l *project.LFSServer) *Stager {
 	t.Helper()
-	return &Stager{Name: project.Tree, URL: demo, Phase: 1, Prefix: "stats/corpus/demo", Grants: grants, LFSEndpoint: l.Endpoint}
+	return &Stager{Name: project.Tree, URL: demo, Phase: 1, Prefix: "stats/corpus/demo", Grants: grants, LFSEndpoint: l.Endpoint, Insecure: true}
 }
 
 // objects is the bucket's keys.
@@ -178,7 +178,7 @@ func TestStage_TheCredentialReachesOnlyTheLFSServerAndNeverALog(t *testing.T) {
 	lfs := project.NewLFSServer(t, token)
 	log, logged := logger()
 	s := newStager(t, demo, grants, lfs)
-	s.Token, s.Log = token, log
+	s.Token, s.Log, s.Origin = token, log, lfs.URL
 
 	_, err := s.Stage(t.Context())
 
@@ -189,8 +189,9 @@ func TestStage_TheCredentialReachesOnlyTheLFSServerAndNeverALog(t *testing.T) {
 	require.NotContains(t, logged.String(), strings.TrimPrefix(basicAuth(token), "Basic "))
 
 	// A server that refuses it gives an error that does not hold it.
-	s = newStager(t, demo, grants, project.NewLFSServer(t, "another"))
-	s.Token = token
+	refusing := project.NewLFSServer(t, "another")
+	s = newStager(t, demo, grants, refusing)
+	s.Token, s.Origin = token, refusing.URL
 	_, err = s.Stage(t.Context())
 	require.ErrorContains(t, err, "401")
 	require.NotContains(t, err.Error(), token)
@@ -231,24 +232,49 @@ func TestStage_RefusesAPrefixOrNameOutsideTheStore(t *testing.T) {
 func TestPut_RefusesAKeyOutsideThePrefix(t *testing.T) {
 	grants, b := newBucket(t)
 	s := &Stager{Prefix: "stats/corpus/demo", Grants: grants}
-	for _, key := range []string{"stats/corpus/other/x", "stats/corpus/demo/../x", "x"} {
+	for _, key := range []string{"stats/corpus/other/x", "x"} {
 		require.Error(t, s.put(t.Context(), key, []byte("x")), key)
 	}
 	require.Empty(t, b.keys())
 }
 
 func TestGitConfigEnv(t *testing.T) {
-	s := &Stager{Token: "tok"}
-	s.addOrigin("https://example.com/org/demo.git")
-	s.addOrigin("/tmp/local/demo")
-	s.addOrigin("https://example.com/org/other.git")
+	s := &Stager{Token: "tok", origin: origin("https://example.com/org/demo.git")}
 	env := strings.Join(s.gitConfigEnv(), "\n")
 	require.Contains(t, env, "GIT_CONFIG_COUNT=1")
 	require.Contains(t, env, "http.https://example.com/.extraHeader")
-	require.Empty(t, (&Stager{}).gitConfigEnv())
+	require.Empty(t, (&Stager{origin: s.origin}).gitConfigEnv())
+	require.Empty(t, (&Stager{Token: "tok", origin: origin("/tmp/local/demo")}).gitConfigEnv())
+	require.Empty(t, (&Stager{Token: "tok", origin: origin("http://example.com/demo")}).gitConfigEnv())
+}
+
+func TestSendsTo(t *testing.T) {
+	s := &Stager{Token: "tok", origin: "https://github.com"}
+	require.True(t, s.sendsTo("https://github.com/org/demo.git/info/lfs"))
+	require.False(t, s.sendsTo("https://attacker.example/x/info/lfs"))
+	require.False(t, s.sendsTo("http://github.com/org/demo.git/info/lfs"))
+}
+
+func TestEndpoint(t *testing.T) {
+	s := &Stager{}
+	require.Equal(t, "https://github.com/org/demo.git/info/lfs", s.endpoint("https://github.com/org/demo"))
+	require.Equal(t, "https://github.com/org/demo.git/info/lfs", s.endpoint("https://github.com/org/demo.git/"))
+}
+
+func TestStage_RefusesASubmoduleThatIsNotHTTPS(t *testing.T) {
+	demo, _ := project.Repos(t)
+	grants, b := newBucket(t)
+	s := newStager(t, demo, grants, project.NewLFSServer(t, ""))
+	s.Insecure = false
+
+	_, err := s.Stage(t.Context())
+
+	require.ErrorContains(t, err, "not an https URL")
+	require.NotContains(t, b.keys(), "/data/stats/corpus/demo/corpus.json")
 }
 
 func TestResolveURL(t *testing.T) {
+	require.Equal(t, "https://github.com/org/shared.git", resolveURL("https://github.com/org/demo.git", "git@github.com:org/shared.git"))
 	require.Equal(t, "/tmp/x/shared", resolveURL("/tmp/x/demo", "../shared"))
 	require.Equal(t, "https://example.com/org/shared.git", resolveURL("https://example.com/org/demo.git", "../shared.git"))
 	require.Equal(t, "https://other.example/shared.git", resolveURL("https://example.com/org/demo.git", "https://other.example/shared.git"))

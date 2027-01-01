@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -37,26 +38,25 @@ func (s *Stager) git(ctx context.Context, dir string, args ...string) ([]byte, e
 }
 
 // gitConfigEnv is the credential as an Authorization header git sends to
-// the origin of each repository the stager reads, and to no other host.
+// the origin of the project's own repository, and to no other host: a
+// submodule's URL is the repository's content, and is read without it.
 func (s *Stager) gitConfigEnv() []string {
-	if s.Token == "" {
+	if s.Token == "" || s.origin == "" {
 		return nil
 	}
 	header := "Authorization: " + basicAuth(s.Token)
-	env := []string{"GIT_CONFIG_COUNT=" + strconv.Itoa(len(s.origins))}
-	for i, origin := range s.origins {
-		env = append(env,
-			fmt.Sprintf("GIT_CONFIG_KEY_%d=http.%s/.extraHeader", i, origin),
-			fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, header))
+	return []string{
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=http." + s.origin + "/.extraHeader",
+		"GIT_CONFIG_VALUE_0=" + header,
 	}
-	return env
 }
 
-// origin is the scheme and host of an http(s) repository URL, and empty for
+// origin is the scheme and host of an https repository URL, and empty for
 // any other, which the credential is not sent to.
 func origin(repoURL string) string {
 	u, err := url.Parse(repoURL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return ""
 	}
 	return u.Scheme + "://" + u.Host
@@ -164,9 +164,15 @@ func (s *Stager) submoduleURLs(ctx context.Context, dir, repoURL string) (map[st
 	return byPath, nil
 }
 
-// resolveURL is rel against base when rel starts with ./ or ../, and rel as
-// it is otherwise.
+// scpURL is git's scp-like form of an ssh URL, user@host:path.
+var scpURL = regexp.MustCompile(`^[A-Za-z0-9_.-]+@([A-Za-z0-9.-]+):(.+)$`)
+
+// resolveURL is rel against base when rel starts with ./ or ../, its https
+// form when rel is scp-like, and rel as it is otherwise.
 func resolveURL(base, rel string) string {
+	if m := scpURL.FindStringSubmatch(rel); m != nil {
+		return "https://" + m[1] + "/" + m[2]
+	}
 	if !strings.HasPrefix(rel, "./") && !strings.HasPrefix(rel, "../") {
 		return rel
 	}

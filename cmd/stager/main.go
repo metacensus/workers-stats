@@ -6,8 +6,8 @@
 // The store is STATS_STORE_BUCKET in AWS_REGION, its credential the AWS SDK's
 // default chain, as the operant worker reads it. The research repositories'
 // read credential is the file STAGER_TOKEN_FILE names, or -token-file; it is
-// sent only to the origin of each repository and LFS server, and is never
-// logged. Everything is written under -prefix.
+// sent only over https to the origin of the project's repository, and is
+// never logged. Everything is written under -prefix.
 package main
 
 import (

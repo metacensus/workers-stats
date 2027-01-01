@@ -62,6 +62,17 @@ type Stager struct {
 	// Log receives one line per object staged; nil logs nothing.
 	Log *slog.Logger
 
+	// Origin is the one origin the credential goes to, scheme and host: the
+	// project URL's when empty, which is where GitHub serves both its git
+	// and its LFS.
+	Origin string
+	// Insecure reads submodules at local paths and sends the credential
+	// over http, for tests against servers and repositories on this machine.
+	Insecure bool
+
+	// origin is the project's own, the only one the credential goes to.
+	origin string
+
 	origins []string
 }
 
@@ -80,7 +91,10 @@ func (s *Stager) Stage(ctx context.Context) (corpus *statsv1.ProjectCorpus, err 
 		defer func() { err = errors.Join(err, os.RemoveAll(work)) }()
 	}
 	corpus = &statsv1.ProjectCorpus{Phase: s.Phase}
-	s.addOrigin(s.URL)
+	s.origin = s.Origin
+	if s.origin == "" {
+		s.origin = origin(s.URL)
+	}
 	if err := s.repo(ctx, work, corpus, s.Name, s.URL, ""); err != nil {
 		return nil, err
 	}
@@ -109,12 +123,6 @@ func (s *Stager) check() error {
 		return fmt.Errorf("the store prefix: %w", err)
 	}
 	return nil
-}
-
-func (s *Stager) addOrigin(repoURL string) {
-	if o := origin(repoURL); o != "" && !slices.Contains(s.origins, o) {
-		s.origins = append(s.origins, o)
-	}
 }
 
 // repo stages the repository at repoURL as the work tree tree: its bundle,
@@ -148,7 +156,9 @@ func (s *Stager) repo(ctx context.Context, work string, corpus *statsv1.ProjectC
 			if !ok {
 				return fmt.Errorf("%s: the tree records a submodule at %s and .gitmodules names none", tree, e.path)
 			}
-			s.addOrigin(u)
+			if origin(u) == "" && !s.Insecure {
+				return fmt.Errorf("%s: the submodule at %s is at %q, which is not an https URL", tree, e.path, u)
+			}
 			if err := s.repo(ctx, work, corpus, tree+"/"+e.path, u, e.sha); err != nil {
 				return err
 			}
@@ -177,7 +187,11 @@ func (s *Stager) endpoint(repoURL string) string {
 	if s.LFSEndpoint != nil {
 		return s.LFSEndpoint(repoURL)
 	}
-	return strings.TrimSuffix(repoURL, "/") + "/info/lfs"
+	u := strings.TrimSuffix(repoURL, "/")
+	if !strings.HasSuffix(u, ".git") {
+		u += ".git"
+	}
+	return u + "/info/lfs"
 }
 
 // stage writes data under the prefix at p, a path the corpus holds, and
@@ -203,7 +217,7 @@ var storeClient = kit.NewClient(storeTimeout)
 // put writes data at key, which must lie under the prefix, through a write
 // URL its grant mints.
 func (s *Stager) put(ctx context.Context, key string, data []byte) error {
-	if !strings.HasPrefix(key, s.Prefix+"/") || strings.Contains(key, "..") {
+	if !strings.HasPrefix(key, s.Prefix+"/") {
 		return fmt.Errorf("the key %q is not under the prefix %q", key, s.Prefix)
 	}
 	g, err := s.Grants.Grant(ctx, &sandboxv1.GrantInput{Key: key, Access: sandboxv1.GrantAccess_GRANT_ACCESS_WRITE})

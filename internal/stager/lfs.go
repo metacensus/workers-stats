@@ -100,7 +100,7 @@ func (s *Stager) lfsFetch(ctx context.Context, endpoint string, p pointer) ([]by
 	}
 	req.Header.Set("Accept", lfsMedia)
 	req.Header.Set("Content-Type", lfsMedia)
-	if s.Token != "" && origin(endpoint) != "" {
+	if s.sendsTo(endpoint) {
 		req.Header.Set("Authorization", basicAuth(s.Token))
 	}
 	resp, err := lfsClient.Do(req)
@@ -130,17 +130,18 @@ func (s *Stager) lfsFetch(ctx context.Context, endpoint string, p pointer) ([]by
 	}
 	get, err := http.NewRequestWithContext(ctx, http.MethodGet, dl.Href, nil)
 	if err != nil {
-		return nil, s.redactErr(err)
+		return nil, fmt.Errorf("the LFS download URL of %s is not a request", p.oid)
 	}
 	for k, v := range dl.Header {
 		get.Header.Set(k, v)
 	}
-	if sameHost(dl.Href, endpoint) && get.Header.Get("Authorization") == "" && s.Token != "" {
+	if sameOrigin(dl.Href, endpoint) && s.sendsTo(dl.Href) && get.Header.Get("Authorization") == "" {
 		get.Header.Set("Authorization", basicAuth(s.Token))
 	}
 	r, err := lfsClient.Do(get)
 	if err != nil {
-		return nil, s.redactErr(err)
+		// The URL may hold a signature: the error names the object alone.
+		return nil, fmt.Errorf("the LFS download of %s failed", p.oid)
 	}
 	defer func() { _ = r.Body.Close() }()
 	if r.StatusCode/100 != 2 {
@@ -157,11 +158,24 @@ func (s *Stager) lfsFetch(ctx context.Context, endpoint string, p pointer) ([]by
 	return data, nil
 }
 
-func sameHost(a, b string) bool {
+// sendsTo is whether the credential goes to rawURL: it is the project's own
+// origin, over https.
+func (s *Stager) sendsTo(rawURL string) bool {
+	if s.Token == "" {
+		return false
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && !s.Insecure) {
+		return false
+	}
+	return u.Scheme+"://"+u.Host == s.origin
+}
+
+func sameOrigin(a, b string) bool {
 	ua, err := url.Parse(a)
 	if err != nil {
 		return false
 	}
 	ub, err := url.Parse(b)
-	return err == nil && ua.Host == ub.Host
+	return err == nil && ua.Scheme == ub.Scheme && ua.Host == ub.Host
 }
