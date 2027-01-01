@@ -193,3 +193,6 @@ func PrepareProject() operant.Operant[*statsv1.ProjectCorpus, *agentv1.Instructi
 		Prepare: PrepareCorpus,
 	}
 }
+
+// CheckCorpusPath is whether p is a path PrepareCorpus accepts in a corpus.
+func CheckCorpusPath(p string) error { return corpusPath(p) }

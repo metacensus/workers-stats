@@ -21,6 +21,7 @@ import (
 	statsv1 "github.com/metacensus/workers-stats/gen/stats/v1"
 	"github.com/metacensus/workers-stats/internal/analysis"
 	"github.com/metacensus/workers-stats/internal/project"
+	"github.com/metacensus/workers-stats/internal/stager"
 )
 
 // The checks the Agent runs once Prepare has: both work trees' HEAD, each
@@ -36,17 +37,22 @@ func TestPrepareProject_ChecksTheCorpusOut(t *testing.T) {
 	tests := []struct {
 		name  string
 		phase uint32
+		// stager is whether the corpus is what the stager staged from the
+		// project's repositories, and not the fixture's bundles.
+		stager bool
 		// processed is what the processed check prints.
 		processed string
 	}{
 		{name: "phase1", phase: 1, processed: project.Tree + "/data/processed\nchecked\n"},
 		{name: "phase0", phase: 0, processed: "checked\n"},
+		{name: "staged-phase1", phase: 1, stager: true, processed: project.Tree + "/data/processed\nchecked\n"},
+		{name: "staged-phase0", phase: 0, stager: true, processed: "checked\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			s := harness.New(t)
-			corpus := stage(t, s, tt.phase)
+			corpus := stage(t, s, tt.phase, tt.stager)
 
 			run := s.Operant(analysis.PrepareProjectName, corpus, harness.Sh(heads), harness.Sh(sums), harness.Sh(processed), harness.Done())
 			outputs := run.ToolOutputs()
@@ -78,15 +84,26 @@ func head(dir string) string {
 	return "git -C " + dir + " rev-parse --verify --quiet HEAD && test \"$(git -C " + dir + " rev-parse --show-toplevel)\" = /workspace/" + dir
 }
 
-// stage puts the invented project's files in the store under keys of the
-// test's own, sets pods from the store, and is them as a corpus of phase.
-func stage(t *testing.T, s *harness.Scenario, phase uint32) *statsv1.ProjectCorpus {
+// stage puts the invented project in the store under keys of the test's own,
+// its fixture files, or, when staged, its repositories as the stager stages
+// them, sets pods from the store, and is them as a corpus of phase.
+func stage(t *testing.T, s *harness.Scenario, phase uint32, staged bool) *statsv1.ProjectCorpus {
 	t.Helper()
 	store := s.ObjectStore()
 	creds := credentials(store.AccessKeyID, store.SecretAccessKey)
 	pods.Store(&grant.S3{Bucket: store.PodEndpoint + "/" + bucket, Region: "us-east-1", Credentials: creds})
 	here := &grant.S3{Bucket: store.Endpoint + "/" + bucket, Region: "us-east-1", Credentials: creds}
-	key := func(path string) string { return "corpus/" + strings.ReplaceAll(t.Name(), "/", "-") + "/" + path }
+	prefix := "corpus/" + strings.ReplaceAll(t.Name(), "/", "-")
+	if staged {
+		demo, _ := project.Repos(t)
+		st := &stager.Stager{Name: project.Tree, URL: demo, Phase: phase, Prefix: prefix, Grants: here, LFSEndpoint: project.NewLFSServer(t, "").Endpoint, Insecure: true}
+		corpus, err := st.Stage(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return corpus
+	}
+	key := func(path string) string { return prefix + "/" + path }
 	files := project.Files(t)
 	for path, data := range files {
 		put(t, here, key(path), data)

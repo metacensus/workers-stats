@@ -1,5 +1,3 @@
-//go:build integration
-
 // Package project is an invented research project as a corpus stages it,
 // for the tests that prepare a sandbox from one: the project, demo, and its
 // submodule, at demo/lib/shared, each a git bundle, and their LFS files,
@@ -33,16 +31,35 @@ const (
 	Submodule = "demo/lib/shared"
 )
 
-// Files is the corpus's files by path: a bundle of each repository, and
-// each LFS file.
-func Files(t *testing.T) map[string][]byte {
+// Repos builds the two repositories and is their paths, the project's and
+// its submodule's, the project's .gitmodules naming the submodule by its
+// path.
+func Repos(t *testing.T) (demo, shared string) {
 	t.Helper()
 	dir := t.TempDir()
-	shared, demo := filepath.Join(dir, "shared"), filepath.Join(dir, "demo")
+	shared, demo = filepath.Join(dir, "shared"), filepath.Join(dir, "demo")
 	repo(t, shared, "codebook.pdf", "data/raw/codebook.pdf")
 	repo(t, demo, "trial.pdf", "data/raw/trial.pdf", "data/processed/forest.png")
 	git(t, demo, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", shared, "lib/shared")
 	git(t, demo, "commit", "--quiet", "-m", "The project holds the shared codebook.")
+	return demo, shared
+}
+
+// Commit adds a commit to the repository at dir, past the one a gitlink may
+// record.
+func Commit(t *testing.T, dir, message string) {
+	t.Helper()
+	write(t, filepath.Join(dir, "NOTES.md"), []byte(message+"\n"))
+	git(t, dir, "add", "NOTES.md")
+	git(t, dir, "commit", "--quiet", "-m", message)
+}
+
+// Files is the corpus's files by path: a bundle of each repository, and
+// each LFS file.
+func Files(t *testing.T) map[string][]byte {
+	t.Helper()
+	demo, shared := Repos(t)
+	dir := t.TempDir()
 
 	files := maps.Clone(LFS)
 	for path, repo := range map[string]string{Tree + ".bundle": demo, Submodule + ".bundle": shared} {
@@ -115,3 +132,5 @@ func git(t *testing.T, dir string, args ...string) {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 }
+
+func baseName(p string) string { return filepath.Base(p) }
