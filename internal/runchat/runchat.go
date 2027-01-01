@@ -9,6 +9,7 @@ import (
 	"go.uber.org/fx"
 
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
+	"github.com/metacensus/library-agents/lib/workers/config"
 	"github.com/metacensus/workers-stats/internal/analysis"
 	"github.com/metacensus/workers-stats/internal/api"
 )
@@ -21,7 +22,7 @@ var Module = fx.Module("runchat",
 )
 
 // Register registers the workflows the run-chat worker serves.
-func Register(w worker.WorkflowRegistry) {
-	operant.Register(w, Answerer())
+func Register(w worker.WorkflowRegistry, cfg *config.Config) {
+	operant.Register(w, cfg, Answerer())
 	w.RegisterWorkflowWithOptions(Converse, workflow.RegisterOptions{Name: ConverseName})
 }

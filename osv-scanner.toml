@@ -7,11 +7,11 @@ version = "0.1.0"
 ecosystem = "Go"
 license.override = ["MIT"]
 
-# library-agents v0.3.0-rc.19 carries the same AGPL-3.0 LICENSE file as its earlier tags, which the license scan
+# library-agents v0.3.0-rc.21 carries the same AGPL-3.0 LICENSE file as its earlier tags, which the license scan
 # reports as UNKNOWN for this version until the registry it reads has classified it.
 [[PackageOverrides]]
 name = "github.com/metacensus/library-agents"
-version = "0.3.0-rc.19"
+version = "0.3.0-rc.21"
 ecosystem = "Go"
 license.override = ["AGPL-3.0-only"]
 

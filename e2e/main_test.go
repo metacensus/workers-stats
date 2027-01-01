@@ -19,6 +19,7 @@ import (
 	sandboxv1 "github.com/metacensus/library-agents/gen/sandbox/v1"
 	operant "github.com/metacensus/library-agents/lib/operant/v1"
 	"github.com/metacensus/library-agents/lib/sandbox/v1/grant"
+	"github.com/metacensus/library-agents/lib/workers/config"
 	"github.com/metacensus/workers-stats/internal/analysis"
 )
 
@@ -27,8 +28,8 @@ const bucket = "data"
 
 func TestMain(m *testing.M) {
 	harness.Main(m, harness.App{
-		Operants: func(w worker.WorkflowRegistry) {
-			operant.Register(w, analysis.PrepareProject())
+		Operants: func(w worker.WorkflowRegistry, cfg *config.Config) {
+			operant.Register(w, cfg, analysis.PrepareProject())
 		},
 		// Grant runs on the operant worker, as the stats worker serves it.
 		Activities: func(w worker.ActivityRegistry) {

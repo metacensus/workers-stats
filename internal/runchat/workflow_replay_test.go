@@ -10,6 +10,7 @@ import (
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/metacensus/library-agents/lib/workers/config"
 	"github.com/metacensus/workers-stats/internal/analysis"
 	"github.com/metacensus/workers-stats/internal/record"
 )
@@ -35,8 +36,8 @@ func TestReplay(t *testing.T) {
 				t.Fatal(err)
 			}
 			replayer := worker.NewWorkflowReplayer()
-			analysis.Register(replayer, analysis.Models{})
-			Register(replayer)
+			analysis.Register(replayer, &config.Config{}, analysis.Models{})
+			Register(replayer, &config.Config{})
 			if err := replayer.ReplayWorkflowHistoryWithOptions(nil, history, worker.ReplayWorkflowHistoryOptions{
 				OriginalExecution: workflow.Execution{ID: record.ID},
 			}); err != nil {
