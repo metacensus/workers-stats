@@ -1,11 +1,13 @@
 package providers
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"go.temporal.io/sdk/temporal"
 	"go.uber.org/fx"
 
 	agentv1 "github.com/metacensus/library-agents/gen/agent/v1"
@@ -14,13 +16,10 @@ import (
 )
 
 // start builds the model-calling activities from the chat provider beside the
-// library's built-in Anthropic provider, under env.
-func start(t *testing.T, env map[string]string) error {
+// library's built-in Anthropic provider, under env, and returns them.
+func start(t *testing.T, env map[string]string) (agentv1.AgentsActivities, error) {
 	t.Helper()
-	var activities struct {
-		fx.In
-		Providers []agent.Provider `group:"providers"`
-	}
+	var activities agentv1.AgentsActivities
 	app := fx.New(
 		fx.NopLogger,
 		Module,
@@ -28,9 +27,8 @@ func start(t *testing.T, env map[string]string) error {
 		fx.Supply(configtest.New(t, env)),
 		fx.Provide(func(in agent.ProvidersIn) (agentv1.AgentsActivities, error) { return agent.NewProviders(in) }),
 		fx.Populate(&activities),
-		fx.Invoke(func(agentv1.AgentsActivities) {}),
 	)
-	return app.Err()
+	return activities, app.Err()
 }
 
 func TestModule(t *testing.T) {
@@ -42,10 +40,13 @@ func TestModule(t *testing.T) {
 		name    string
 		env     map[string]string
 		wantErr string
+		// unserved is a worker that does not serve the chat provider.
+		unserved bool
 	}{
 		{
-			name: "success - a worker that does not list the chat provider starts unchanged",
-			env:  map[string]string{"MODEL_PROVIDERS": "anthropic", "MODEL_PROVIDER_ANTHROPIC_KEY_FILE": key},
+			name:     "success - a worker that does not list the chat provider starts unchanged",
+			env:      map[string]string{"MODEL_PROVIDERS": "anthropic", "MODEL_PROVIDER_ANTHROPIC_KEY_FILE": key},
+			unserved: true,
 		},
 		{
 			name: "success - a worker that lists it serves it from its own key file",
@@ -63,10 +64,17 @@ func TestModule(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := start(t, tt.env)
+			activities, err := start(t, tt.env)
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatal(err)
+				}
+				if tt.unserved {
+					_, err := activities.CallModel(t.Context(), &agentv1.CallModelInput{Provider: Chat})
+					var app *temporal.ApplicationError
+					if !errors.As(err, &app) || !app.NonRetryable() {
+						t.Errorf("a call to the unlisted provider got %v, want a non-retryable refusal", err)
+					}
 				}
 				return
 			}
