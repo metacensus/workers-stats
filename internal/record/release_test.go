@@ -13,12 +13,15 @@ import (
 // Every history named for a library release holds that release's markers:
 // rc11's transcript and budget, and rc18's ledger, grant, close, closing,
 // revive, deliver and model choice beside them, and rc21's budget at version 4,
-// sub termination and budget crossing.
+// sub termination and budget crossing, and rc23's model calls, route timeout
+// and route move; model-clearance-v1 is read only where a run continued as new
+// holds a pinned choice, which no recorded history does.
 func TestHistories_releaseVersions(t *testing.T) {
 	rc11 := map[string]int{"transcript-v1": 1, "budget-v1": 3}
 	rc18 := map[string]int{"transcript-v1": 1, "budget-v1": 3, "ledger-v1": 1, "grant-v1": 1, "close-v1": 1, "closing-v1": 1, "revive-v1": 1, "deliver-v1": 1, "model-choice-v1": 1}
 	rc21 := map[string]int{"transcript-v1": 1, "budget-v1": 4, "ledger-v1": 1, "grant-v1": 1, "close-v1": 1, "closing-v1": 1, "revive-v1": 1, "deliver-v1": 1, "model-choice-v1": 1, "sub-terminated": 1, "budget-crossing": 1}
-	for release, want := range map[string]map[string]int{"rc11": rc11, "rc18": rc18, "rc21": rc21} {
+	rc23 := map[string]int{"transcript-v1": 1, "budget-v1": 4, "ledger-v1": 1, "grant-v1": 1, "close-v1": 1, "closing-v1": 1, "revive-v1": 1, "deliver-v1": 1, "model-choice-v1": 1, "sub-terminated": 1, "budget-crossing": 1, "model-calls-v1": 1, "route-timeout-v1": 1, "route-move-v1": 1}
+	for release, want := range map[string]map[string]int{"rc11": rc11, "rc18": rc18, "rc21": rc21, "rc23": rc23} {
 		files, err := filepath.Glob(filepath.Join("..", "*", "testdata", "replay", "*", "*-"+release+".json"))
 		if err != nil {
 			t.Fatal(err)

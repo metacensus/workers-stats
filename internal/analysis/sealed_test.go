@@ -136,9 +136,9 @@ func TestFailUnsealed(t *testing.T) {
 			unread:   true,
 		},
 		{
-			name:     "error - a rejected request fails as it was without reading a marker",
-			err:      temporal.NewNonRetryableApplicationError("model rejected the request", "Rejected", nil),
-			wantType: "Rejected",
+			name:     "error - a rejected route fails as it was without reading a marker",
+			err:      temporal.NewNonRetryableApplicationError("model rejected the route", agent.RouteRejectedType, nil),
+			wantType: agent.RouteRejectedType,
 			unread:   true,
 		},
 		{
