@@ -30,6 +30,7 @@ func TestReplay(t *testing.T) {
 	// The histories of a run whose model a config chose, or routed nowhere.
 	for _, chosen := range []string{
 		"testdata/replay/AnalyzeTopicPython/completed-chosen.json",
+		"testdata/replay/AnalyzeTopicPython/completed-chosen-rc23.json",
 		"testdata/replay/AnswerSpecPython/replied-chosen.json",
 		"testdata/replay/AnalyzeTopicPython/failed-on-no-route.json",
 	} {
