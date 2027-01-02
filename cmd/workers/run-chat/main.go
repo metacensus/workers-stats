@@ -7,9 +7,10 @@ import (
 
 	"github.com/metacensus/library-agents/lib/workers"
 	operantworker "github.com/metacensus/library-agents/lib/workers/operant"
+	"github.com/metacensus/workers-stats/internal/providers"
 	"github.com/metacensus/workers-stats/internal/runchat"
 )
 
 func main() {
-	fx.New(workers.Module, operantworker.Module, runchat.Module, fx.Invoke(runchat.Register)).Run()
+	fx.New(workers.Module, operantworker.Module, providers.Module, runchat.Module, fx.Invoke(runchat.Register)).Run()
 }
